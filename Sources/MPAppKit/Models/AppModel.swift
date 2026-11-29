@@ -408,4 +408,25 @@ public final class AppModel {
     public func makeHeadphoneLibrary() -> HeadphoneLibraryModel { HeadphoneLibraryModel(app: self) }
     public func makeProfileManager() -> ProfileManagerModel { ProfileManagerModel(app: self) }
     public func makeEffects() -> EffectsModel { EffectsModel(app: self) }
+    /// The guided "Calibrate a microphone" flow (T26).
+    public func makeMicCalibrator() -> MicTransferCalibrationModel { MicTransferCalibrationModel(app: self) }
+
+    // MARK: Mic calibrations
+
+    /// Bumped whenever a calibration is added or assigned outside the wizard (the mic-calibration flow), so open
+    /// windows (the wizard's mic-cal row) refresh.
+    public private(set) var micCalRevision = 0
+
+    /// Call after adding a file to `micCals` from another window.
+    public func micCalibrationsChanged() { micCalRevision += 1 }
+
+    /// Makes `id` the calibration of input device `uid` (what the wizard selects for that input) and clears its
+    /// invert flag (the flow writes the mic's response, never the correction).
+    public func assignMicCalibration(_ id: String, toInputUID uid: String) {
+        settings.update { s in
+            s.micCalibrationByInputUID[uid] = id
+            s.invertedMicCalibrations.removeAll { $0 == id }
+        }
+        micCalRevision += 1
+    }
 }

@@ -474,7 +474,12 @@ final class LiveMeterAndT20Tests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let out = await PreviewRenderer.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
-        XCTAssertGreaterThanOrEqual(out.files.count, 23)
+        XCTAssertGreaterThanOrEqual(out.files.count, 32)
+        let names = Set(out.files.map(\.lastPathComponent))
+        for n in ["miccal-1-method", "miccal-2-setup", "miccal-3-level", "miccal-4-swap", "miccal-5-result", "miccal-6-save",
+                  "miccal-sidebyside-setup", "more-microphones"] {
+            XCTAssertTrue(names.contains(n + ".png"), n)
+        }
         for f in out.files {
             let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int) ?? 0
             XCTAssertGreaterThan(size, 10_000, f.lastPathComponent)

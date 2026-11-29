@@ -49,7 +49,13 @@ public struct ResponsePlotView: View {
 
     private var chart: some View {
         Chart {
-            if let r = model.usableRange {
+            if let r = model.usableRange, model.shadeUntrusted {
+                ForEach(untrustedSpans(r), id: \.lowerBound) { span in
+                    RectangleMark(xStart: .value("From", span.lowerBound), xEnd: .value("To", span.upperBound),
+                                  yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
+                        .foregroundStyle(Color.secondary.opacity(0.18))
+                }
+            } else if let r = model.usableRange {
                 RectangleMark(xStart: .value("From", r.lowerBound), xEnd: .value("To", r.upperBound),
                               yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
                     .foregroundStyle(Color.green.opacity(0.08))
@@ -95,11 +101,25 @@ public struct ResponsePlotView: View {
             }
             if model.usableRange != nil {
                 HStack(spacing: 4) {
-                    Rectangle().fill(Color.green.opacity(0.18)).frame(width: 12, height: 8)
-                    Text("Trusted range").font(.caption2).foregroundStyle(.secondary)
+                    if model.shadeUntrusted {
+                        Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 12, height: 8)
+                        Text("Not trustworthy").font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        Rectangle().fill(Color.green.opacity(0.18)).frame(width: 12, height: 8)
+                        Text("Trusted range").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
+    }
+
+    /// The parts of the plotted 20 Hz–20 kHz span outside `trusted`.
+    private func untrustedSpans(_ trusted: ClosedRange<Double>) -> [ClosedRange<Double>] {
+        let d = PlotModel.frequencyDomain
+        var out: [ClosedRange<Double>] = []
+        if trusted.lowerBound > d.lowerBound * 1.001 { out.append(d.lowerBound...trusted.lowerBound) }
+        if trusted.upperBound < d.upperBound * 0.999 { out.append(trusted.upperBound...d.upperBound) }
+        return out
     }
 
     private var accessibilitySummary: String {

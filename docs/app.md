@@ -16,7 +16,7 @@ MonitorPowerApp (@main) ── AppLifecycleDelegate ── AppModel (main actor,
                                                     ├─ SidetoneModel, ProcessedMicModel, InputFXModel (MPHost via HostServices)
                                                     └─ effects sync: active profile's AU chains → engine
    windows:  MenuBarView · WizardView(MeasurementWizardModel) · HeadphoneLibraryView(HeadphoneLibraryModel)
-             · MoreWindowView(ProfileManagerModel, EffectsModel)
+             · MoreWindowView(ProfileManagerModel, EffectsModel) · MicCalibrationView(MicTransferCalibrationModel)
 ```
 
 Every system dependency is behind a protocol in `Services/Protocols.swift`, bundled in `AppEnvironment`:
@@ -118,6 +118,36 @@ headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · 
    band within ±3 dB of the level-aligned target; octaves outside the verification sweep's own usable range are
    "not assessed" (never fail); also shows RMS agreement with the prediction.
 
+**Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from More → Microphones and from the wizard's
+mic-calibration row): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.
+
+- *Method*: side by side, substitution, loopback, known speaker response (one-line explanation each).
+- *Setup*: output device + channels, physical-output confirmation (cleared on device change), input device, DUT channel
+  (+ reference channel for side by side; must differ), reference cal from `MicCalLibrary` (import; **Invert** remembered
+  per file in `AppSettings.invertedMicCalibrations`, as in the wizard), known source (profile `MeasurementSnapshot`s,
+  with the usable range/SNR from the stored quality report; imported `mpcal` measurement JSON with its quality data;
+  REW/CSV via `ResponseFileParser`), sweep length, repeats (synchronous), sweeps per mic (1–4, each analysed separately
+  and combined by `MicTransferInput.combining`, which enables the repeat-spread check), placement guidance per method.
+  No reference cal is a warning, not a refusal (same as the CLI).
+- *Level*: `AudioSafety` exactly as the wizard (−40 dBFS start, ceiling raised explicitly in 6 dB steps to −6 dBFS,
+  passed as `maxOutputGainDB`); one `LevelReading` per recorded channel; clipping / no signal on any channel blocks.
+- *Measure*: the same `MeasurementAudioRunning` service and `WizardAnalysis.sweepConfig/analyze` as the wizard (room gate,
+  no mic cal applied — the core wants uncalibrated responses); each recorded channel is analysed as its own take. Takes
+  that `WizardAnalysis.combine` would refuse (clipping, sweep not found, < 2 octaves above noise) are refused.
+  Substitution is a state machine `SubstitutionStage` reference → swap → dut → done: `confirmSwap()` is refused before the
+  reference exists, measuring/level checks are refused during `swap`, the level/ceiling are locked once the reference was
+  measured, and the new mic needs its own level check.
+- *Result*: `MicTransferCalibrator.derive` (the core `mpcal miccal` uses; no maths in the app) → trusted range, offset,
+  repeat spread, ripple, the core's warnings and notes; `PlotModel.micCalibration` draws the held curve, the unheld curve
+  dotted and shades the untrusted frequencies (`PlotModel.shadeUntrusted`). Core errors (e.g. no trusted range,
+  normalisation out of span) are shown instead of a result and block saving. Changing the reference cal / Invert / known
+  source re-derives from the same sweeps.
+- *Save*: name → file name (path separators replaced), serial, `MicCalibrationFileStyle` (REW/Dayton or miniDSP) via
+  `MicCalibration.fileText` with comments (method, normalisation, trusted range, smoothing, reference). **Save to
+  calibration library** = `MicCalLibrary.importFile` (now `@Observable`) and clears a stale invert flag; **Save a copy…**
+  writes anywhere; **Use this calibration for <input> now** = `AppModel.assignMicCalibration` (per-input mapping, invert
+  off, bumps `AppModel.micCalRevision`; an open wizard re-reads its mic cal through `reloadMicCalAssignment`).
+
 **Headphones** window: AutoEq search (index loaded by the catalog actor; "downloaded / cached / Offline —
 showing the list cached on …" state, retry), form-factor filter, measurer picker, preview plot (raw,
 AutoEq target, predicted), **Correction**: AutoEq's own filters or "Refit to <headphone target>" (`HeadphoneRefit`:
@@ -128,7 +158,7 @@ licence notice (kept either way), import as profile, assign to an output/data so
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
 .mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
 bypass, default profile, global bypass) · Targets (list, import, remove) · Microphones (calibration files,
-which inputs use them) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
+which inputs use them, **Calibrate a microphone…**, T26 below) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
 "after the correction EQ" with on/off, mix, move up/down, move before/after EQ, Edit… (plug-in window or generic
 parameter list, only on click), remove; "Add effect" menu from the catalogue grouped by manufacturer, Apple first,
 others "runs isolated"; missing plug-ins keep their settings) · **Monitoring** (sidetone: toggle, level, low cut,
@@ -273,7 +303,11 @@ wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.p
 `more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored
-measurement, Harman one click away). `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
+measurement, Harman one click away), `more-microphones.png`, and the mic-calibration flow (T26):
+`miccal-1-method`, `miccal-2-setup`, `miccal-3-level`, `miccal-4-swap`, `miccal-4b-level-new-mic`, `miccal-5-result`,
+`miccal-6-save`, `miccal-sidebyside-setup.png` (substitution with an invented 30 Hz–16 kHz reference file, so both ends are
+shaded; the deterministic preview room makes the "new" mic measure like the reference, so the curve is that file's
+shape). `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
 rendering shows controls in their inactive-window look (grey switches/accents).
 
 ## Manual test script (with the user present)
@@ -336,6 +370,10 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 - Retargeting (T28) is tested with the simulated room and synthetic measurements only. Profile notes keep the text
   written at calibration ("Fitted to …"); the Target picker shows the active target. Refits of large room fits take
   a moment (debug builds: seconds), shown as "Fitting…"; the menu shows no progress.
+- Mic transfer calibration in the app (T26) is tested with `FakeAudioRunner` capsules per input channel (each method end
+  to end, the substitution stages, refusals, file round trips) and seen only as offscreen previews; never with real mics,
+  a real swap, or a real loopback cable. The wizard's room gate (125 ms / 500 ms) is used as is; close placement keeps
+  reflections out, and the core warns about ripple, but no shorter gate is offered.
 - FIR WAV is export-only; REW text imports but REW can't read our export (format limitation).
 - System Settings deep links are undocumented anchors (best effort).
 - Launch at login is never registered by development builds.

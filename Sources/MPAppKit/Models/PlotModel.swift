@@ -35,9 +35,13 @@ public struct PlotModel: Equatable, Sendable {
     public var traces: [PlotTrace]
     public var usableRange: ClosedRange<Double>?
     public var dbRange: ClosedRange<Double>
+    /// Shade the frequencies *outside* `usableRange` (grey, "not trustworthy") instead of tinting the range itself.
+    public var shadeUntrusted = false
 
-    public init(traces: [PlotTrace], usableRange: ClosedRange<Double>? = nil, dbRange: ClosedRange<Double>? = nil) {
+    public init(traces: [PlotTrace], usableRange: ClosedRange<Double>? = nil, dbRange: ClosedRange<Double>? = nil,
+                shadeUntrusted: Bool = false) {
         self.traces = traces
+        self.shadeUntrusted = shadeUntrusted
         self.usableRange = usableRange.map { max($0.lowerBound, 20)...min($0.upperBound, 20_000) }
         self.dbRange = dbRange ?? Self.autoRange(traces)
     }
@@ -94,6 +98,17 @@ public struct PlotModel: Equatable, Sendable {
             traces.append(PlotTrace(label: "Predicted R", role: .verification, response: pp.offset(by: -ref)))
         }
         return PlotModel(traces: traces, usableRange: usableRange)
+    }
+
+    /// A derived mic calibration (T26): the curve as written (held flat outside the trustworthy range) and the
+    /// curve before holding (dotted), with the untrusted frequencies shaded. dB range at least ±6 dB around 0.
+    public static func micCalibration(calibration: FrequencyResponse, unheld: FrequencyResponse?,
+                                      trustedRange: ClosedRange<Double>) -> PlotModel {
+        var traces = [PlotTrace(label: "Mic response (saved)", role: .measurement, response: calibration)]
+        if let u = unheld { traces.append(PlotTrace(label: "Outside the trusted range, not used", role: .reference, response: u)) }
+        var range = autoRange(traces)
+        range = min(range.lowerBound, -10)...max(range.upperBound, 10)
+        return PlotModel(traces: traces, usableRange: trustedRange, dbRange: range, shadeUntrusted: true)
     }
 
     /// A plot of just an EQ curve (e.g. a profile without a stored measurement).

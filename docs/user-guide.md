@@ -276,13 +276,38 @@ More → Microphones.
 ## Calibrating a mic from a reference
 
 No cal file for a mic (a second measurement mic, a lavalier, an interface input)? Derive one by comparing it with
-something already known. This is command-line only for now (`mpcal miccal`, see the
-[CLI reference](cli.md#miccal)); the app imports the resulting file like any vendor file.
+something already known. In the app: **More → Microphones → Calibrate a microphone…**, or **No file? Calibrate a
+mic…** under the Measure wizard's mic-calibration row. On the command line: `mpcal miccal` (see the
+[CLI reference](cli.md#miccal)).
+
+**In the app** (`miccal-1-method.png` … `miccal-6-save.png`):
+
+1. *Method*: pick one of the four below; each has a one-line explanation.
+2. *Setup*: output device and channel(s) (the speaker, or the cabled output for loopback), the input device and the
+   channel of the new mic (side by side: also the reference mic's channel), the reference mic's calibration file
+   (import, with the same **Invert** option as the wizard), or, for a known speaker, the saved measurement: any
+   measurement stored in a profile (the wizard saves one with every measured profile), an `mpcal` measurement JSON
+   (keeps its trustworthy range) or a REW/CSV response export. Sweep length, repeats per sweep (averaged) and
+   **sweeps per mic** (compared with each other: two or more enable the "sweeps disagree" warning). Placement advice
+   for the method is shown underneath. A real output needs the same "sound will play" confirmation as the wizard.
+3. *Level*: the wizard's rules: starts at −40 dBFS, ± 3 dB or 1 dB, never above the ceiling, "Allow 6 dB louder" up to
+   −6 dBFS, and clipping or no signal blocks the sweep. Side by side checks both mics.
+4. *Measure*: side by side, loopback and known speaker take one click. **Substitution** is guided in two stages:
+   measure the reference mic → the app asks you to swap in the new mic at exactly the same spot → click **I've swapped
+   the mics** → check the new mic's level (the output level is locked after the reference sweep, so both mics hear the
+   same source) → measure the new mic.
+5. *Result*: the trustworthy range, the level against the reference, the spread between sweeps and the comparison's
+   ripple, the warnings and advice (level mismatch, reflections, sweeps that disagree, narrow range, reference file
+   coverage), and a chart of the curve with the untrusted ends shaded grey. Changing the reference file, its Invert
+   option or the known response re-derives from the same sweeps without playing again.
+6. *Save*: name (the file name), optional serial number, REW/Dayton or miniDSP layout. **Save to calibration library**
+   adds it to More → Microphones; **Save a copy…** writes it anywhere. Then **Use this calibration for <input> now**
+   makes it the input's calibration: the Measure wizard selects it for that input (with Invert off).
 
 **Methods**
 
 - **Reference mic, substitution**: measure the speaker with your calibrated mic, then put the uncalibrated mic (the
-  "DUT") at exactly the same spot and measure again. `mpcal measure` twice, then
+  "DUT") at exactly the same spot and measure again. The app guides both stages; on the command line `mpcal measure` twice, then
   `mpcal miccal derive --method substitution --dut dut.json --reference ref.json --reference-cal ref-cal.txt`.
 - **Reference mic, side by side**: both mics on two inputs of the same interface, recorded by one sweep:
   `mpcal miccal measure --method side-by-side --reference-channel … --dut-channel … --reference-cal …`.
@@ -316,7 +341,7 @@ rather than exported text: only they carry the quality data.
 - The result can never be better than the reference's own cal file, and only covers what the reference covers.
 
 Verified only on simulated mics and rooms (the derived curve matches the simulated DUT within 0.15 dB inside the
-trustworthy range); not yet tried with real microphones.
+trustworthy range; the app flow within 0.5 dB on its simulated chain); not yet tried with real microphones.
 
 ---
 

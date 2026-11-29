@@ -390,7 +390,8 @@ JSON (`--json`): `method`, `offsetDB`, `normalizationFrequency`, `trustedRange {
 
 One sweep, then the same derivation. Substitution needs a mic swap between two sweeps, so it is not offered here: run
 `mpcal measure` for each mic (reference with `--mic-cal`, or without and pass `--reference-cal` later), then
-`miccal derive --method substitution`.
+`miccal derive --method substitution`. The app's **Calibrate a microphone** window guides both sweeps and the swap
+interactively (see the [user guide](user-guide.md#calibrating-a-mic-from-a-reference)).
 
 ```
 mpcal miccal measure --method side-by-side|loopback|known-response --output <output> --out-channel <n[,n…]>

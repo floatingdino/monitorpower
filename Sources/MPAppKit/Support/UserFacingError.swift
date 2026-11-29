@@ -71,6 +71,10 @@ public enum ErrorMapper {
             default: rec = nil
             }
             return UserFacingError(title: context ?? "Can't continue yet", message: e.message, recovery: rec)
+        case let e as MicCalibrationRefusal:
+            if case .wizard(let w) = e { return map(w, context: context) }
+            let rec: RecoveryAction? = { if case .measurementUnusable = e { return .measureAgain }; return nil }()
+            return UserFacingError(title: context ?? "Can't continue yet", message: e.message, recovery: rec)
         case let e as MPAudioError: return map(e, title: context ?? "Audio problem")
         case let e as MeasurementError:
             let msg: String

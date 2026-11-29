@@ -106,6 +106,55 @@ public enum PreviewRenderer {
         save("wizard-lr-7-verify", WizardView(wizard: lr), size: CGSize(width: 700, height: 1300))
         if let e = lr.error { problems.append("wizard L/R: \(e.title): \(e.message)") }
 
+        // Mic transfer calibration (T26): substitution on the interface's mic input with a reference file covering
+        // 30 Hz–16 kHz (so the untrusted ends are shaded). The preview room is deterministic, so the "new" mic measures
+        // like the reference and the derived curve is the reference file's own shape.
+        let refCalURL = scratch.appendingPathComponent("ECM8000 reference 0815.txt")
+        try? "*1000Hz\t-42.0\n30\t-2.5\n40\t-1.2\n60\t-0.4\n100\t0.0\n1000\t0.0\n3000\t0.4\n6000\t1.5\n9000\t3.0\n12000\t2.2\n16000\t-1.0\n"
+            .write(to: refCalURL, atomically: true, encoding: .utf8)
+        let mc = app.makeMicCalibrator()
+        let micSize = CGSize(width: 700, height: 760)
+        save("miccal-1-method", MicCalibrationView(model: mc), size: micSize)
+        mc.goTo(.setup)
+        mc.outputUID = PreviewDevices.interface.uid
+        mc.outputChannels = [1]
+        mc.inputUID = PreviewDevices.interface.uid
+        mc.dutChannel = 1
+        mc.physicalOutputConfirmed = true
+        mc.importReferenceCal(from: refCalURL)
+        mc.sweepDuration = 3
+        mc.takes = 2
+        save("miccal-2-setup", MicCalibrationView(model: mc), size: CGSize(width: 700, height: 1150))
+        mc.goTo(.level)
+        for _ in 0..<4 { mc.raiseCeiling() }
+        for _ in 0..<8 { mc.raiseLevel() }
+        await mc.playLevelCheck()
+        save("miccal-3-level", MicCalibrationView(model: mc), size: micSize)
+        await mc.measureNext()
+        save("miccal-4-swap", MicCalibrationView(model: mc), size: micSize)
+        mc.confirmSwap()
+        await mc.playLevelCheck()
+        save("miccal-4b-level-new-mic", MicCalibrationView(model: mc), size: micSize)
+        await mc.measureNext()
+        save("miccal-5-result", MicCalibrationView(model: mc), size: CGSize(width: 700, height: 900))
+        mc.calibrationName = "Lavalier 1 (from ECM8000)"
+        mc.serialNumber = "LV-0042"
+        mc.goTo(.save)
+        mc.saveToLibrary()
+        save("miccal-6-save", MicCalibrationView(model: mc), size: micSize)
+        if let e = mc.error { problems.append("mic calibration: \(e.title): \(e.message)") }
+        if mc.result == nil || mc.savedEntry == nil { problems.append("mic calibration: no result saved (\(mc.resultProblem ?? "-"))") }
+        let sbs = app.makeMicCalibrator()
+        sbs.method = .sideBySide
+        sbs.outputUID = PreviewDevices.interface.uid
+        sbs.outputChannels = [1]
+        sbs.inputUID = PreviewDevices.interface.uid
+        sbs.dutChannel = 0
+        sbs.referenceChannel = 1
+        sbs.referenceCalID = app.micCals.entries.first?.id
+        sbs.goTo(.setup)
+        save("miccal-sidebyside-setup", MicCalibrationView(model: sbs), size: CGSize(width: 700, height: 1150))
+
         // Headphone library (invented index served from memory).
         let c = app.catalog
         let sha = AutoEqConfiguration.defaultPinnedCommit
@@ -164,6 +213,7 @@ public enum PreviewRenderer {
         save("more-monitoring-inputs", ScrollView { InputStripsSection(model: app.inputFX).padding(12) }, size: CGSize(width: 900, height: 900))
         if !app.inputFX.isRunning || app.inputFX.strips.count != 3 { problems.append("input-fx preview: strips not running") }
         save("more-settings", MoreWindowView(manager: manager, effects: effects, initialTab: "settings"), size: moreSize)
+        save("more-microphones", MoreWindowView(manager: manager, effects: effects, initialTab: "mics"), size: moreSize)
         // Target switched without recalibrating (T28): the measured profile refitted to B&K 1974, the original target one click away.
         await manager.retargetSelected(to: "room.bk-1974")
         if let e = manager.error { problems.append("retarget: \(e.title): \(e.message)") }

@@ -1,5 +1,6 @@
 import Foundation
 import MPCurves
+import Observation
 
 /// One imported microphone calibration file.
 public struct MicCalEntry: Identifiable, Equatable, Sendable {
@@ -23,6 +24,8 @@ public struct MicCalEntry: Identifiable, Equatable, Sendable {
 }
 
 /// Imported mic calibration files, copied into `directory` so they survive the original moving.
+/// Observable so lists refresh when another window (the mic-calibration flow) adds a file.
+@Observable
 public final class MicCalLibrary {
     public let directory: URL
     public private(set) var entries: [MicCalEntry] = []

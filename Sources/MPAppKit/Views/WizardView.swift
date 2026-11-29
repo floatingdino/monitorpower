@@ -107,6 +107,7 @@ public struct WizardView: View {
 
 private struct SetupStep: View {
     @Bindable var wizard: MeasurementWizardModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Form {
@@ -175,7 +176,13 @@ private struct SetupStep: View {
                     Toggle("Invert (file stores the correction, not the mic's response)", isOn: $wizard.micCalInverted)
                         .help("Most files (miniDSP, Dayton, REW) list the mic's own response, which is subtracted. Turn this on only for a file that lists the correction to add.")
                 }
-                Text("Remembered for this input device (the invert setting for this file).").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Remembered for this input device (the invert setting for this file).").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("No file? Calibrate a mic…") { activateApp(); openWindow(id: WindowID.micCalibration) }
+                        .controlSize(.small)
+                        .help("Make a calibration file for this mic from a calibrated reference mic, a loopback cable or a speaker you measured before.")
+                }
             }
             Section("Target") {
                 HStack {
@@ -221,6 +228,7 @@ private struct SetupStep: View {
         }
         .formStyle(.grouped)
         .onAppear { wizard.refreshDevices() }
+        .onChange(of: wizard.app.micCalRevision) { wizard.reloadMicCalAssignment() }
     }
 
     private func channelToggles(count: Int, selection: Binding<Set<Int>>) -> some View {

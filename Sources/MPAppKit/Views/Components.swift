@@ -7,6 +7,8 @@ public enum WindowID {
     public static let wizard = "measure"
     public static let headphones = "headphones"
     public static let more = "more"
+    /// "Calibrate a microphone" (T26).
+    public static let micCalibration = "mic-calibration"
 }
 
 /// Error card with an optional recovery button.

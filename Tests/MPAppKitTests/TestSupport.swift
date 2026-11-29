@@ -142,6 +142,10 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
     /// the mic hears the acoustic sum of the driven channels listed here (channels not listed are silent,
     /// e.g. a loopback output); when empty, every request is one speaker as before.
     var speakers: [Int: (gainDB: Double, mode: PEQFilter?)] = [:]
+    /// T26: per-input-channel "capsules" for `.loopback`. A requested input channel listed here records the acoustic
+    /// signal (the mic path, latency and noise included) through these filters, so two mics (or a swapped mic) can be
+    /// told apart; unlisted channels behave as before (first row = mic, others = electrical loopback).
+    var inputCapsules: [Int: [PEQFilter]] = [:]
     private(set) var requests: [PlayRecordRequest] = []
     private(set) var signals: [[Float]] = []
 
@@ -150,8 +154,8 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
     var callCount: Int { lock.withLock { requests.count } }
 
     func playRecord(_ request: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
-        let (b, spk): (Behaviour, [Int: (gainDB: Double, mode: PEQFilter?)]) = lock.withLock {
-            requests.append(request); signals.append(signal); return (behaviour, speakers)
+        let (b, spk, capsules): (Behaviour, [Int: (gainDB: Double, mode: PEQFilter?)], [Int: [PEQFilter]]) = lock.withLock {
+            requests.append(request); signals.append(signal); return (behaviour, speakers, inputCapsules)
         }
         // PlayRecordSession's ceiling guard.
         let ceiling = Float(pow(10, request.maxOutputGainDB / 20))
@@ -194,6 +198,14 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
         if request.inputChannels.count > 1 {
             // Loopback reference channel: the scaled signal, no latency beyond the device's.
             rows.append(signal.map { $0 * scale } + [Float](repeating: 0, count: n - signal.count))
+        }
+        if case .loopback = b, !capsules.isEmpty {
+            for (k, c) in request.inputChannels.enumerated() where k < rows.count {
+                guard let filters = capsules[c] else { continue }
+                var y = [mic]
+                if !filters.isEmpty { BiquadProcessor(channelCount: 1, filters: filters, preampDB: 0, sampleRate: request.sampleRate).process(&y) }
+                rows[k] = y[0]
+            }
         }
         return RecordedTake(recording: rows, sampleRate: request.sampleRate, appliedGainDB: Double(20 * log10(scale)))
     }

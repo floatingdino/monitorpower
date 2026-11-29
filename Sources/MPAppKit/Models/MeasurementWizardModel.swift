@@ -197,6 +197,13 @@ public final class MeasurementWizardModel {
         }
     }
 
+    /// Re-reads the calibration remembered for the current input (after the mic-calibration flow assigned one, T26).
+    public func reloadMicCalAssignment() {
+        guard let uid = inputUID, let id = app.settings.settings.micCalibrationByInputUID[uid],
+              app.micCals.entry(id: id) != nil, id != micCalID else { return }
+        micCalID = id
+    }
+
     /// The selected calibration with the invert option applied.
     public var effectiveMicCalibration: MicCalibration? {
         app.micCals.entry(id: micCalID)?.calibration.withInversion(micCalInverted)

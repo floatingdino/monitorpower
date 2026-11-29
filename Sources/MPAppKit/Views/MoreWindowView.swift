@@ -328,6 +328,7 @@ private struct TargetsTab: View {
 
 private struct MicCalTab: View {
     @Bindable var manager: ProfileManagerModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -348,6 +349,11 @@ private struct MicCalTab: View {
             HStack {
                 Button("Import calibration file…") { if let u = FilePanels.open() { manager.importMicCal(from: u) } }
                 Text("miniDSP UMIK, REW .cal/.txt, Dayton EMM-6/UMM-6, CSV.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Calibrate a microphone…") { activateApp(); openWindow(id: WindowID.micCalibration) }
+                Text("No file for a mic or input? Make one from a calibrated reference mic, a loopback cable or a speaker you measured before.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)

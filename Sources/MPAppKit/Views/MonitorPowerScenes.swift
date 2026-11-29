@@ -30,6 +30,11 @@ public struct MonitorPowerScenes: Scene {
             MoreWindowRoot(app: model)
         }
         .windowResizability(.contentMinSize)
+
+        Window("Calibrate a Microphone", id: WindowID.micCalibration) {
+            MicCalibrationWindowRoot(app: model)
+        }
+        .windowResizability(.contentMinSize)
     }
 
     private var menuBarSymbol: String {
@@ -53,6 +58,23 @@ private struct WizardWindowRoot: View {
         .toolbar {
             ToolbarItem {
                 Button("Start over") { wizard = app.makeWizard() }.disabled(wizard?.busy == true)
+            }
+        }
+    }
+}
+
+private struct MicCalibrationWindowRoot: View {
+    let app: AppModel
+    @State private var model: MicTransferCalibrationModel?
+
+    var body: some View {
+        Group {
+            if let model { MicCalibrationView(model: model) } else { ProgressView() }
+        }
+        .onAppear { if model == nil { model = app.makeMicCalibrator() } }
+        .toolbar {
+            ToolbarItem {
+                Button("Start over") { model = app.makeMicCalibrator() }.disabled(model?.busy == true)
             }
         }
     }

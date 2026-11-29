@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "MPCurves", targets: ["MPCurves"]),
         .library(name: "MPAudio", targets: ["MPAudio"]),
         .library(name: "MPFit", targets: ["MPFit"]),
+        .library(name: "MPSim", targets: ["MPSim"]),
         .library(name: "MPProfile", targets: ["MPProfile"]),
     ],
     targets: [
@@ -21,12 +22,14 @@ let package = Package(
         .target(name: "MPCurves", dependencies: ["MPCore"], resources: [.process("Resources")]),
         .target(name: "MPAudio"),
         .target(name: "MPFit", dependencies: ["MPCore"]),
+        .target(name: "MPSim", dependencies: ["MPCore", "MPMeasure"]),
         .target(name: "MPProfile", dependencies: ["MPCore"]),
         .testTarget(name: "MPCoreTests", dependencies: ["MPCore"]),
         .testTarget(name: "MPMeasureTests", dependencies: ["MPMeasure"]),
         .testTarget(name: "MPCurvesTests", dependencies: ["MPCurves"]),
         .testTarget(name: "MPAudioTests", dependencies: ["MPAudio"]),
         .testTarget(name: "MPFitTests", dependencies: ["MPFit"]),
+        .testTarget(name: "MPSimTests", dependencies: ["MPSim"]),
         .testTarget(name: "MPProfileTests", dependencies: ["MPProfile"]),
     ],
     swiftLanguageModes: [.v5]

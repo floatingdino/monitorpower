@@ -1,0 +1,111 @@
+# MonitorPower backlog
+
+All-in-one home audio calibration for macOS: measure → fit to a target → apply system-wide,
+per output device. This file is the single source of truth for project state; a fresh
+coordinator session resumes by reading it top to bottom.
+
+## How to resume (coordinator)
+
+1. Read this file. Run `swift test` to confirm the tree is green.
+2. Any task marked `doing` with no running agent: inspect its owned paths, then re-delegate or finish.
+3. Pick every `todo` task whose deps are `done` and whose owned paths don't overlap; delegate each
+   to an Opus agent using the brief template below. Update status here before and after.
+4. After each agent reports: run the full `swift test` yourself, read the diff, then mark `done`.
+
+Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
+
+## Decisions
+
+- **Platform**: native macOS 14.4+, Swift (SwiftPM, language mode 5), Accelerate for DSP. No JUCE, no kernel/HAL driver.
+- **System-wide "slot-in"**: Core Audio process taps (`AudioHardwareCreateProcessTap`, macOS 14.2+) into an
+  aggregate device → EQ → real output. Needs only the System Audio Recording permission; no BlackHole install.
+- **"Universal"** = works with any output/input device, and profiles export to common formats
+  (EqualizerAPO/AutoEq ParametricEQ.txt, REW filter text, CamillaDSP YAML, FIR WAV).
+- **Headphones**: can't be measured with a room mic; headphone profiles come from importing AutoEq-style
+  measurement CSVs / ParametricEQ.txt, fitted to headphone targets.
+- **Testing**: everything must pass hardware-free. A simulated speaker+room (`MPSim`) drives the full
+  measure→fit→verify loop in CI-style tests. Real-hardware tests are gated behind `MP_HW_TESTS=1`.
+- **Plugin hosting (stretch)**: AU first via AVAudioUnit/AUAudioUnit (native). VST3 only if research (T06) shows a clean path.
+- **App shell**: SwiftPM executable bundled into a `.app` by script (Info.plist with mic + audio-capture usage strings), no .xcodeproj.
+
+## Module map (one owner per directory at a time)
+
+| Target | Purpose |
+|---|---|
+| `MPCore` | FrequencyResponse, PEQFilter, FFT, biquads, smoothing, interpolation, WAV I/O |
+| `MPMeasure` | Log sweep, deconvolution, IR gating, response extraction, averaging |
+| `MPCurves` | Target curves (built-in + import), mic calibration files |
+| `MPFit` | PEQ auto-fit, preamp/headroom, optional FIR |
+| `MPSim` | Simulated speaker/room/mic for conformance tests |
+| `MPProfile` | Profile model, per-device store, import/export formats |
+| `MPAudio` | Device enumeration, play+record, process tap, realtime EQ engine |
+| `MPHost` | (stretch) AU chain host, input→output passthrough, sidetone |
+| `mpcal` | CLI over all of the above |
+| `MonitorPowerApp` | Menu-bar SwiftUI app |
+
+## Tasks
+
+### Wave 1 — foundations (parallel)
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| T01 | doing | — | `Sources/MPCore`, `Tests/MPCoreTests` | Biquad (RBJ coeffs from PEQFilter, complex response, cascade response, realtime-safe processor), fractional-octave smoothing, log-grid resample/interpolate, FrequencyResponse arithmetic (add/sub/normalise/average), WAV read/write. Keep existing public signatures. |
+| T02 | doing | — | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Exponential sine sweep + inverse filter, deconvolution to IR, peak alignment, frequency-dependent/gated windowing, IR→FrequencyResponse, multi-measurement averaging (power + vector), SNR/clipping/level quality checks. Tests against synthetic systems with known responses. |
+| T03 | doing | — | `Sources/MPCurves`, `Tests/MPCurvesTests` | Built-in targets (flat, Harman-style room with adjustable bass shelf + tilt, B&K 1974, Harman OE 2018 / IE 2019 headphone, X-curve), target import (CSV, REW txt, AutoEq csv), mic calibration import (miniDSP UMIK, REW .cal/.txt, Dayton, with sensitivity header + optional phase) and apply-to-measurement. |
+| T05 | doing | — | `Sources/MPAudio`, `Tests/MPAudioTests` | Core Audio device enumeration (UID, name, channels, rates, transport, default in/out), device-change listener, synchronous play+record of a buffer on chosen devices/channels with latency reporting, and a process-tap spike (tap system audio → passthrough to a device) documenting permissions. No audible output unattended. |
+| T06 | doing | — | `docs/research.md` | Prior-art + licensing check: AutoEq (data + targets licence, DB layout), REW formats, CamillaDSP, eqMac, process-tap gotchas, VST3 SDK licence + minimal hosting path, AU hosting API. Recommend reuse vs build per item. |
+
+### Wave 2 — calibration pipeline
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| T07 | todo | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
+| T08 | todo | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
+| T09 | todo | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
+| T10 | todo | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
+| T11 | todo | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
+
+### Wave 3 — live system
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| T12 | todo | T01,T05,T09 | `Sources/MPAudio/Engine*` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
+| T13 | todo | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
+| T14 | todo | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
+| T15 | todo | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
+| T16 | todo | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
+| T17 | todo | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
+
+### Stretch — host + sidetone
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| S01 | todo | T05,T12 | `Sources/MPHost` | AU host: scan components, instantiate effect AUs into ordered chains on the output path and on an input path; state save/restore in profiles; plugin UI window. |
+| S02 | todo | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
+| S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
+| S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
+
+## Host requirements (waiting on user)
+
+See the coordinator's first report. Track answers here:
+
+- [x] Git: commit locally to main after each verified task (answered 2026-11-29). No push.
+- [ ] Audible test signals on Scarlett 2i4 / speakers OK, and when?
+- [ ] Physical loopback cable (Scarlett out 3/4 → in 1/2) for hardware-in-loop tests?
+- [ ] Measurement mic model + calibration file path
+- [ ] Microphone + System Audio Recording permissions granted to the Claude app / built binaries
+- [ ] Sign with the Developer ID identity in the keychain, or ad-hoc only?
+
+## Agent brief template
+
+> You are implementing task **<ID>** of MonitorPower (`/Users/sam/code/monitorpower`). Read `BACKLOG.md`
+> (Decisions + Module map + your task row) first. You own only: <paths>. Do not edit anything else —
+> other agents are editing sibling targets in this same checkout right now; if a file outside your
+> paths needs changing (incl. `Package.swift`), say so in your report instead.
+> Build/test with your own scratch dir so you don't fight over locks:
+> `swift build --scratch-path .build-<ID> --target <Target>` and
+> `swift test --scratch-path .build-<ID> --filter <Target>Tests`. If the build fails in a target you
+> don't own, wait a minute and retry; don't fix it.
+> No git commits, no network installs, no audible audio output, nothing needing sudo.
+> Done = public API documented with doc comments, tests pass, report lists: public API summary,
+> test count, anything you could not verify, and requested changes outside your paths.

@@ -1,0 +1,27 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+// One target per module so agents can own disjoint directories.
+// Add new targets here (coordinator-owned file; agents: request changes in your report
+// unless your task says you own a Package.swift edit).
+let package = Package(
+    name: "MonitorPower",
+    platforms: [.macOS("14.4")],
+    products: [
+        .library(name: "MPCore", targets: ["MPCore"]),
+        .library(name: "MPMeasure", targets: ["MPMeasure"]),
+        .library(name: "MPCurves", targets: ["MPCurves"]),
+        .library(name: "MPAudio", targets: ["MPAudio"]),
+    ],
+    targets: [
+        .target(name: "MPCore"),
+        .target(name: "MPMeasure", dependencies: ["MPCore"]),
+        .target(name: "MPCurves", dependencies: ["MPCore"], resources: [.process("Resources")]),
+        .target(name: "MPAudio"),
+        .testTarget(name: "MPCoreTests", dependencies: ["MPCore"]),
+        .testTarget(name: "MPMeasureTests", dependencies: ["MPMeasure"]),
+        .testTarget(name: "MPCurvesTests", dependencies: ["MPCurves"]),
+        .testTarget(name: "MPAudioTests", dependencies: ["MPAudio"]),
+    ],
+    swiftLanguageModes: [.v5]
+)

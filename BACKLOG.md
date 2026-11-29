@@ -56,7 +56,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 |---|---|---|---|---|
 | T01 | done | — | `Sources/MPCore`, `Tests/MPCoreTests` | Biquad (RBJ coeffs from PEQFilter, complex response, cascade response, realtime-safe processor), fractional-octave smoothing, log-grid resample/interpolate, FrequencyResponse arithmetic (add/sub/normalise/average), WAV read/write. Keep existing public signatures. |
 | T02 | doing | — | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Exponential sine sweep + inverse filter, deconvolution to IR, peak alignment, frequency-dependent/gated windowing, IR→FrequencyResponse, multi-measurement averaging (power + vector), SNR/clipping/level quality checks. Tests against synthetic systems with known responses. |
-| T03 | doing | — | `Sources/MPCurves`, `Tests/MPCurvesTests` | Built-in targets (flat, Harman-style room with adjustable bass shelf + tilt, B&K 1974, Harman OE 2018 / IE 2019 headphone, X-curve), target import (CSV, REW txt, AutoEq csv), mic calibration import (miniDSP UMIK, REW .cal/.txt, Dayton, with sensitivity header + optional phase) and apply-to-measurement. |
+| T03 | done | — | `Sources/MPCurves`, `Tests/MPCurvesTests` | Built-in targets (flat, Harman-style room with adjustable bass shelf + tilt, B&K 1974, Harman OE 2018 / IE 2019 headphone, X-curve), target import (CSV, REW txt, AutoEq csv), mic calibration import (miniDSP UMIK, REW .cal/.txt, Dayton, with sensitivity header + optional phase) and apply-to-measurement. |
 | T05 | doing | — | `Sources/MPAudio`, `Tests/MPAudioTests` | Core Audio device enumeration (UID, name, channels, rates, transport, default in/out), device-change listener, synchronous play+record of a buffer on chosen devices/channels with latency reporting, and a process-tap spike (tap system audio → passthrough to a device) documenting permissions. No audible output unattended. |
 | T06 | doing | — | `docs/research.md` | Prior-art + licensing check: AutoEq (data + targets licence, DB layout), REW formats, CamillaDSP, eqMac, process-tap gotchas, VST3 SDK licence + minimal hosting path, AU hosting API. Recommend reuse vs build per item. |
 
@@ -115,3 +115,10 @@ See the coordinator's first report. Track answers here:
 > No git commits, no network installs, no audible audio output, nothing needing sudo.
 > Done = public API documented with doc comments, tests pass, report lists: public API summary,
 > test count, anything you could not verify, and requested changes outside your paths.
+
+## Follow-ups noted during review
+
+- MPCurves has a private `LogInterpolator` duplicating MPCore resampling — consolidate (small cleanup task after wave 2).
+- Built-in Harman-style room, B&K 1974 and X-curve targets are approximations (`isApproximation = true`), not digitised from sources. Harman headphone CSVs come from AutoEq (MIT repo; Harman has not separately licensed the curves) — recheck before any commercial distribution.
+- Mic-cal parsers are tested against hand-written fixtures only; validate with the user's real calibration file when provided.
+- `BiquadProcessor` realtime safety is by inspection only; T12 should add an allocation check.

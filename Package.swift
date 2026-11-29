@@ -42,6 +42,7 @@ let package = Package(
         .testTarget(name: "MPAudioTests", dependencies: ["MPAudio"]),
         .testTarget(name: "MPFitTests", dependencies: ["MPFit"]),
         .testTarget(name: "MPSimTests", dependencies: ["MPSim"]),
+        .testTarget(name: "ConformanceTests", dependencies: ["MPCore", "MPMeasure", "MPCurves", "MPFit", "MPSim", "MPProfile"]),
         .testTarget(name: "MPProfileTests", dependencies: ["MPProfile"]),
     ],
     swiftLanguageModes: [.v5]

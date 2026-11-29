@@ -65,9 +65,9 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
 | T07 | done | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
-| T08 | doing | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
+| T08 | done | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
 | T09 | done | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
-| T10 | todo | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
+| T10 | doing | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
 | T11 | doing | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
 
 | T19 | doing | T02 | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Hardware-driven fixes from the first real recordings (`measurements/*.wav`, gitignored): band-limit the noise-floor estimate to the measurement band (cable loopback "noise" is 98% <20 Hz DC/drift), clamp band SNR (−3000 dB sentinel), make the verdict per-band aware (mic noise is 97% <95 Hz rumble + 50 Hz hum while >105 Hz is clean), recommend sweep length/repeats needed for LF SNR, add offline analysis of a saved recording as a regression fixture. |
@@ -169,3 +169,8 @@ See the coordinator's first report. Track answers here:
 - Format codecs verified against Equalizer APO / CamillaDSP source and docs only, never against the running apps. REW export layout is unverified (import is tolerant).
 - Coordinator rule: while agents have work in progress, verify a finished module with exit status checked (not a grep in an && chain), in an isolated scratch package if the shared build is broken.
 - User (2026-11-29): green light to request System Audio Recording (user clicks Allow on the prompt — agents never approve it) and to build/set up an audio driver if required. Driver install still needs the user's admin password: deliver an install script, never run sudo.
+
+## T08 outcomes
+
+- MPMeasure's default 500 ms half-Hann gate smooths high-Q LF modes (up to 2.6 dB error <300 Hz in a boomy room; exact when ungated). Room measurements for fitting should use the frequency-dependent window or a long/rectangular gate at LF — decide the product default in T10.
+- Sim verified at 48 kHz only; reverberant tail has no frequency-dependent decay.

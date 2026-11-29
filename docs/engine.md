@@ -210,6 +210,55 @@ and `hogModeOwnerPID`.
   X32 tap, `AudioDeviceStart`, and the first-cycle watchdog producing `.systemAudioPermissionMissing(notDetermined)`.
 * `LiveEngineTests.testLiveTapEQIntoWingSimulator` will verify the applied response (±0.5 dB, 100 Hz–16 kHz) once the
   permission is granted to the Claude app; its analysis code is validated offline by `testLiveAnalysisOnSyntheticRecording`.
+* A terminal / the Claude agent can't get that permission at all (the responsible process declares no
+  `NSAudioCaptureUsageDescription`, so TCC stays `notDetermined` and never prompts). Use the app's headless
+  **live self-test** instead (next section), which runs the same check under `MonitorPower.app`'s identity.
 * `MP_LIVE_ENGINE_TEST=1 swift test --filter testProductPathGlobalMutedTapToDefaultOutput` (optional
   `MP_LIVE_ENGINE_SECONDS`, default 10) runs the product path to the default physical output with the default
   ProfileStore's assignments — only with someone at the speakers.
+
+## Live self-test in the app (T24)
+
+`LiveSelfTest` (Sources/MPEngine/LiveSelfTest.swift) is the shared, non-test implementation of the
+`testLiveTapEQIntoWingSimulator` check: process tap on **our own pid's output to the X32 Simulator** (unmuted) →
+`CorrectionEngine` with `LiveSelfTest.referenceEQ` → **Wing Simulator** out 1/2; 3 s of −20 dBFS white noise on X32
+out 1/2; Wing in 1/2 recorded, aligned (FFT cross-correlation), Welch transfer estimate vs the analytic cascade at
+1/3 octave from 100 Hz (grid stops at 12.8 kHz, below 16 kHz). Pass = max error < 0.5 dB on both channels. Virtual
+devices only: both must report a virtual transport and every session uses `allowPhysicalOutput: false`.
+`LiveEngineTests` calls it with no permission wait and no prompts; `LiveSelfTestTests` covers the pure analysis on
+synthetic recordings.
+
+The app runs it headless, before any UI, engine, ProfileStore or login-item code:
+
+```sh
+scripts/bundle.sh   # if dist/MonitorPower.app is older than this change
+open -W -n dist/MonitorPower.app --args --live-selftest /absolute/path/selftest.json
+# or: open -W -n --env MP_LIVE_SELFTEST_OUT=/absolute/path/selftest.json dist/MonitorPower.app
+# optional: --env MP_LIVE_SELFTEST_WAIT=120 (seconds to wait for the prompts, default 60)
+```
+
+Use an absolute path (`open` starts the app with cwd `/`). `-W` waits for the exit; `open` does not return the
+app's exit status or stdout (add `--stdout <file>` / `--stderr <file>` to capture the one-line summary and the
+permission-wait progress), so read the JSON. Run the bundle's binary directly
+(`dist/MonitorPower.app/Contents/MacOS/MonitorPower --live-selftest …`) only for its exit code: launched from a
+terminal it is attributed to the terminal and will report `permissionMissing`. Exit codes: 0 pass, 1 otherwise,
+2 JSON not writable, 64 usage error.
+
+Permissions: the microphone prompt comes first (needed to record the Wing input; skipped when already decided), then
+starting the tap triggers the System Audio Recording prompt; the engine start is retried (3 s first-cycle watchdog
+per attempt) until the permission arrives or the wait runs out. Denied → `permissionMissing` immediately.
+
+JSON (`LiveSelfTest.Result`, pretty-printed, sorted keys, ISO-8601 date):
+
+| Key | Meaning |
+|---|---|
+| `outcome` | `pass` · `fail` · `skippedNoSimulators` · `permissionMissing` · `error` |
+| `message` | human explanation |
+| `timestamp` | start time |
+| `permissionsBefore` / `permissionsAfter` | `{systemAudioCapture, microphone}`: `authorized`/`denied`/`notDetermined`/`restricted`/`unknown` (System Audio via the read-only private preflight) |
+| `sourceDeviceUID` / `outputDeviceUID` | X32 / Wing simulator UIDs |
+| `sampleRate` | simulator rate (absent if not found) |
+| `thresholdDB` | 0.5 |
+| `channels[]` | `{channel, lagFrames, maxErrorDB, worstFrequencyHz, passed, note}` (nil values omitted) |
+| `engine` | `{sampleRate, tapSampleRate, tapChannels, cycles, callbackLoad, peakCallbackLoad, lateCycles, overloads, limitedFrames, latencyIODeltaFrames, latencyBufferFrames, latencyRendererFrames, latencyOutputDeviceFrames, latencyAddedFrames}` (absent if the engine never ran) |
+| `startAttempts`, `permissionWaitedSeconds` | engine start attempts and time until the engine started / gave up |

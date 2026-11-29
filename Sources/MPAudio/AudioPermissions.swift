@@ -62,6 +62,26 @@ public enum AudioPermissions {
         /// System Audio Recording status from the private `TCCAccessPreflight` (ignores `isEnabled`).
         public static func preflightSystemAudioCapture() -> Status { preflight("kTCCServiceAudioCapture") }
 
+        /// Asks TCC to show the System Audio Recording prompt through the **private** `TCCAccessRequest` SPI
+        /// (there is no public request API, and starting a process tap did not prompt in the T24 app run).
+        /// Blocks up to `timeout` seconds for the user's answer. Returns the granted flag, or nil if the SPI is
+        /// missing or the user has not answered in time. Never call from the main thread of a UI app.
+        public static func requestSystemAudioCapture(timeout: TimeInterval) -> Bool? {
+            guard let handle = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY),
+                  let sym = dlsym(handle, "TCCAccessRequest") else { return nil }
+            typealias Fn = @convention(c) (CFString, CFDictionary?, @convention(block) (Bool) -> Void) -> Void
+            let fn = unsafeBitCast(sym, to: Fn.self)
+            let sem = DispatchSemaphore(value: 0)
+            let answer = NSLock()
+            nonisolated(unsafe) var granted: Bool?
+            fn("kTCCServiceAudioCapture" as CFString, nil) { ok in
+                answer.withLock { granted = ok }
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + timeout)
+            return answer.withLock { granted }
+        }
+
         /// Any TCC service, e.g. `"kTCCServiceMicrophone"` (ignores `isEnabled`). `.unknown` if the SPI is missing.
         public static func preflight(_ service: String) -> Status {
             guard let handle = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY),

@@ -82,6 +82,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T15 | done | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
 | T16 | blocked(user present + System Audio Recording) | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
 | T17 | done | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
+| T25 | todo (user request 2026-11-30) | T12,T11,T14 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-pair profiles on multi-output devices: assign a different profile to each stereo pair of one device (e.g. Scarlett outs 1–2 monitors, 3–4 headphones). Needs: assignment keyed by device + channel pair, engine rendering several pairs at once (one EQ per pair, system audio duplicated or routed to chosen pairs), per-pair measurement in the wizard/CLI, UI to pick pairs and their profiles. |
 
 ### Stretch — host + sidetone
 
@@ -263,6 +264,16 @@ Full suite on a clean build: **603 tests, 0 failures, 5 gated skips** (live Auto
 T23 added: multi-channel `mpcal measure`; wizard sweeps 3–30 s × 1–8 repeats, 1 dB level steps, "use suggested settings"; separate L/R calibration (`MPFit.StereoFit`, per-channel EQ in one profile; Profiles editor keeps the right channel but only edits the left → follow-up: right-channel PEQ editor); `verify` clamps to usable range; `--level` > −6 exits 3; mic-cal invert (`MicCalibration.inverted`; judgement: the EMM-6 file 29652.txt stores the mic *response*, invert off — shape reasoning only); guard against correcting into "MonitorPower Output"; AutoEq `--refit-target`. Current LF advice for this room: 23 s sweep or 8×3.2 s for the 62.5 Hz band (older "15 s / 5×3 s" notes above are superseded).
 
 Everything remaining needs the user (see docs/first-run-checklist.md):
+   (2026-11-30: user allowed it for Claude.app, but tests still see notDetermined — Claude.app launches the agent via a
+   `disclaimer` helper, so the TCC-responsible app is `com.anthropic.claude-code`
+   (`~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app`), not Claude.app. Grant that, or run
+   the tests from Terminal.app.)
+   T24 (2026-11-30): added `MonitorPower.app --live-selftest <abs.json>` (inaudible X32→Wing simulator loopback under
+   the app's own TCC identity; see docs/engine.md). Run 1: mic prompt answered, but starting the tap showed NO System
+   Audio prompt in 120 s → added an explicit private `TCCAccessRequest` call. Run 2: nobody answered the prompts
+   (rebuild reset the ad-hoc grant). Still unverified: needs the user present. Open question for the product: the
+   normal app may also need the explicit request; ad-hoc signing loses grants on every rebuild (a stable signing
+   identity would fix it — user decision).
 1. Allow System Audio Recording → run `swift test --filter LiveEngineTests`, then first launch of `dist/MonitorPower.app` and the tap coverage matrix (T16).
 2. Real calibration run: multi-position, 20–30 s sweeps, L and R separately, verify step.
 3. `Driver/install.sh` (admin) → post-install checklist → processed mic (S05).

@@ -46,6 +46,20 @@ app). This grant is separate from the one `MonitorPower.app` will ask for in ste
 ±0.5 dB from 100 Hz to 16 kHz. `testProductPathGlobalMutedTapToDefaultOutput` still reports *skipped*, which is
 expected.
 
+**If no prompt ever appears for the terminal** (TCC can only prompt for an app that declares a System Audio
+Recording usage string, and terminals / the Claude app may not), run the same silent check inside MonitorPower
+instead. It writes a JSON result and quits; no menu-bar icon, no correction engine, your profiles are untouched:
+```sh
+scripts/bundle.sh                       # only if dist/MonitorPower.app predates the --live-selftest option
+open -W -n dist/MonitorPower.app --args --live-selftest "$PWD/selftest.json"
+cat selftest.json
+```
+macOS asks MonitorPower for **Microphone** and then **System Audio Recording**; click **Allow** on both (it waits up to
+60 s; add `--env MP_LIVE_SELFTEST_WAIT=120` before the app path for longer). **Worked if:** `"outcome" : "pass"`, both
+`channels` with `maxErrorDB` below 0.5. `permissionMissing` means a prompt was denied or timed out: allow MonitorPower
+in System Settings and run it again. These grants belong to MonitorPower.app, so they also count for step 2 (until the
+next rebuild with ad-hoc signing, see step 9).
+
 **Optional, audible: the real product path.** This routes **all Mac audio** through the engine to the default output
 for 10 seconds (set `MP_LIVE_ENGINE_SECONDS` to change that), using whatever profile assignments are in
 `~/Library/Application Support/MonitorPower`. With no assignments it applies no EQ, so it should sound unchanged.

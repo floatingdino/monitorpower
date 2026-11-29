@@ -1,0 +1,453 @@
+# `mpcal` command reference
+
+`mpcal` is the command-line front end to the calibration libraries: measure, analyse, average, fit to a target, verify,
+and manage profiles and per-device assignments. It uses the same profile store as the app, so profiles and assignments
+made here show up there.
+
+`mpcal` does **not** run the correction engine. System-wide correction only happens in `MonitorPower.app`.
+
+This reference was generated from `mpcal --help` and each subcommand's `--help` (version 0.1.0, 2026-11-30). If they
+disagree, the built-in help wins: run `mpcal help <subcommand>` or `mpcal <subcommand> --help`.
+
+```sh
+swift build --product mpcal          # → .build/debug/mpcal
+swift build -c release --product mpcal
+.build/debug/mpcal --help
+```
+
+## Conventions
+
+- **Channels are 0-based** device channel indices. The app numbers them from 1, so app "Input 2" is `--in-channel 1`.
+- **Devices** can be given as a UID, a full name, or a unique part of a name (`mpcal devices` lists them).
+- **Profiles** can be referenced by name (case-insensitive), full id, or a unique id prefix. Several commands also
+  accept a `.mpprofile` file path.
+- **Targets** can be referenced by id (`mpcal targets list`) or by a target file path.
+- Errors go to stderr.
+
+### Options every command accepts
+
+| Option | Meaning |
+|---|---|
+| `--json` | Print one machine-readable JSON document on stdout. Notes and warnings go to stderr. Errors are printed to stderr as `{"error": {"code": …, "message": …, "exitCode": …}}`. |
+| `--store <dir>` | Store directory for profiles, assignments and imported targets. Default: `$MPCAL_STORE` if set, else `~/Library/Application Support/MonitorPower`. |
+| `--version` | Print the version (0.1.0). |
+| `-h`, `--help` | Help. `mpcal help <subcommand> [<subcommand>]` works too. |
+
+### Environment variables
+
+| Variable | Default when unset | Used by |
+|---|---|---|
+| `MPCAL_STORE` | `~/Library/Application Support/MonitorPower` | `--store` default (all commands) |
+| `MPCAL_AUTOEQ_CACHE` | `~/Library/Caches/MonitorPower/AutoEq` | `--cache` default (`profile autoeq …`) |
+
+Store layout: `Profiles/<uuid>.json`, `assignments.json`, `Targets/*.json`. To experiment without touching your real
+profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | failure (e.g. not found, analysis or I/O error) |
+| 3 | refused for audio safety (a physical output without `--allow-physical-output`) |
+| 4 | verification failed (`verify`: at least one octave band out of tolerance) |
+| 64 | usage error (bad or missing option; this includes `--level` above −6 dBFS, which is rejected as a validation error before any device is opened) |
+
+## Audio safety rules (`measure`)
+
+`measure` is the only command that makes sound.
+
+- It plays **only on virtual devices** (transport `virtual`, e.g. Wing Simulator) unless you pass
+  `--allow-physical-output`. With that flag, **sound comes out of your speakers.**
+- `--level` is **mandatory**, given as peak dBFS, **at most −6**. Start at −40 and raise it gradually.
+- Before playing it prints the exact signal, level and device. `--dry-run` resolves everything and prints that plan
+  without playing or recording.
+- It never changes default devices, volumes or sample rates. Both devices must already run at the same nominal rate.
+- No other command does audio I/O. `devices` only enumerates. `analyze` and `verify` are offline.
+
+The macOS Microphone permission for `measure` belongs to the terminal app you run it from, not to `mpcal`.
+
+---
+
+## Commands
+
+```
+mpcal devices                      List audio devices
+mpcal targets list|show|import     Target curves
+mpcal measure                      Play a sweep, record, analyse, save   (AUDIBLE on physical outputs)
+mpcal analyze                      Analyse a saved sweep recording (offline)
+mpcal average                      Spatially average measurements
+mpcal fit                          Fit PEQ to a target
+mpcal verify                       Check a measurement (optionally with a profile applied) against a target
+mpcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|bypass|resolve|default
+mpcal profile autoeq search|import
+```
+
+There is no `simulate` command, although BACKLOG's T11 row lists one.
+
+### devices
+
+List audio devices (name, UID, channels, sample rate, transport, defaults, data source). Read-only.
+
+```
+mpcal devices [--json] [--store <dir>] [--inputs] [--outputs] [--include-hidden]
+```
+
+| Option | Meaning |
+|---|---|
+| `--inputs` | Only devices with input channels. |
+| `--outputs` | Only devices with output channels. |
+| `--include-hidden` | Include devices the system hides (private aggregates). |
+
+Devices with transport `virtual` are the only ones `measure` plays on without `--allow-physical-output`.
+
+### targets
+
+Imported targets are stored as JSON in `<store>/Targets` and can be used by id anywhere a target is accepted.
+
+#### targets list (default)
+
+```
+mpcal targets list [--json] [--store <dir>] [--category <category>]
+```
+
+`--category`: `room`, `headphone-over-ear`, `headphone-in-ear`, `cinema`, `custom`.
+
+Built-ins: `flat`, `room.harman-style`, `room.bk-1974`, `cinema.x-curve` (the last three are marked approximations),
+`headphone.harman-oe-2018`, `headphone.harman-ie-2019`.
+
+#### targets show
+
+```
+mpcal targets show [--json] [--store <dir>] <id> [--points-per-octave <n>]
+```
+
+`<id>` is a target id or target file. `--points-per-octave` sets the resolution of the printed/JSON curve (default 3).
+
+#### targets import
+
+Import a target curve file (CSV/TSV, REW text export, AutoEq CSV) into the store.
+
+```
+mpcal targets import [--json] [--store <dir>] <file> [--id <id>] [--name <name>] [--category <category>]
+```
+
+| Option | Meaning |
+|---|---|
+| `--id` | Id to register (default `custom.<file name>`). Built-in ids can't be replaced. |
+| `--name` | Display name (default: file name). |
+| `--category` | `room`, `headphone-over-ear`, `headphone-in-ear`, `cinema`, `custom` (default `custom`). |
+
+### measure
+
+Play a log sweep, record it, analyse it, apply the mic calibration and save the measurement. **Audible on physical
+outputs.**
+
+```
+mpcal measure [<options>] --output <output> --out-channel <n> --input <input> --in-channel <n> --level <dBFS>
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--output <output>` | required | Output device (name, unique part of a name, or UID). |
+| `--out-channel <n>` | required | 0-based output channel to drive. **Only this one channel plays.** |
+| `--input <input>` | required | Input device. |
+| `--in-channel <n>` | required | 0-based input channel to record (the microphone). |
+| `--level <dBFS>` | required | Sweep peak level, ≤ −6. Example: `--level -40`. |
+| `--start <Hz>` | 20 | Sweep start frequency. |
+| `--end <Hz>` | 22000 | Sweep end frequency (≤ sample rate / 2; ≥ 22 kHz keeps 20 kHz accurate). |
+| `--duration <s>` | 3 | Sweep duration (adjusted slightly for a synchronised sweep). Allowed range (0, 60]. |
+| `--repeats <n>` | 1 | Back-to-back sweeps, synchronously averaged. Allowed 1–32. |
+| `--lead <s>` | 0.5 | Leading silence (also the noise-floor window). |
+| `--tail <s>` | 1.0 | Trailing silence. |
+| `--gap <s>` | 1.0 | Silence between repeats. |
+| `--mic-cal <file>` | — | Mic calibration file (miniDSP, REW .cal/.txt, Dayton, CSV). Subtracted from the response. |
+| `--loopback-channel <n>` | — | 0-based input channel carrying a cable loopback **of the driven output**, used as a timing reference. The acoustic delay (measurement − loopback, sub-sample, immune to unreported device latency) is reported. Must differ from `--in-channel`. |
+| `--compensate-preamp <profile>` | — | For re-measuring with that profile live in the app's engine: the sweep is played \|preamp\| dB louder (never above −6 dBFS) and −preamp dB is added to the response, so levels compare with the uncorrected measurement. |
+| `--save <file>` | — | Save the measurement JSON: response (mic cal applied), uncalibrated response, quality report, device info, sweep config, calibration used. |
+| `--save-wav <file>` | — | Save the raw recording (measurement channel, then loopback) as a float WAV that `analyze` can re-process. |
+| `--label <text>` | — | Free-form label stored in the measurement. |
+| `--allow-physical-output` | off | Allow a physical (non-virtual) output. Sound will come out of it. |
+| `--dry-run` | off | Resolve devices and print the plan; don't play or record. |
+
+Note on loopback: because only `--out-channel` is driven, the loopback cable must carry that same output channel. On
+a rig where the cable hangs off a different output than the speaker (as on this Mac's Scarlett: cable on output 1,
+right monitor on output 2), the loopback channel records silence. Leave `--loopback-channel` off there, or use the app,
+which can play the sweep on several output channels at once.
+
+### analyze
+
+Analyse a saved sweep recording (WAV) offline. No audio I/O.
+
+```
+mpcal analyze [<options>] --recording <wav>
+```
+
+The WAV must start at playback start (as written by `measure --save-wav` or the hardware probe), and the sweep options
+must match what was played. The defaults match the probe recordings in `measurements/*.wav`: 20 Hz–22 kHz, 3 s,
+−12 dBFS, 0.5 s lead, 1 s tail, one sweep. Alternatively, `--sweep-config` takes a measurement JSON (its `sweep`) or a
+SweepConfig JSON. The sample rate always comes from the WAV.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--recording <wav>` | required | Recorded WAV file. |
+| `--channel <n>` | 0 | 0-based WAV channel to analyse. |
+| `--sweep-config <json>` | — | Overrides the sweep options. |
+| `--start`, `--end`, `--duration`, `--repeats`, `--lead`, `--tail`, `--gap` | 20, 22000, 3, 1, 0.5, 1.0, 1.0 | As for `measure`. |
+| `--level <dBFS>` | −12 | Level the recording was made with. |
+| `--loopback-channel <n>` | — | WAV channel holding a loopback (timing reference); must differ from `--channel`. |
+| `--mic-cal <file>` | — | Mic calibration file. |
+| `--save <file>` | — | Save the measurement JSON. |
+| `--label <text>` | — | Label. |
+
+The output covers: verdict, per-band SNR and effective SNR, usable range, unreliable and marginal bands, a sweep
+recommendation (longer sweep, repeats or more level), tonal noise (mains hum vs machinery series), DC offset, latency,
+delay vs loopback, and a 1/3-octave response summary.
+
+### average
+
+Spatially average several measurements (e.g. mic positions around the listening seat).
+
+```
+mpcal average [--json] [--store <dir>] <measurements> ... [--save <file>] [--method power|vector] [--align <lo:hi>] [--label <text>]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<measurements>` | — | Two or more measurement JSON files. |
+| `--save` | — | Save the averaged measurement JSON. |
+| `--method` | `power` | `power` (robust across positions) or `vector` (needs phase; suits repeats at one position). |
+| `--align lo:hi` | — | Level-align every response to the common mean over this band first, e.g. `200:2000`. |
+| `--label` | — | Label for the result. |
+
+Responses on different grids are resampled onto the first one's grid. The result's quality verdict is the worst input
+verdict.
+
+### fit
+
+Fit parametric EQ that moves a measurement towards a target.
+
+```
+mpcal fit [<options>] --measurement <file> --target <target>
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--measurement <file>` | required | Measurement JSON, or a REW/AutoEq/CSV response table. |
+| `--target <target>` | required | Target id or target file. |
+| `--preset room\|headphone\|generic` | from the target's category | See below. |
+| `--max-filters <n>` | preset | Maximum number of filters. |
+| `--max-boost <dB>` | preset | Maximum boost per filter. |
+| `--max-cut <dB>` | preset | Maximum cut per filter (positive number). |
+| `--fmin <Hz>`, `--fmax <Hz>` | preset | Correction band. |
+| `--min-q`, `--max-q` | preset | Q range. |
+| `--smoothing N\|variable\|none` | preset | Measurement smoothing before fitting (`N` = 1/N octave). |
+| `--transition <Hz>\|none` | preset (300 for room) | Transition (Schroeder) frequency for the room preset; `none` disables the above-transition limits. |
+| `--sample-rate <Hz>` | 48000 | Sample rate the filters are designed for. |
+| `--name <name>` | `"<target> fit"` | Profile name. |
+| `--kind speakers\|headphones\|other` | from preset | Profile kind. |
+| `--save-profile` | off | Save the result as a profile in the store (with snapshots of the target and measurement). |
+| `--export <format>:<path>` | — | Write the result directly. Formats: `eqapo`, `rew`, `camilladsp`, `mpprofile`, `fir-wav`. Repeatable. |
+| `--fir-length <taps>` | 32768 | FIR length for `fir-wav` exports. |
+| `--ignore-usable-range` | off | Fit the full band even where the quality report says the SNR is too low. |
+
+Presets:
+
+- **room** (loudspeakers): peaking filters only, cut-biased (≤ +3 dB per filter, ≤ +6 dB total, ≤ −15 dB), Q 0.5–10,
+  1/12-octave smoothing, 20 Hz–20 kHz, 10 filters. Above the 300 Hz transition only gentle cuts (≤ 3 dB per region,
+  Q ≤ 1.5, no boosts). Narrow deep nulls (< 1/3 octave, ≥ 6 dB) are never boosted. There is no realised boost at or
+  below the measured roll-off corner.
+- **headphone**: peaking + low/high shelves, ±12 dB, Q 0.3–6, 20 Hz–16 kHz, 10 filters.
+- **generic**: `FitConfig()`'s general defaults (no room protections; up to +6/−12 dB per filter).
+
+The correction band is **clamped to the measurement's usable range** (from its quality report). A note is printed when
+this narrows `--fmin/--fmax`. The output shows the filters, the preamp (set so a full-scale sweep doesn't clip), the
+error before → after, and warnings (e.g. "narrow dip at … not boosted (likely a null)").
+
+### verify
+
+Check a (corrected) measurement against a target, per octave band. Offline.
+
+```
+mpcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--band <lo:hi>] [--tolerance <dB>]
+             [--rms-tolerance <dB>] [--smoothing <N|variable|none>] [--align <lo:hi>] [--profile <profile>]
+             [--channel left|right] [--compensate-preamp <profile>]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--measurement`, `--target` | required | |
+| `--band lo:hi` | the measurement's range within 20:20000 | Band to check. |
+| `--tolerance <dB>` | 3.0 | Allowed maximum deviation per octave band. |
+| `--rms-tolerance <dB>` | — | Also require per-band RMS within this. |
+| `--smoothing` | 1/6 octave | Smoothing before comparing. (The help text prints this default as `SmoothingArgument(value: MPFit.FitSmoothing.fractionalOctave(6))`, which is a display bug.) |
+| `--align lo:hi` | 200:2000 (clipped to the band) | Level-alignment band. |
+| `--profile <profile>` | — | Apply this stored profile (or `.mpprofile`) to the measurement first, i.e. predict the corrected response. |
+| `--channel left\|right` | left | Which profile channel to apply. |
+| `--compensate-preamp <profile>` | — | The measurement was taken with this profile live: add back its preamp before checking levels (reported as `targetOffsetDB`). Does **not** apply the filters (that's `--profile`). |
+
+Exit status 4 when any band fails. Unlike `fit`, `verify` does not clamp to the usable range: by default it judges the
+whole measured range, including noise-dominated bottom octaves. Since the room preset deliberately makes only gentle
+cuts above 300 Hz, a full-band ±3 dB check of a room fit usually fails above the transition by design. Pass `--band`
+(e.g. `--band 70:300`) to check what the fit was meant to achieve.
+
+### profile
+
+Manage stored profiles and which output uses which profile. Resolution order for an output: global bypass, then the
+most specific rule (UID + data source > UID > name + data source > name), then the default profile.
+
+Commands that address an output share these options:
+
+| Option | Meaning |
+|---|---|
+| `--device <device>` | An output device present now (name, unique part of a name, or UID). Its UID is used. |
+| `--match-uid <uid>` | Address an output by UID without looking it up (works for absent devices). |
+| `--match-name <name>` | Address an output by name (fallback rule, case-insensitive, no lookup). |
+| `--data-source <name>` | Data-source qualifier, e.g. `"Headphones"` vs `"Internal Speakers"`. |
+
+| Command | Usage | Notes |
+|---|---|---|
+| `list` (default) | `mpcal profile list` | Id prefix, name, kind, filter count, preamp, assignments. |
+| `show` | `mpcal profile show <profile>` | Filters and assignments. |
+| `delete` | `mpcal profile delete <profile> [--permanent]` | Moves the file to the **Trash** by default and removes its assignments. `--permanent` deletes it outright. |
+| `rename` | `mpcal profile rename <profile> <new-name>` | |
+| `duplicate` | `mpcal profile duplicate <profile> [--name <name>]` | Copy under a new id (default name "`<name>` copy"). |
+| `import` | `mpcal profile import <file> [--format auto\|eqapo\|rew\|camilladsp\|mpprofile] [--name <name>] [--kind speakers\|headphones\|other] [--sample-rate <Hz>]` | `eqapo` = Equalizer APO / AutoEq ParametricEQ.txt; `rew` = REW filter settings text; `camilladsp` = YAML; `mpprofile` = MonitorPower JSON (gets a fresh id). `auto` (default) detects from the content. `--sample-rate` (default 48000) converts bandwidth-in-octaves to Q. |
+| `export` | `mpcal profile export <profile> --format eqapo\|rew\|camilladsp\|mpprofile\|fir-wav --out <file> [--sample-rate <Hz>] [--fir-length <taps>]` | `fir-wav` writes the EQ's minimum-phase impulse response as a float WAV (stereo when the channels differ). Defaults 48000 Hz, 32768 taps. |
+| `assign` | `mpcal profile assign <profile> (--device … \| --match-uid … \| --match-name …) [--data-source …]` | Use a profile for an output. |
+| `unassign` | `mpcal profile unassign (--device … \| --match-uid … \| --match-name …) [--data-source …]` | Remove the rule. |
+| `bypass` | `mpcal profile bypass on\|off [--device … \| --match-uid … \| --match-name …] [--data-source …]` | Global bypass, or for one output's rule. |
+| `resolve` | `mpcal profile resolve (--device … \| --match-uid … \| --match-name …) [--data-source …]` | Which profile would apply, and why (e.g. `via rule:name`, `no correction (no-match)`). |
+| `default` | `mpcal profile default <profile>\|none` | Profile for outputs no rule matches. |
+
+Format caveats: the codecs are checked against each format's documentation and source, never against the real
+applications. REW can't re-import its own filter-text export. `fir-wav` is export-only. See the
+[user guide](user-guide.md#import-and-export-formats).
+
+### profile autoeq
+
+Search AutoEq's published headphone corrections and import one as a profile. Data is fetched on demand from the AutoEq
+GitHub repository at a pinned commit and cached (`--cache`). This needs the network the first time. AutoEq measurement
+data belongs to its measurers and is not licensed for redistribution. Imported profiles keep an attribution, which is
+printed on import.
+
+#### profile autoeq search
+
+```
+mpcal profile autoeq search [--json] [--store <dir>] [--cache <dir>] <query> [--form-factor <ff>] [--limit <n>]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<query>` | — | Model name or part of it (fuzzy; case, spacing and punctuation are ignored). |
+| `--cache <dir>` | `$MPCAL_AUTOEQ_CACHE`, else `~/Library/Caches/MonitorPower/AutoEq` | Download cache. |
+| `--form-factor` | — | `over-ear`, `in-ear`, `earbud` (`unknown` is also accepted). |
+| `--limit <n>` | 20 | Maximum number of models. |
+
+#### profile autoeq import
+
+```
+mpcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--source <measurer>] [--form-factor <ff>]
+                            [--name <name>] [--assign-device <device>] [--data-source <name>]
+```
+
+`<model>` must match one model exactly (as listed by `search`), or be the only search hit.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--source` | preferred measurer (e.g. oratory1990) | Measurer, e.g. `oratory1990`, `crinacle`, `Rtings`. |
+| `--form-factor` | — | Only consider this form factor. |
+| `--name` | `"<Model> (<source>)"` | Profile name. |
+| `--assign-device` | — | Also assign the profile to this output (name or UID of a present device). |
+| `--data-source` | — | Data-source qualifier for `--assign-device`, e.g. `"Headphones"`. |
+
+---
+
+## Worked examples
+
+`M=.build/debug/mpcal` below. To try these without touching your real profiles, add `--store /tmp/mp-store` (or
+`export MPCAL_STORE=/tmp/mp-store`).
+
+### 1. Offline: saved recording → analysis → fit → Equalizer APO file
+
+This uses the probe recording already on disk (`measurements/` is git-ignored, so it exists only on this Mac).
+Channel 0 is the loopback and channel 1 the EMM-6. It was recorded at −12 dBFS with a 3 s sweep, which matches
+`analyze`'s defaults. Nothing is played.
+
+```sh
+M=.build/debug/mpcal
+$M analyze --recording measurements/rec-1795954494--12dBFS.wav --channel 1 --loopback-channel 0 \
+  --mic-cal /Users/sam/Downloads/29652.txt --save listening.json
+```
+
+When this was run on 2026-11-30 it reported: verdict WARN, usable range ≈ 70 Hz–22 kHz, 31 Hz and 62.5 Hz unreliable
+("a 23 s sweep, or 8 repeats of 3.2 s, or +8.6 dB"), a 27.06 Hz machinery harmonic series, and the mic about 0.43 m
+behind the loopback.
+
+```sh
+$M fit --measurement listening.json --target room.harman-style --name "Desk R" \
+  --save-profile --export eqapo:desk-r.txt
+```
+
+The band is clamped to the usable range (70.3 Hz–20 kHz). The result is a handful of filters, a preamp, a list of
+"narrow dip … not boosted (likely a null)" warnings, and an Equalizer APO file like:
+
+```
+# Desk R
+Preamp: -3.11 dB
+Filter 1: ON PK Fc 79.75 Hz Gain 3 dB Q 0.82
+Filter 2: ON PK Fc 153.96 Hz Gain -10.21 dB Q 4.146
+...
+```
+
+Check the prediction in the band the fit targets, and export other formats from the stored profile:
+
+```sh
+$M verify --measurement listening.json --target room.harman-style --profile "Desk R" --band 70:300
+$M profile export "Desk R" --format camilladsp --out desk-r.yml
+```
+
+This recording was a 3 s level probe from a single position, so treat the result as a demonstration, not a
+calibration.
+
+### 2. AutoEq headphone import and assignment (network on first use)
+
+```sh
+M=.build/debug/mpcal
+$M profile autoeq search "HD 600" --form-factor over-ear
+$M profile autoeq import "Sennheiser HD 600" --source oratory1990 \
+  --assign-device "MacBook Pro Speakers" --data-source "Headphones"
+$M profile resolve --device "MacBook Pro Speakers" --data-source "Headphones"
+```
+
+Use the exact model name that `search` prints. The data-source name must be what macOS reports while the headphones are
+plugged in: check `mpcal devices` with them plugged in (the DATA SOURCE column). The app switches to this profile
+automatically when that output and data source become active, provided correction is on (unverified live). This
+example has not been run, because it needs the network.
+
+### 3. Hardware measurement with a loopback reference (AUDIBLE)
+
+> **This plays a sweep through your speakers.** It needs `--allow-physical-output`. Turn the monitors down first and
+> start low.
+
+This assumes a rig where the loopback cable carries **the same output channel** that drives the speaker, for example a
+Y-split of output 1 to both the speaker and input 1, with the mic on input 2:
+
+```sh
+M=.build/debug/mpcal
+$M devices                                                        # find names/UIDs, check both run at the same rate
+$M measure --output "Scarlett 2i4 USB" --out-channel 0 \
+  --input "Scarlett 2i4 USB" --in-channel 1 --loopback-channel 0 \
+  --level -40 --duration 6 --mic-cal /Users/sam/Downloads/29652.txt \
+  --allow-physical-output --dry-run                                # prints the plan, plays nothing
+# then the same without --dry-run (AUDIBLE); raise --level step by step (≤ −6) while the input peak stays well below 0:
+$M measure --output "Scarlett 2i4 USB" --out-channel 0 \
+  --input "Scarlett 2i4 USB" --in-channel 1 --loopback-channel 0 \
+  --level -12 --duration 6 --mic-cal /Users/sam/Downloads/29652.txt \
+  --allow-physical-output --save pos1.json --save-wav pos1.wav
+```
+
+On this Mac's actual wiring (cable on output 1, right monitor on output 2) drop `--loopback-channel` and use
+`--out-channel 1`. See the [first-run checklist](first-run-checklist.md#4b-with-the-cli-longer-sweeps-or-repeats) for the
+full multi-position procedure (`average` → `fit` → `profile assign`). Without `--allow-physical-output` the command is
+refused with exit code 3 before anything plays.

@@ -68,7 +68,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T08 | done | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
 | T09 | done | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
 | T10 | done | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
-| T11 | done | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
+| T11 | done | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`. JSON output mode. (`simulate` was dropped.) |
 
 | T19 | done | T02 | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Hardware-driven fixes from the first real recordings (`measurements/*.wav`, gitignored): band-limit the noise-floor estimate to the measurement band (cable loopback "noise" is 98% <20 Hz DC/drift), clamp band SNR (−3000 dB sentinel), make the verdict per-band aware (mic noise is 97% <95 Hz rumble + 50 Hz hum while >105 Hz is clean), recommend sweep length/repeats needed for LF SNR, add offline analysis of a saved recording as a regression fixture. |
 
@@ -80,8 +80,8 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T13 | folded into T14 (ProfileResolver + follow-default already implement it) | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
 | T14 | done (logic tested; UI never seen by anyone — needs the user's eyes) | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
 | T15 | done | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
-| T16 | todo | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
-| T17 | todo | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
+| T16 | blocked(user present + System Audio Recording) | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
+| T17 | done | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
 
 ### Stretch — host + sidetone
 
@@ -241,3 +241,17 @@ See the coordinator's first report. Track answers here:
 - `scripts/verify-bundle.sh [--launch]` checks a bundle; `MP_APP_SAFE_MODE=1 MonitorPower --render-previews <dir>` renders the UI offscreen to PNG (18 images in dist/previews, gitignored).
 - Coordinator note: commit 135c835 (T21) accidentally included a staged deletion of `Sources/MPHost/HostHAL.swift` from T22's index, so that single commit does not build on its own; the T22 commit restores a building tree. Use `git commit <paths>` (not index-wide commits) while agents share the checkout.
 - Remaining work: T17 user docs/README; T16 hardware verify + tap coverage matrix (needs user + System Audio Recording); post-install driver checklist (needs user install); real multi-position calibration; D5/D6 conformance near-misses; VST3 (S04, deferred).
+
+## T17 outcomes and T23 gap list (README.md, docs/first-run-checklist.md, docs/user-guide.md, docs/cli.md, LICENSES.md)
+
+T23 (doing) — gaps found while documenting:
+1. `mpcal measure` drives one output channel only → cannot feed the loopback (out 1) and the monitor (out 2) together; add multi-channel output.
+2. Wizard sweeps limited to 3/6/12 s, no repeats; level steps cannot hit −12 → add longer sweeps (up to 30 s), repeats, 1 dB fine steps.
+3. No separate left/right measurement and fit (Profile supports per-channel overrides) → wizard + mpcal per-channel flow.
+4. `verify` does not clamp to the usable range (fit does) → clamp by default, flag to disable.
+5. `--level` above −6 exits 64 not 3; `verify --help` prints a raw Swift default.
+6. Mic-cal invert toggle (research recommended for Dayton files) missing in MPCurves/app/CLI.
+7. No consumer for the driver's "MonitorPower Output" fallback device → app must refuse/explain if it is the default output until a fallback path exists (do not build the fallback yet).
+8. AutoEq imports use AutoEq's own fit; optional "refit to my target" using the fetched raw curve.
+9. Stale text: T11 row mentions `simulate` (never built); LF advice now 23 s / 8×3.2 s for the 62.5 Hz band; docs/conformance.md "Not verified" section.
+- Not fixable in software: Scarlett headphones share outputs 1–2 with the monitors (same device, no data source) → manual profile pick there.

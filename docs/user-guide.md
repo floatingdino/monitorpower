@@ -1,0 +1,347 @@
+# MonitorPower user guide
+
+A task-oriented guide to the menu-bar app. For the command line see [cli.md](cli.md). For the things that still need
+to be checked with you present, start with [first-run-checklist.md](first-run-checklist.md).
+
+> **Status.** The app's logic is tested, but **no one has used the live app yet**. Nobody has looked at its windows or
+> heard it correct audio, and the system-wide correction path has not run on real hardware (it waits on the System
+> Audio Recording permission). This guide describes what the code does. Where behaviour is unverified, it says so.
+
+Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
+`menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
+`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-settings.png`, `sidetone-confirm.png`,
+`menu-sidetone-confirm.png`, `more-effects-dark.png`). That directory is git-ignored. Regenerate it with
+`MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
+Offscreen renders show controls in their inactive-window (grey) look.
+
+---
+
+## The menu
+
+Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`):
+
+- **On/off switch** for the system-wide correction. It is off until you enable it once. After that it remembers your
+  choice across launches. The first time, an explanation card appears, then macOS asks for System Audio Recording.
+- **Status line**, plus the **current output** and its data source (e.g. "MacBook Pro Speakers — Headphones").
+- **Profile picker for this output.** Choosing a profile *assigns* it to this output. When the device has data
+  sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one.
+- **Bypass (compare)**: a ramped, click-free A/B against the uncorrected sound.
+- A small plot (measured / target / predicted, or the EQ curve), the output level meter, a limiter indicator, DSP
+  load, added latency, and "Effects" when plug-ins are in the path.
+- **Hear yourself (sidetone)** toggle ([Sidetone](#sidetone)).
+- **Measure…**, **Headphones…**, **More…**, **Quit**.
+
+What happens when correction is on: all other apps' audio is captured by a process tap. The originals are muted only
+while MonitorPower is reading the tap. The audio is run through the assigned profile's EQ and played on the current
+default output. Quitting, switching off, or a crash all return you to normal, uncorrected playback. MonitorPower never
+changes your default devices, volumes or sample rates.
+
+---
+
+## Correcting speakers (the Measure wizard)
+
+You need a measurement mic on an audio interface input, ideally with its calibration file. A loopback cable from an
+output to a spare input is optional. It gives an exact timing reference and reports the mic distance, but the response
+doesn't need it.
+
+The wizard has seven steps: **Setup → Level → Measure → Result → Fit → Save → Verify**.
+
+### 1. Setup (`wizard-1-setup.png`)
+
+- **Output device and channel(s).** The sweep plays on every ticked channel at once. Channels are numbered from 1.
+  For a physical device you must tick "sound will play through …, volume is down". The tick clears whenever you change
+  device.
+- **Input device, mic channel**, optional **loopback reference** channel (must differ from the mic channel).
+- **Mic calibration**: None, or Import… a file. It is remembered per input device. See [Mic calibration files](#mic-calibration-files).
+- **Target** ([Targets](#targets)), with bass/tilt sliders for the parametric room targets.
+- **Sweep length** 3, 6 or 12 s (longer means better low-frequency SNR), and **microphone positions** 1–9.
+
+Both devices must already run at the same sample rate. MonitorPower won't change it. Set it in Audio MIDI Setup.
+
+### 2. Level (`wizard-2-level.png`)
+
+The level starts at **−40 dBFS** with a ceiling of −40 dBFS. **Play test signal** plays a 1 s sweep (50 Hz–10 kHz)
+and shows the input peak and RMS with a verdict:
+
+| Verdict | Input peak | Meaning | Can continue? |
+|---|---|---|---|
+| Clipping | ≥ −1 dBFS or any clipped sample | input overloaded; lower level or input gain | no |
+| Hot | above −6 dBFS | close to clipping; consider less input gain | yes |
+| Good | −40 to −6 dBFS | | yes |
+| Low | −60 to −40 dBFS | usable, bass may be noisy; raise level or mic gain | yes |
+| No signal | below −60 dBFS | check cable, phantom power (48 V), channel | no |
+
+Raise the level with **+** (3 dB steps, never above the ceiling). Raise the ceiling with **Allow 6 dB louder** (up to
+the hard maximum of −6 dBFS). Any change to the level or the signal path invalidates the reading, so you have to play
+the test signal again. **Show live input level** meters the mic (and loopback) without playing anything. It may ask
+for the Microphone permission once.
+
+### 3. Measure (`wizard-3-measure.png`)
+
+One click per microphone position, with a prompt between positions. Analysis uses a 125 ms / 500 ms room gate,
+applies the mic calibration, and (with a loopback) reports the acoustic delay. Positions are **power-averaged**.
+
+<a id="reading-the-result"></a>
+
+### 4. Result: reading the messages (`wizard-4-result.png`)
+
+The plot shades the trusted range. The messages, and what to do about them:
+
+| Message | Meaning |
+|---|---|
+| "Trustworthy from X to Y." | The band where the effective (post-deconvolution) SNR is high enough. With "Only correct the trustworthy range" on, the fit stays inside it. |
+| "Too noisy around … — the correction leaves those alone." | Octave bands below the SNR threshold. They are not corrected. |
+| "To clean up …: use N repeats of a T s sweep / a T s sweep, or play X dB louder." | What it would take to make the noisy bands usable. The wizard only offers up to 12 s and no repeats. For more, use `mpcal measure --duration/--repeats`. "… can't be reached this way" means the speaker or the noise sets the limit. |
+| "Mains hum at 50/60 Hz …" | Electrical hum (ground loop, nearby power supply). |
+| "A steady tone at X Hz and its harmonics … likely a fan, pump or air-conditioning." | Rotating machinery. Switch it off for the measurement if you can. On this Mac's rig this is a 27 Hz series. |
+| "The audio interface reported a dropout …" | Measure again. |
+| "Microphone is … ms (≈ … m) from the speaker, measured against the loopback." | The loopback reference worked. A sanity check on the distance. |
+| "Average of N microphone positions." | |
+
+The measurement is **refused** (no fit is possible) when the recording clipped, the sweep wasn't found (wrong input
+channel, or the speaker didn't play), or less than two octaves are above the noise.
+
+### 5. Fit (`wizard-5-fit.png`)
+
+Choices: **Type** (room or headphones; the default comes from the target's category), **Filters** (up to 4/6/8/10/16,
+default 10), **Boost** (cuts only, +3, +6, or for headphones +12 dB; room default +3), and **Only correct the
+trustworthy range** (default on; turning it off fits noise). The step shows the predicted curve, the RMS error before
+→ after, the preamp, and fitter warnings.
+
+**What the room fitter will do and won't do** (the `room` preset):
+
+- **No boosting into the speaker's roll-off.** The low-frequency −3 dB corner is detected from your measurement. At and
+  below it the *realised* filter gain is held at 0 dB, rising at most 18 dB/octave above the corner. The bottom 1/6
+  octave is protected too when the measurement doesn't reach below the band. A Harman-style bass shelf is applied
+  only above the speaker's own knee. On small monitors much of the target's bass lift is therefore simply not
+  attempted.
+- **No filling of nulls.** Narrow deep dips (narrower than 1/3 octave, at least 6 dB deep) are never boosted. They are
+  usually cancellations that EQ can't fix. They show up as "narrow dip at … not boosted (likely a null)" warnings.
+- **Gentle cuts only above the transition (300 Hz).** Above 300 Hz there are no boosts, at most 3 dB of cut per
+  region, Q ≤ 1.5, and no stacking of near-identical filters. The treble is nudged, not forced onto the target.
+- **Below 300 Hz:** peaking filters only, at most +3 dB per filter and +6 dB total boost, up to −15 dB cut, Q 0.5–10.
+- **Preamp** is set so that a full-scale sweep through the EQ doesn't clip (with a 0.5 dB margin). Arbitrary music can
+  still peak higher, so the engine's limiter (−0.3 dBFS) stays as the real guarantee.
+
+**Changing these.** In the app you can change the filter count, the boost limit and the usable-range clamp. In `mpcal
+fit` you can also set `--fmin/--fmax`, `--max-cut`, `--min-q/--max-q`, `--smoothing`, and `--transition <Hz>` or
+`--transition none` (none removes the above-transition limits entirely), plus `--ignore-usable-range`
+([cli.md](cli.md#fit)). The per-region cut above the transition (3 dB) and the roll-off/null protection rules are code
+constants (`FitConfig.room` in `Sources/MPFit/FitConfig.swift`). They are not exposed in the app or CLI.
+
+### 6. Save (`wizard-6-save.png`)
+
+Name, kind (speakers / headphones / other), and "Use for <output>" (optionally "Only when '<data source>' is
+selected"). The profile stores snapshots of the measurement and target. If correction is running, it applies
+immediately.
+
+### 7. Verify (`wizard-7-verify.png`, optional)
+
+Plays the same sweep and applies the fitted filters **offline** (the same biquad code as the engine), compensating for
+the preamp. **Pass** means every octave in the fit band is within ±3 dB of the level-aligned target. It also shows how
+well the result agrees with the prediction. This is not yet a measurement through the live system tap (task T16 is not
+built). For that, see the manual procedure in the [first-run checklist](first-run-checklist.md#verify-step).
+
+**Limitations:** one fit covers all selected output channels, and profiles apply the same filters to left and right.
+Separate left/right correction is not supported end to end.
+
+---
+
+## Headphones
+
+Headphones can't be measured with a room mic. Their profiles come from **AutoEq**'s published corrections.
+
+Menu → **Headphones…** (`headphone-library.png`):
+
+1. Search by model. The first use downloads AutoEq's index from GitHub (a pinned commit, so results are reproducible)
+   and caches it in `~/Library/Caches/MonitorPower/AutoEq`. Offline, it shows the cached list and its date.
+2. Filter by form factor and pick a **measurer** (oratory1990, crinacle, Rtings, …). The preview shows AutoEq's raw
+   measurement, AutoEq's target and the predicted result.
+3. **Import** creates a headphone profile from AutoEq's `ParametricEQ.txt` (AutoEq's own fit to its own target; it is
+   not re-fitted by MonitorPower). The profile records the attribution. The measurement data belongs to the measurer
+   and is not licensed for redistribution.
+4. **Assign** it to the output and data source the headphones use.
+
+**Auto-switching** happens per output device and data source. Plugging headphones into the Mac's jack (data source
+change), or switching to USB or Bluetooth headphones (device change), switches profiles automatically before audio
+starts on the new output. The menu should update within about 0.5 s (unverified live). Headphones on an interface's
+jack that mirrors its main outputs (the Scarlett 2i4) look identical to the speakers, so pick the profile manually in
+the menu there.
+
+To fit a headphone measurement to MonitorPower's own targets instead: download a measurement CSV yourself and run
+`mpcal fit --measurement <file.csv> --target headphone.harman-oe-2018` (the CLI accepts AutoEq-style CSV tables).
+
+---
+
+## Targets
+
+Built-in targets (More → Targets; `mpcal targets list`):
+
+| Id | Name | What it is |
+|---|---|---|
+| `flat` | Flat | 0 dB everywhere. Exact. |
+| `room.harman-style` | Harman-style in-room (approx.) | Bass shelf + gentle downward tilt. **Approximation**, a parametric curve after Olive et al., not Harman data. Shelf and tilt are adjustable in the wizard. |
+| `room.bk-1974` | B&K 1974 house curve (approx.) | Flat to 1 kHz, then −1 dB/octave. **Approximation**. |
+| `cinema.x-curve` | X-curve (SMPTE ST 202) (approx.) | Flat to 2 kHz, −3 dB/oct to 10 kHz, −6 dB/oct above. **Approximation**, not checked against the standard. |
+| `headphone.harman-oe-2018` | Harman over-ear 2018 | AutoEq's digitisation of Harman's published curve (bundled CSV; see [LICENSES.md](../LICENSES.md) for the caveat). |
+| `headphone.harman-ie-2019` | Harman in-ear 2019 | Same, in-ear. |
+
+Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so only their *shape* matters.
+
+**Importing a target**: More → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
+2- or 3-column CSV/TSV/whitespace tables (frequency, dB[, phase]), REW text exports (`*` comment header), and AutoEq
+CSVs (`frequency,raw,…`). Imported targets are saved as JSON in `~/Library/Application Support/MonitorPower/Targets/`
+and can be removed from More → Targets.
+
+---
+
+## Mic calibration files
+
+Supported formats (auto-detected):
+
+- **miniDSP UMIK-1 / UMIK-2**: first line `"Sens Factor =…dB, SERNO: …"`, then frequency/dB lines.
+- **REW `.cal` / `.txt`**: lines starting with a number are `freq dB [phase]`.
+- **Dayton EMM-6 / UMM-6 / iMM-6**: `*1000Hz -37.5`-style sensitivity header, then data. This Mac's EMM-6 file
+  (`/Users/sam/Downloads/29652.txt`) parses as Dayton format, 256 points, sensitivity −39.3 dB at 1 kHz.
+- **Generic** CSV/TSV/whitespace tables.
+
+The serial number and orientation (0° vs 90°) are picked up from the file contents or name when present.
+
+**Sign convention:** cal values are the mic's own deviation (how much it over-reads), and MonitorPower **subtracts**
+them from the measurement. A +2 dB entry at 10 kHz lowers the measurement by 2 dB there. This is REW's convention.
+The sensitivity figure is read and shown but not applied. Absolute SPL is not used.
+
+Caveats: some Dayton files are reported to use the opposite sign. No vendor spec settles it, and there is **no
+"invert" toggle** yet (it was recommended in docs/research.md but not built). If the corrected treble looks mirrored
+around flat compared with the uncalibrated measurement, suspect the sign. The parsers have been tested on hand-written
+fixtures plus this Mac's real EMM-6 file (parsing only; whether its sign is right is not verified).
+
+Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`. Manage them in
+More → Microphones.
+
+---
+
+## Profiles and per-device assignment
+
+A **profile** is a set of PEQ filters plus a preamp, with optional snapshots of the measurement and target, notes,
+attribution, and effects chains. Profiles live in `~/Library/Application Support/MonitorPower/Profiles/` and are shared
+with `mpcal`.
+
+More → **Profiles** (`more-profiles.png`): list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
+a live plot and a headroom warning. **Live audition** plays your edits through the running engine. Use Save or
+Revert. Import and export are below.
+
+More → **Devices** (`more-devices.png`) holds the **assignment rules**:
+
+- A rule matches an output by UID (stable for a given device), or by name as a fallback, optionally qualified by a data
+  source.
+- Resolution order for the current output: **global bypass** → the most specific rule (UID + data source > UID > name
+  + data source > name) → the **default profile** → no correction.
+- Each rule can be bypassed individually. "Bypass all outputs" is the global bypass.
+- Remove a rule with its trash icon. Add one with "Add output".
+
+`mpcal profile resolve --device …` explains which rule wins for a device.
+
+---
+
+## Import and export formats
+
+| Format | Import | Export | Caveats |
+|---|---|---|---|
+| **Equalizer APO / AutoEq `ParametricEQ.txt`** | yes | yes | Follows Equalizer APO's parser: `PK/PEQ/Modal`, `LP/HP(Q)`, `LSC/HSC`, `LS/HS`, `Preamp` (summed), `Channel: L/R/1/2/all`. `BP`, `NO`, `AP`, `IIR`, `GraphicEQ`, `Include`, `Device` are skipped with a warning. Per-channel profiles export as `Channel: L` / `Channel: R` sections. |
+| **REW filter settings text** | yes (Generic/EAPO-style lines) | yes | **REW itself can't import its own text export.** Use the export to read, not to round-trip into REW. Our export layout is unverified against REW. |
+| **CamillaDSP YAML** | yes | yes | Only `filters` + `pipeline` (Biquad peaking/shelves/passes, Gain). `Conv`, `Delay`, mixers and processors are skipped with warnings. No `devices` section is written. |
+| **MonitorPower `.mpprofile`** (JSON) | yes (gets a fresh id) | yes | Lossless: includes snapshots, effects chains and attribution. |
+| **FIR WAV** | no | yes | Minimum-phase impulse response, float WAV, 32768 taps by default (stereo if the channels differ). For convolution engines. |
+
+All codecs are checked against each format's published documentation and source and round-tripped through
+MonitorPower's own parsers. **None has been opened in Equalizer APO, REW or CamillaDSP themselves.**
+
+---
+
+## Effects (Audio Units)
+
+More → **Effects** (`more-effects.png`): per profile, two rows of effects, **before** and **after** the correction EQ.
+Each effect has on/off, a mix control, move up/down, move before/after EQ, **Edit…** (the plug-in's own window or a
+generic parameter list, opened only when you click), and remove. **Add effect** lists the installed effect Audio Units
+grouped by manufacturer, Apple first. Third-party units are marked "runs isolated": they load out of process, so a
+crashing plug-in can't take the app or your audio down.
+
+- Chains are saved in the profile and follow it when the profile switches. The EQ switches first and the plug-ins
+  follow a moment later.
+- A plug-in that is no longer installed shows "Missing plug-in — settings kept".
+- Effects add their own latency, shown in the menu. Bypassing a latent effect changes the timing slightly.
+
+**Verified** only with Apple's built-in effects (AUNBandEQ, AUPeakLimiter, …) on virtual devices. **Third-party plug-ins
+have never been loaded**, AUv3 effects are untested, and commercial plug-ins may show licence dialogs on first load.
+
+---
+
+## Sidetone
+
+"Hear yourself": plays your mic into your headphones, with gain (default −20 dB), a low cut, a limiter (−6 dBFS
+ceiling) and mute. Menu toggle; settings in More → **Monitoring** (`more-monitoring.png`).
+
+Safety rules:
+
+- **Refused outright** for built-in speakers, outputs named like speakers (HomePod, soundbar, Sonos, "TV", …) and
+  MonitorPower Output.
+- **Any physical output needs your one-time confirmation** "I'm listening on headphones on …" per device and data
+  source (`sidetone-confirm.png`).
+- If the output changes to something not allowed (unplugging from the jack, a switch to speakers), sidetone
+  **auto-mutes immediately** ("Muted: …") and refuses to unmute until an allowed output is back. It never unmutes by
+  itself.
+- Latency guidance: under 10 ms none, 10–20 ms slightly hollow, 20–30 ms noticeable, over 30 ms distracting.
+  Bluetooth always gets "use wired headphones" (100–250 ms).
+
+> **Interfaces whose headphone jack mirrors the monitor outputs (the Scarlett 2i4: outputs 1–2) will play sidetone
+> through the speakers too.** MonitorPower can't detect this. Turn the monitors off before confirming.
+
+Unverified on real headphones. Tested on virtual devices and with fakes only. Ducking (lowering sidetone when system
+audio is loud) is not implemented.
+
+---
+
+## Processed microphone (optional, needs the driver)
+
+After installing the driver (`Driver/install.sh`, [first-run checklist step 6](first-run-checklist.md#6-optional-install-the-virtual-driver)),
+More → Monitoring shows **Processed microphone**: pick the mic and channel, **Send to MonitorPower Mic**, and add input
+effects. Other apps then record "MonitorPower Mic" with your processing applied.
+
+- **Use for all apps** makes MonitorPower Mic the system default input. Turning it off or quitting restores your
+  previous input, and the next launch restores it after a crash.
+- Apps set to a specific physical mic (an explicit choice in Zoom, a DAW) still get the raw mic. That is a macOS
+  limit.
+- While MonitorPower isn't feeding it, MonitorPower Mic delivers **silence**.
+- The route doesn't restart itself at launch. Click Send again.
+- "MonitorPower Output" (the driver's other visible device) is **not used by the app yet**. Don't select it as your
+  output.
+
+The driver is built and tested offline only. It has never been installed on this Mac, so everything here is
+unverified.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause / what to do |
+|---|---|
+| Card "Allow System Audio Recording" | Permission missing or denied. Click "Open Privacy Settings", switch MonitorPower on under Screen & System Audio Recording → System Audio Recording Only, then "Try Again". Audio plays uncorrected meanwhile. |
+| Permission was granted, now asked again after a rebuild | Ad-hoc signature changed. Allow again, or sign with a stable identity (README). |
+| Correction on but sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check More → Devices or `mpcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
+| Doubled, phasey or comb-filtered sound | The original isn't muted. Switch off and report it: unexpected. |
+| "Output device hogged" | Another app has exclusive access (Audirvana, Roon exclusive, some DAWs). Its audio can't be corrected. |
+| Unsupported output device | A Multi-Output or aggregate device is the default. Taps can't nest aggregates. Pick a real device. |
+| Wizard: sample rates differ | Set both devices to the same rate in Audio MIDI Setup. |
+| Wizard: "No signal" | Wrong input channel (the app numbers from 1), no phantom power, mic cable. Use "Show live input level" and clap. |
+| Wizard: measurement refused | See [Result](#reading-the-result). Usually clipping, the wrong channel, or too much background noise. |
+| Fit leaves the bass below target | By design on small speakers: no boosting into the roll-off, boost caps of +3/+6 dB. |
+| Fit ignores a deep dip | A null, deliberately not filled. Move the speaker or listening position, or average more positions. |
+| Treble only roughly matches the target | By design: gentle cuts only above 300 Hz. Use `mpcal fit --transition none` if you really want full-band correction. |
+| No sound at all | Switch off or Quit (see [If something goes wrong](first-run-checklist.md#if-something-goes-wrong)). |
+| Headphone search "Offline" | No network. The cached list is shown. Retry later. |
+| Mic missing after using the processed mic | Relaunch MonitorPower, or choose your mic in System Settings → Sound → Input. |
+
+**Diagnostics:** More → Settings → **Export diagnostics…** writes a JSON summary (devices, engine status, load
+problems) you can attach to a bug report. **Data locations and full reset:** see the checklist's
+[If something goes wrong](first-run-checklist.md#if-something-goes-wrong).

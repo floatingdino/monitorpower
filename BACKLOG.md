@@ -104,7 +104,7 @@ Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36
 | T36 | todo | T14 | `Sources/MPAppKit`, `Sources/MonitorPowerApp` | Global hotkeys (Carbon, no Accessibility permission) + App Intents. |
 | T37 | todo | T28 | `Sources/MPProfile`, `Sources/MPAppKit` | Measurement history per output, overlay any two, drift warning. |
 | T38 | todo | T19,T08 | `Sources/MPMeasure`, `Sources/MPSim`, `Sources/MPAppKit` | Moving-mic (pink-noise RTA average) measurement. |
-| T39 | todo (desk spike only; needs the user's iPhone for the real check) | T26 | `docs/iphone-mic-spike.md` | iPhone-as-mic spike: go/no-go report. |
+| T39 | desk spike done — docs/iphone-mic-spike.md: needs the user's 15-min iPhone test; leaning no-go as default path; no wizard work until it passes | T26 | `docs/iphone-mic-spike.md` | iPhone-as-mic spike: go/no-go report. |
 | T40 | todo | T14 | `Sources/MPAppKit` | Chart accessibility: VoiceOver descriptors, Audio Graph, colour-blind-safe dashes, display smoothing selector. |
 | T42 | todo (detection can only be verified offline until T16 runs live) | T16 | `Sources/MPAudio`, `Sources/MPAppKit` | Coverage indicator: processes not being corrected, each with a fix. |
 | T43 | todo | T12,T23 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-channel level, delay (0–10 ms), polarity; pre-filled from wizard distances; EAPO/CamillaDSP Delay import/export. |

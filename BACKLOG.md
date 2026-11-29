@@ -64,7 +64,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T07 | doing | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
+| T07 | done | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
 | T08 | doing | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
 | T09 | doing | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
 | T10 | todo | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |

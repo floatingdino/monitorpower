@@ -1,0 +1,199 @@
+import Foundation
+import MPCore
+
+/// Smoothing applied to the measurement before fitting (Codable mirror of `MPCore.Smoothing`).
+public enum FitSmoothing: Codable, Equatable, Sendable {
+    /// No smoothing.
+    case none
+    /// 1/N-octave power smoothing.
+    case fractionalOctave(Int)
+    /// REW-style variable smoothing (1/48 oct at low frequencies widening to 1/3 oct at 10 kHz).
+    case variable
+
+    /// The equivalent `MPCore.Smoothing`.
+    public var smoothing: Smoothing {
+        switch self {
+        case .none: return .none
+        case .fractionalOctave(let n): return .fractionalOctave(n)
+        case .variable: return .variable
+        }
+    }
+}
+
+/// How target and measurement are aligned in level before the error is computed.
+///
+/// Measurements have an arbitrary absolute level, so the target is shifted by an offset
+/// (reported as `FitResult.targetOffsetDB`) before `error = alignedTarget − measurement`.
+public enum LevelAlignment: Codable, Equatable, Sendable {
+    /// Use the target as given (no offset).
+    case none
+    /// Shift the target so its mean dB level over `fmin...fmax` equals the measurement's.
+    case mean(fmin: Double, fmax: Double)
+    /// Shift the target so that, within `fmin...fmax`, a fraction `quantile` (e.g. 0.9) of the
+    /// grid points need a cut or nothing: the correction becomes cut-dominant. Because the whole
+    /// target moves down, regions that already matched receive a broad cut (realised with low-Q
+    /// filters); prefer moderate quantiles (0.7–0.9) or combine `.mean` with a small `maxBoostDB`.
+    case cutDominant(fmin: Double, fmax: Double, quantile: Double)
+}
+
+/// Limits applied to filters centred above a transition frequency (e.g. the room's Schroeder
+/// frequency): above it only broad, gentle corrections — or none — are made.
+public struct TransitionLimits: Codable, Equatable, Sendable {
+    /// Transition frequency in Hz.
+    public var frequency: Double
+    /// Maximum boost (dB, ≥ 0) for filters centred above `frequency`.
+    public var maxBoostDB: Double
+    /// Maximum cut (dB, ≥ 0, a magnitude) for filters centred above `frequency`.
+    public var maxCutDB: Double
+    /// Maximum Q for filters centred above `frequency`.
+    public var maxQ: Double
+    /// Above `frequency` the error is additionally averaged over this many octaves (moving
+    /// average in dB) so only broad trends are corrected. 0 disables.
+    public var errorSmoothingOctaves: Double
+
+    /// True when any correction is allowed above the transition. When false, filter centres are
+    /// kept at or below `frequency` and the response above it is asked to stay unchanged.
+    public var allowsCorrection: Bool { maxBoostDB > 0 || maxCutDB > 0 }
+
+    /// Creates transition limits (defaults: gentle cuts only, ≤ 3 dB, Q ≤ 1.5, 1/3-oct error averaging).
+    public init(frequency: Double, maxBoostDB: Double = 0, maxCutDB: Double = 3, maxQ: Double = 1.5,
+                errorSmoothingOctaves: Double = 1.0 / 3) {
+        self.frequency = frequency; self.maxBoostDB = maxBoostDB; self.maxCutDB = maxCutDB
+        self.maxQ = maxQ; self.errorSmoothingOctaves = errorSmoothingOctaves
+    }
+
+    /// No correction at all above `frequency`.
+    public static func none(above frequency: Double) -> TransitionLimits {
+        TransitionLimits(frequency: frequency, maxBoostDB: 0, maxCutDB: 0, maxQ: 1, errorSmoothingOctaves: 0)
+    }
+}
+
+/// Protection against boosting narrow, deep dips (typically room nulls, which EQ cannot fill
+/// and which only waste headroom).
+///
+/// A dip is a contiguous region where the lightly smoothed measurement lies more than
+/// `minDepthDB / 2` below its local running median (±1/3 octave); it is protected when its
+/// deepest point is at least `minDepthDB` down and the region is narrower than `maxWidthOctaves`.
+/// Inside a protected region the requested correction is limited to `maxBoostDB`.
+public struct NullProtection: Codable, Equatable, Sendable {
+    /// Dips narrower than this (octaves) are protected.
+    public var maxWidthOctaves: Double
+    /// Minimum depth (dB below the local median) for a dip to count as a null.
+    public var minDepthDB: Double
+    /// Boost allowed inside a protected null (dB, usually 0).
+    public var maxBoostDB: Double
+
+    /// Creates null protection (defaults: dips < 1/3 oct and ≥ 6 dB deep are not boosted).
+    public init(maxWidthOctaves: Double = 1.0 / 3, minDepthDB: Double = 6, maxBoostDB: Double = 0) {
+        self.maxWidthOctaves = maxWidthOctaves; self.minDepthDB = minDepthDB; self.maxBoostDB = maxBoostDB
+    }
+}
+
+/// Protection against boosting a natural roll-off at either end of the correction band
+/// (e.g. a speaker's bass extension limit).
+///
+/// If, at a band edge, the 1/3-octave-smoothed measurement lies more than `thresholdDB` below the
+/// aligned target, the region from that edge inward until the deficit drops below
+/// `thresholdDB / 2` is not boosted, and a warning is emitted.
+public struct RolloffProtection: Codable, Equatable, Sendable {
+    /// Deficit (dB) at the band edge that triggers protection.
+    public var thresholdDB: Double
+
+    /// Creates roll-off protection triggering at a `thresholdDB` deficit.
+    public init(thresholdDB: Double = 6) { self.thresholdDB = thresholdDB }
+}
+
+/// All parameters of a PEQ auto-fit. Gains are in dB; `maxCutDB` is a positive magnitude.
+public struct FitConfig: Codable, Equatable, Sendable {
+    /// Lower edge of the correction band (Hz).
+    public var fmin: Double
+    /// Upper edge of the correction band (Hz).
+    public var fmax: Double
+    /// Maximum number of filters.
+    public var maxFilters: Int
+    /// Maximum boost per filter (dB, ≥ 0).
+    public var maxBoostDB: Double
+    /// Maximum cut per filter (dB, ≥ 0, a magnitude).
+    public var maxCutDB: Double
+    /// Minimum Q for peaking filters.
+    public var minQ: Double
+    /// Maximum Q for peaking filters.
+    public var maxQ: Double
+    /// Minimum Q for shelving filters (RBJ Q form; 0.707 is the steepest without overshoot).
+    public var shelfMinQ: Double
+    /// Maximum Q for shelving filters.
+    public var shelfMaxQ: Double
+    /// Filter kinds the fitter may use. Supported: `.peaking`, `.lowShelf`, `.highShelf`.
+    public var allowedKinds: [PEQFilter.Kind]
+    /// Smoothing applied to the measurement before fitting.
+    public var smoothing: FitSmoothing
+    /// Sample rate the filters are designed for (Hz).
+    public var sampleRate: Double
+    /// Resolution of the log-frequency fit grid.
+    public var gridPointsPerOctave: Double
+    /// Level alignment of target vs measurement.
+    public var levelAlignment: LevelAlignment
+    /// Optional transition-frequency limits (room mode: gentle or no correction above Schroeder).
+    public var transition: TransitionLimits?
+    /// Optional null (narrow deep dip) protection.
+    public var nullProtection: NullProtection?
+    /// Optional roll-off protection at the band edges.
+    public var rolloffProtection: RolloffProtection?
+    /// Optional limit on the cascade's total maximum gain (dB) anywhere in the audio band.
+    public var maxTotalBoostDB: Double?
+    /// Extra safety margin (dB, ≥ 0) applied when computing the preamp.
+    public var preampMarginDB: Double
+    /// Stop adding filters once the weighted RMS error falls below this (dB).
+    public var stopResidualDB: Double
+    /// Filters with |gain| below this (dB) are pruned.
+    public var minFilterGainDB: Double
+
+    /// Creates a configuration; defaults are a generic peaking-only fit (see `.room`, `.headphone`).
+    public init(fmin: Double = 20, fmax: Double = 20_000, maxFilters: Int = 10,
+                maxBoostDB: Double = 6, maxCutDB: Double = 12,
+                minQ: Double = 0.5, maxQ: Double = 10, shelfMinQ: Double = 0.5, shelfMaxQ: Double = 0.9,
+                allowedKinds: [PEQFilter.Kind] = [.peaking],
+                smoothing: FitSmoothing = .fractionalOctave(12), sampleRate: Double = 48_000,
+                gridPointsPerOctave: Double = 24,
+                levelAlignment: LevelAlignment = .mean(fmin: 200, fmax: 2000),
+                transition: TransitionLimits? = nil, nullProtection: NullProtection? = nil,
+                rolloffProtection: RolloffProtection? = nil, maxTotalBoostDB: Double? = nil,
+                preampMarginDB: Double = 0.5, stopResidualDB: Double = 0.2, minFilterGainDB: Double = 0.25) {
+        self.fmin = fmin; self.fmax = fmax; self.maxFilters = maxFilters
+        self.maxBoostDB = maxBoostDB; self.maxCutDB = maxCutDB
+        self.minQ = minQ; self.maxQ = maxQ; self.shelfMinQ = shelfMinQ; self.shelfMaxQ = shelfMaxQ
+        self.allowedKinds = allowedKinds; self.smoothing = smoothing; self.sampleRate = sampleRate
+        self.gridPointsPerOctave = gridPointsPerOctave; self.levelAlignment = levelAlignment
+        self.transition = transition; self.nullProtection = nullProtection
+        self.rolloffProtection = rolloffProtection; self.maxTotalBoostDB = maxTotalBoostDB
+        self.preampMarginDB = preampMarginDB; self.stopResidualDB = stopResidualDB
+        self.minFilterGainDB = minFilterGainDB
+    }
+
+    /// Loudspeakers in a room: peaking filters only, cut-biased (max +3 / −15 dB), Q 0.5–10,
+    /// 1/12-oct smoothing, mean level alignment over 200 Hz–2 kHz, only gentle broad cuts above a
+    /// 300 Hz transition, narrow nulls (< 1/3 oct, ≥ 6 dB) and edge roll-offs never boosted,
+    /// total boost ≤ 6 dB.
+    public static let room = FitConfig(
+        fmin: 20, fmax: 20_000, maxFilters: 10, maxBoostDB: 3, maxCutDB: 15,
+        minQ: 0.5, maxQ: 10, allowedKinds: [.peaking], smoothing: .fractionalOctave(12),
+        levelAlignment: .mean(fmin: 200, fmax: 2000),
+        transition: TransitionLimits(frequency: 300, maxBoostDB: 0, maxCutDB: 3, maxQ: 1.5,
+                                     errorSmoothingOctaves: 1.0 / 3),
+        nullProtection: NullProtection(maxWidthOctaves: 1.0 / 3, minDepthDB: 6, maxBoostDB: 0),
+        rolloffProtection: RolloffProtection(thresholdDB: 6),
+        maxTotalBoostDB: 6, preampMarginDB: 0.5, stopResidualDB: 0.5, minFilterGainDB: 0.3)
+
+    /// Headphones fitted to a headphone target (AutoEq-like): peaking plus low/high shelves,
+    /// ±12 dB, Q 0.3–6, 20 Hz–16 kHz, 1/12-oct smoothing, mean alignment over 200 Hz–2 kHz,
+    /// narrow (< 1/6 oct) deep notches not boosted.
+    public static let headphone = FitConfig(
+        fmin: 20, fmax: 16_000, maxFilters: 10, maxBoostDB: 12, maxCutDB: 12,
+        minQ: 0.3, maxQ: 6, shelfMinQ: 0.4, shelfMaxQ: 0.9,
+        allowedKinds: [.peaking, .lowShelf, .highShelf], smoothing: .fractionalOctave(12),
+        levelAlignment: .mean(fmin: 200, fmax: 2000),
+        transition: nil,
+        nullProtection: NullProtection(maxWidthOctaves: 1.0 / 6, minDepthDB: 8, maxBoostDB: 0),
+        rolloffProtection: nil, maxTotalBoostDB: 12, preampMarginDB: 0.5,
+        stopResidualDB: 0.2, minFilterGainDB: 0.25)
+}

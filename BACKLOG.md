@@ -67,7 +67,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T07 | done | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
 | T08 | done | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
 | T09 | done | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
-| T10 | doing | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
+| T10 | done | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
 | T11 | done | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
 
 | T19 | done | T02 | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Hardware-driven fixes from the first real recordings (`measurements/*.wav`, gitignored): band-limit the noise-floor estimate to the measurement band (cable loopback "noise" is 98% <20 Hz DC/drift), clamp band SNR (−3000 dB sentinel), make the verdict per-band aware (mic noise is 97% <95 Hz rumble + 50 Hz hum while >105 Hz is clean), recommend sweep length/repeats needed for LF SNR, add offline analysis of a saved recording as a regression fixture. |
@@ -76,9 +76,9 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T12 | doing | T01,T05,T09 | `Sources/MPEngine`, `Tests/MPEngineTests` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
-| T13 | todo | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
-| T14 | todo | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
+| T12 | done (offline); live path unverified until System Audio Recording is allowed | T01,T05,T09 | `Sources/MPEngine`, `Tests/MPEngineTests` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
+| T13 | folded into T14 (ProfileResolver + follow-default already implement it) | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
+| T14 | doing | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
 | T15 | done | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
 | T16 | todo | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
 | T17 | todo | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
@@ -87,7 +87,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| S01 | todo | T05,T12 | `Sources/MPHost` | AU host: scan components, instantiate effect AUs into ordered chains on the output path and on an input path; state save/restore in profiles; plugin UI window. |
+| S01 | doing | T05,T12 | `Sources/MPHost` | AU host: scan components, instantiate effect AUs into ordered chains on the output path and on an input path; state save/restore in profiles; plugin UI window. |
 | S02 | todo | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
 | S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
 | S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
@@ -189,7 +189,7 @@ See the coordinator's first report. Track answers here:
 - T11: `mpcal` complete incl. `profile autoeq search|import`; exit codes 0/1/3 (audio safety)/4 (verify fail)/64.
 - T18: driver = two loopback pairs (visible "MonitorPower Mic" input + hidden feed; visible "MonitorPower Output" + hidden return), UIDs `com.monitorpower.device.{mic,mic.feed,output,output.return}`, libASPL v3.1.2 vendored (MIT). Ad-hoc signing believed sufficient locally (existing ad-hoc HAL plug-ins load on this Mac). App must restore previous default input on quit/crash and mirror Output volume/mute.
 
-### T20 — library friction cleanup (todo, after T10 reports; owner: one agent, touches MPCore/MPMeasure/MPCurves/MPFit/MPProfile/MPAudio/mpcal/mpprobe sequentially)
+### T20 — library friction cleanup (doing; owner: one agent, touches MPCore/MPMeasure/MPCurves/MPFit/MPProfile/MPAudio/mpcal/mpprobe sequentially)
 
 - MPFit: merge near-duplicate filters pinned at transition limits (three −3 dB Q0.5 at ~14 kHz on the real recording).
 - MPProfile: `delete` → trashItem; first-class attribution field; REW export per channel; AutoEq single-call name→entry helper, `fetchProfile` should keep warnings.
@@ -198,3 +198,17 @@ See the coordinator's first report. Track answers here:
 - MPAudio: public init for `PlayRecordResult`; Swift constants for driver UIDs (`VirtualDevice.swift`, snippet in docs/driver.md); gate/remove private TCC preflight.
 - MPCurves/MPMeasure: replace duplicated interpolation/grid helpers with MPCore; public "parse response file → FrequencyResponse" helper.
 - mpcal/mpprobe: surface effectiveSNR, usableRange, recommendation, tonal noise.
+
+## T10 / T12 outcomes (docs/conformance.md, docs/engine.md)
+
+- Conformance: 41 matrix cases — 14 pass, 3 correctly refused, 24 strict expected failures tracing to five fitter/integration defects:
+  - D1 (MPFit): boosts at/below the speaker's −3 dB corner; roll-off protection ends early and boost skirts leak in.
+  - D1b (MPFit): roll-off protection triggers on the *target's* bass shelf, so Harman-style shelves are never realised on a flat speaker.
+  - D2 (MPFit preamp): steady-state preamp lets a full-scale sweep peak at +0.77 dBFS on ringing filter sets. Engine limiter stays regardless.
+  - D3 (integration): fit band must be clamped to `QualityReport.usableRange`; verification sweep must compensate preamp.
+  - D4 (MPFit): `predicted` should be smoothed(measurement + correction).
+- Recommended measurement gate for room fitting: `FixedGate(leftWidth: 0.125, rightWidth: 0.5, leftShape: .halfHann, rightShape: .tukey(taper: 0.5))` → make it the MPMeasure default (T20).
+- T21 (doing): fix D1, D1b, D2, D4 + duplicate-filter merge in MPFit; D3 in harness; convert expected failures to passes. Owns `Sources/MPFit`, `Tests/MPFitTests`, `Tests/ConformanceTests`, `docs/conformance.md`.
+- Engine: EQRenderer exact vs analytic (<1e-6 dB), 0 allocations on the audio thread, 0.25% CPU for 10 biquads stereo/512 frames (release), click-free swaps. Live tap path never ran: permission still notDetermined. After the user allows it: `swift test --filter LiveEngineTests`. Product-path test needs `MP_LIVE_ENGINE_TEST=1` with the user present.
+- MPAudio requests from T12 (in T20): `SystemAudioTap` custom tap description + buffer size before start, public `RenderContext` init; then delete MPEngine's `DescribedTapBackend` duplicate (later).
+- New targets: `MPAppKit` (testable app logic/view models), `MonitorPowerApp` (SwiftUI menu-bar executable), `MPHost` (AU host).

@@ -87,9 +87,9 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| S01 | doing | T05,T12 | `Sources/MPHost` | AU host: scan components, instantiate effect AUs into ordered chains on the output path and on an input path; state save/restore in profiles; plugin UI window. |
-| S02 | todo | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
-| S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
+| S01 | done (virtual devices + Apple AUs only) | T05,T12 | `Sources/MPHost` | AU host: scan components, instantiate effect AUs into ordered chains on the output path and on an input path; state save/restore in profiles; plugin UI window. |
+| S02 | done (virtual devices only) | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
+| S03 | done (virtual devices only) | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
 | S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
 | S05 | todo | T18,S02 | TBD | Input interception: route processed mic to other apps via the T18 virtual input device (T06 verdict: impossible without a driver; apps pinned to the physical mic still get the raw signal). |
 | T18 | review (built + offline-tested; awaiting user install via `Driver/install.sh`, then post-install checklist in docs/driver.md) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
@@ -212,3 +212,10 @@ See the coordinator's first report. Track answers here:
 - Engine: EQRenderer exact vs analytic (<1e-6 dB), 0 allocations on the audio thread, 0.25% CPU for 10 biquads stereo/512 frames (release), click-free swaps. Live tap path never ran: permission still notDetermined. After the user allows it: `swift test --filter LiveEngineTests`. Product-path test needs `MP_LIVE_ENGINE_TEST=1` with the user present.
 - MPAudio requests from T12 (in T20): `SystemAudioTap` custom tap description + buffer size before start, public `RenderContext` init; then delete MPEngine's `DescribedTapBackend` duplicate (later).
 - New targets: `MPAppKit` (testable app logic/view models), `MonitorPowerApp` (SwiftUI menu-bar executable), `MPHost` (AU host).
+
+## S01–S03 outcomes (docs/host.md)
+
+- MPHost: AU catalogue, slots/chains (state in `Profile.pluginChain` key `au.chain.<role>`), `AudioInsert` seam, `PassthroughEngine`, `Sidetone` with loudspeaker policy and auto-mute. 42 tests, verified on Wing/X32 simulators with Apple AUs only. Passthrough 5.3 ms at 128 frames on the virtual loop.
+- Unverified: real hardware/headphones, AUv3, third-party plugin editors, Mic Feed as aggregate sub-device (driver not installed), real unplug/rate changes. Ducking is a stub.
+- T22 (todo, after T20/T14 report): integration — MPEngine `RenderInsert` + `CorrectionEngine.setInserts(pre:post:)` + latency field (spec in docs/host.md); MPAudio public aggregate/duplex helper so `HostHAL.swift` can go, `VirtualDevice` constants replace `MonitorPowerDeviceUID`; drop MPEngine `DescribedTapBackend`; app UI for effects chain, sidetone, processed-mic toggle.
+- Safety note: on the Scarlett, monitors and headphones share outputs 1–2, so sidetone there can only be made safe by the user (policy asks for confirmation).

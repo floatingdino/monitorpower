@@ -70,6 +70,8 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T10 | todo | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
 | T11 | todo | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
 
+| T19 | doing | T02 | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Hardware-driven fixes from the first real recordings (`measurements/*.wav`, gitignored): band-limit the noise-floor estimate to the measurement band (cable loopback "noise" is 98% <20 Hz DC/drift), clamp band SNR (−3000 dB sentinel), make the verdict per-band aware (mic noise is 97% <95 Hz rumble + 50 Hz hum while >105 Hz is clean), recommend sweep length/repeats needed for LF SNR, add offline analysis of a saved recording as a regression fixture. |
+
 ### Wave 3 — live system
 
 | ID | Status | Deps | Owns | Task |
@@ -157,3 +159,4 @@ See the coordinator's first report. Track answers here:
 - Bugs seen: band SNR printed −3000 dB for the 62.5 Hz band (sentinel leaking from MPMeasure Quality); leading-silence noise floor reads −58 dBFS even on the cable loopback — check whether the estimate window is contaminated (warm-up / latency) or the interface really is that noisy.
 - User OK'd louder (2026-11-29). Probes at −20 and −12 dBFS: mic response repeats within 0.1 dB across all three levels above 100 Hz (acoustic, linear), but mic peak is only −36.7 dBFS at −12 dBFS drive → preamp gain on input 2 is the limit, not speaker level. Working level for now: −12 dBFS, 3 s; do not exceed without asking. Mic arrives 60 samples (~0.43 m) after loopback.
 - Noise-floor estimate on the cable loopback moved −58 → −51 dBFS as drive rose 18 dB, so the leading-silence window is contaminated by signal (or playback pre-roll). Fix in MPMeasure Quality before trusting SNR verdicts on hardware.
+- Gain raised by user (+14.5 dB on input 2): mic peak −22 dBFS at −12 dBFS drive. Saved recording analysed offline: mic-channel noise is low-frequency room rumble and 50 Hz hum (97% of noise power below 95 Hz); above ~105 Hz the measurement is clean. LF needs longer sweeps/repeats, not more volume. Noise-floor "bug" on loopback = DC/infrasonic drift counted as noise → T19.

@@ -24,6 +24,13 @@ let session = PlayRecordSession(.init(outputDeviceUID: dev.uid, outputChannels: 
                                       tailSeconds: 1.0, allowPhysicalOutput: true))
 let r = try session.run(signal: sweep.playback)
 print("applied gain \(r.appliedGainDB) dB, clean \(r.isClean), overloads \(r.overloadCount), reported round trip \(r.reportedRoundTripFrames) frames")
+if let dir = ProcessInfo.processInfo.environment["MPPROBE_SAVE"] {
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let stamp = Int(Date().timeIntervalSince1970)
+    try WAV.write(channels: r.recording, sampleRate: r.sampleRate, to: URL(fileURLWithPath: "\(dir)/rec-\(stamp)-\(Int(level))dBFS.wav"))
+    try WAV.write(channels: [sweep.playback], sampleRate: r.sampleRate, to: URL(fileURLWithPath: "\(dir)/sweep-\(stamp).wav"))
+    print("saved to \(dir)")
+}
 let cal = a.count > 6 ? try MicCalibration.load(contentsOf: URL(fileURLWithPath: a[6])) : nil
 if let cal { print("cal: format \(cal.format) sens \(cal.sensitivityDB ?? .nan) dB @ \(cal.sensitivityFrequencyHz ?? .nan) Hz, \(cal.response.count) points, serial \(cal.serialNumber ?? "-")") }
 for (i, rec) in r.recording.enumerated() {

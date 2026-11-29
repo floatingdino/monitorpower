@@ -151,6 +151,21 @@ public struct AudioDevice: Sendable, Hashable, Identifiable, CustomStringConvert
         }
     }
 
+    /// Memberwise initialiser for fakes and tests (no HAL access). Live properties that read the HAL
+    /// (`preferredStereoChannels`, `hogModeOwnerPID`, `latency(input:)`) return fallbacks for an unknown `id`.
+    public init(id: AudioObjectID = AudioObjectID(kAudioObjectUnknown), uid: String, name: String, manufacturer: String = "",
+                transportType: AudioTransportType = .unknown, inputChannels: Int = 0, outputChannels: Int = 0,
+                nominalSampleRate: Double = 48_000, availableSampleRates: [ClosedRange<Double>] = [44_100...44_100, 48_000...48_000],
+                isDefaultInput: Bool = false, isDefaultOutput: Bool = false, isDefaultSystemOutput: Bool = false,
+                isHidden: Bool = false, outputDataSourceName: String? = nil, inputDataSourceName: String? = nil) {
+        self.id = id; self.uid = uid; self.name = name; self.manufacturer = manufacturer
+        self.transportType = transportType; self.inputChannels = inputChannels; self.outputChannels = outputChannels
+        self.nominalSampleRate = nominalSampleRate; self.availableSampleRates = availableSampleRates
+        self.isDefaultInput = isDefaultInput; self.isDefaultOutput = isDefaultOutput
+        self.isDefaultSystemOutput = isDefaultSystemOutput; self.isHidden = isHidden
+        self.outputDataSourceName = outputDataSourceName; self.inputDataSourceName = inputDataSourceName
+    }
+
     init(id: AudioObjectID, defaults: DefaultIDs) throws {
         self.id = id
         uid = try HAL.getString(id, HAL.address(kAudioDevicePropertyDeviceUID))

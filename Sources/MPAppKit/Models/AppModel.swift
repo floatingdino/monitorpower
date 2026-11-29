@@ -2,6 +2,7 @@ import Foundation
 import MPCore
 import MPCurves
 import MPEngine
+import MPHost
 import MPProfile
 import Observation
 
@@ -52,8 +53,14 @@ public final class AppModel {
     /// Bumped on every store change so dependent views refresh.
     public private(set) var storeRevision = 0
 
-    // SEAM(S01): MPHost effect chains. When the AU host lands, add an `effects` model here and an
-    // "Effects" section in the More window (see `MoreWindowView.effectsTab`). Not wired yet.
+    /// Problems reported when the active profile's effects were loaded (missing plug-ins, rejected settings).
+    public private(set) var effectsProblems: [String] = []
+    /// Sidetone ("hear yourself").
+    @ObservationIgnored public private(set) lazy var sidetone = SidetoneModel(app: self)
+    /// Processed microphone for other apps (driver installed only).
+    @ObservationIgnored public private(set) lazy var processedMic = ProcessedMicModel(app: self)
+    @ObservationIgnored private var effectsTask: Task<Void, Never>?
+    @ObservationIgnored private var effectsGeneration = 0
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var storeToken: UUID?
@@ -62,7 +69,8 @@ public final class AppModel {
     public init(environment: AppEnvironment) {
         self.environment = environment
         let paths = environment.paths
-        store = ProfileStore(directory: paths.support, now: environment.now)
+        let trash = environment.trash
+        store = ProfileStore(directory: paths.support, now: environment.now, trash: { try trash.trash($0) })
         resolver = ProfileResolver(store: store)
         targets = TargetLibrary(directory: paths.targets)
         micCals = MicCalLibrary(directory: paths.micCalibrations)
@@ -102,6 +110,7 @@ public final class AppModel {
             Task { @MainActor in self?.reloadStoreState() }
         }
         if let p = settings.loadProblem { profileIssues.append(p) }
+        processedMic.launchCheck()
         if settings.settings.engineEnabled && !safeMode {
             await startEngine()
         }
@@ -110,6 +119,8 @@ public final class AppModel {
     /// Stops the engine synchronously (normal playback resumes) and cancels subscriptions.
     /// Called from `applicationWillTerminate` and the SIGTERM/SIGINT handler.
     public func shutdown() {
+        sidetone.stop()
+        processedMic.shutdown()
         environment.engine.stop()
         for t in tasks { t.cancel() }
         tasks = []
@@ -160,6 +171,7 @@ public final class AppModel {
             engineEnabled = true
             settings.update { $0.engineEnabled = true }
             error = nil
+            syncEffects(force: true)
         case .failure(let e):
             engineEnabled = false
             // Don't auto-start next launch into the same failure; the user turns it on again.
@@ -188,6 +200,9 @@ public final class AppModel {
             engineStatus.bypassed = newValue
         }
     }
+
+    /// The engine's status read directly (for the 10 Hz output meter; does not touch observed state).
+    public func liveEngineStatus() -> EngineStatus { environment.engine.status }
 
     func apply(status s: EngineStatus) {
         engineStatus = s
@@ -221,9 +236,32 @@ public final class AppModel {
         currentOutput = out
         guard let out else { activeProfile = nil; return }
         let d = resolver.resolve(out.resolverOutput)
-        activeProfile = ActiveProfileInfo(output: out, profile: d.profile, bypassedByAssignment: d.bypassed,
-                                          reason: Self.describe(d.reason), problem: d.problem)
+        let info = ActiveProfileInfo(output: out, profile: d.profile, bypassedByAssignment: d.bypassed,
+                                     reason: Self.describe(d.reason), problem: d.problem)
+        let changed = info.profile?.id != activeProfile?.profile?.id || info.profile?.pluginChain != activeProfile?.profile?.pluginChain
+        activeProfile = info
+        if changed { syncEffects() }
     }
+
+    /// Hands the active profile's plug-in chains to the engine (only while correction is wanted on). Serialised:
+    /// each sync waits for the previous one; the newest wins.
+    func syncEffects(force: Bool = false) {
+        guard engineEnabled || force else { return }
+        effectsGeneration += 1
+        let g = effectsGeneration
+        let previous = effectsTask
+        let host = environment.host.effects, engine = environment.engine
+        let profile = activeProfile?.profile
+        effectsTask = Task { [weak self] in
+            await previous?.value
+            guard let self, g == self.effectsGeneration else { return }
+            let problems = await host.applyLive(profile: profile, engine: engine)
+            if g == self.effectsGeneration { self.effectsProblems = problems }
+        }
+    }
+
+    /// Waits for pending effect syncs (tests).
+    public func effectsSettled() async { await effectsTask?.value }
 
     static func describe(_ r: AssignmentTable.Resolution.Reason) -> String {
         switch r {
@@ -287,11 +325,14 @@ public final class AppModel {
         return saved
     }
 
-    /// Moves a profile file to the Trash and drops references to it.
+    /// Moves a profile file to the Trash (the store's trash handler = `environment.trash`) and drops
+    /// references to it.
     public func deleteProfile(id: UUID) throws {
-        let url = store.url(for: id)
-        if FileManager.default.fileExists(atPath: url.path) { try environment.trash.trash(url) }
-        try store.updateAssignments { $0.removeReferences(to: id) }
+        do {
+            try store.delete(id: id, removeAssignments: true)
+        } catch ProfileStoreError.profileNotFound(_) {
+            try store.updateAssignments { $0.removeReferences(to: id) }
+        }
         reloadStoreState()
     }
 
@@ -324,4 +365,5 @@ public final class AppModel {
     public func makeWizard() -> MeasurementWizardModel { MeasurementWizardModel(app: self) }
     public func makeHeadphoneLibrary() -> HeadphoneLibraryModel { HeadphoneLibraryModel(app: self) }
     public func makeProfileManager() -> ProfileManagerModel { ProfileManagerModel(app: self) }
+    public func makeEffects() -> EffectsModel { EffectsModel(app: self) }
 }

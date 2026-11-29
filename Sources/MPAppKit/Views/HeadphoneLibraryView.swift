@@ -21,6 +21,7 @@ public struct HeadphoneLibraryView: View {
             TextField("Search headphones (e.g. HD 600)", text: $library.query)
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: library.query) { library.queryChanged() }
+                .onSubmit { Task { await library.selectBestMatch() } }
             Picker("Type", selection: $library.formFactor) {
                 Text("All").tag(AutoEqFormFactor?.none)
                 ForEach(AutoEqFormFactor.allCases, id: \.self) { f in Text(f.rawValue.capitalized).tag(Optional(f)) }

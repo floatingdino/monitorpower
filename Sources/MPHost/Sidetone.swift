@@ -122,6 +122,10 @@ public final class Sidetone: @unchecked Sendable {
         public var frames: Int
         /// nil when unnoticeable, otherwise advice for the UI.
         public var guidance: String?
+
+        public init(milliseconds: Double, frames: Int, guidance: String?) {
+            self.milliseconds = milliseconds; self.frames = frames; self.guidance = guidance
+        }
     }
 
     public private(set) var settings: Settings

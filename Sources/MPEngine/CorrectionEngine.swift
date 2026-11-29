@@ -156,6 +156,12 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var isVirtual: Bool
         /// 0-based device channels written.
         public var channels: [Int]
+
+        public init(uid: String, name: String, dataSource: String? = nil, transport: AudioTransportType = .unknown,
+                    isVirtual: Bool = false, channels: [Int] = [0, 1]) {
+            self.uid = uid; self.name = name; self.dataSource = dataSource; self.transport = transport
+            self.isVirtual = isVirtual; self.channels = channels
+        }
     }
 
     /// Latency added by the engine, in frames at ``Status/sampleRate``.
@@ -168,8 +174,29 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var rendererFrames: Int
         /// Output device latency + safety offset + stream latency (paid by normal playback too; not added).
         public var outputDeviceFrames: Int
-        /// Best estimate of what the slot-in path adds versus playing directly: io delta + renderer.
-        public var addedFrames: Int { ioDeltaFrames + rendererFrames }
+        /// Pre- + post-EQ inserts (``RenderInsert/latencyFrames`` of the inserts in use).
+        public var insertFrames: Int
+        /// Best estimate of what the slot-in path adds versus playing directly: io delta + renderer + inserts.
+        public var addedFrames: Int { ioDeltaFrames + rendererFrames + insertFrames }
+
+        public init(ioDeltaFrames: Int, bufferFrames: Int, rendererFrames: Int = 0, outputDeviceFrames: Int = 0,
+                    insertFrames: Int = 0) {
+            self.ioDeltaFrames = ioDeltaFrames; self.bufferFrames = bufferFrames; self.rendererFrames = rendererFrames
+            self.outputDeviceFrames = outputDeviceFrames; self.insertFrames = insertFrames
+        }
+    }
+
+    /// Output level after the EQ and post-inserts, per written device channel (lock-free meter ballistics:
+    /// peak with a 300 ms decay, RMS averaged over ~300 ms). dBFS; silence reads ``OutputLevel/floorDB``.
+    public struct OutputLevel: Sendable, Equatable {
+        public static let floorDB = -120.0
+        public var peakDBFS: [Double]
+        public var rmsDBFS: [Double]
+        /// Loudest channel's peak.
+        public var maxPeakDBFS: Double { peakDBFS.max() ?? Self.floorDB }
+        /// Loudest channel's RMS.
+        public var maxRMSDBFS: Double { rmsDBFS.max() ?? Self.floorDB }
+        public init(peakDBFS: [Double], rmsDBFS: [Double]) { self.peakDBFS = peakDBFS; self.rmsDBFS = rmsDBFS }
     }
 
     /// Observable engine state.
@@ -201,11 +228,30 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var restarts: Int
         /// Why the last rebuild happened.
         public var lastRebuildReason: String?
+        /// Output meter (nil while not running).
+        public var outputLevel: OutputLevel?
+        /// Pre-/post-EQ inserts currently in the signal path.
+        public var hasPreInsert: Bool
+        public var hasPostInsert: Bool
+        /// Why an insert was left out (its `prepare` threw), if one was.
+        public var insertError: String?
 
-        static let initial = Status(phase: .stopped, output: nil, sampleRate: 0, tapSampleRate: 0, tapChannels: 0,
-                                    activeProfileID: nil, bypassed: false, cycles: 0, callbackLoad: 0,
-                                    peakCallbackLoad: 0, overloads: 0, lateCycles: 0, latency: nil,
-                                    limitedFrames: 0, restarts: 0, lastRebuildReason: nil)
+        public init(phase: Phase = .stopped, output: OutputInfo? = nil, sampleRate: Double = 0, tapSampleRate: Double = 0,
+                    tapChannels: Int = 0, activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0,
+                    callbackLoad: Double = 0, peakCallbackLoad: Double = 0, overloads: Int = 0, lateCycles: Int = 0,
+                    latency: LatencyEstimate? = nil, limitedFrames: Int = 0, restarts: Int = 0,
+                    lastRebuildReason: String? = nil, outputLevel: OutputLevel? = nil, hasPreInsert: Bool = false,
+                    hasPostInsert: Bool = false, insertError: String? = nil) {
+            self.phase = phase; self.output = output; self.sampleRate = sampleRate; self.tapSampleRate = tapSampleRate
+            self.tapChannels = tapChannels; self.activeProfileID = activeProfileID; self.bypassed = bypassed
+            self.cycles = cycles; self.callbackLoad = callbackLoad; self.peakCallbackLoad = peakCallbackLoad
+            self.overloads = overloads; self.lateCycles = lateCycles; self.latency = latency
+            self.limitedFrames = limitedFrames; self.restarts = restarts; self.lastRebuildReason = lastRebuildReason
+            self.outputLevel = outputLevel; self.hasPreInsert = hasPreInsert; self.hasPostInsert = hasPostInsert
+            self.insertError = insertError
+        }
+
+        static let initial = Status()
     }
 
     /// Returns the profile (and assignment bypass) to use for an output. Called on the engine queue before
@@ -242,6 +288,8 @@ public final class CorrectionEngine: @unchecked Sendable {
     private var userBypass = false
     private var assignmentBypass = false
     private var profileID: UUID?
+    private var preInsert: RenderInsert?
+    private var postInsert: RenderInsert?
 
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -319,6 +367,62 @@ public final class CorrectionEngine: @unchecked Sendable {
             }
             publish()
         }
+    }
+
+    /// Install (or remove, with nil) the inserts run before and after the EQ (see ``RenderInsert``, docs/host.md).
+    ///
+    /// * pre: runs in place on a preallocated planar copy of the tap channels, which then feeds the EQ;
+    /// * post: runs in place on the device's output channels after the EQ (any stride).
+    ///
+    /// While running there is no stream restart: the new inserts are prepared at the current rate/channels on the
+    /// engine queue and handed to the IO thread through a lock-free mailbox; replaced inserts' owners are released
+    /// only after the IO thread has adopted the new pair. If inserts are already running, the IO thread is first
+    /// switched to "no inserts" (a cycle or two of EQ only) so that no insert is ever re-prepared while it renders;
+    /// if the IO thread does not confirm that in time (stalled device), the stream is rebuilt instead.
+    /// An insert whose `prepare` throws is left out and reported in ``Status/insertError``.
+    public func setInserts(pre: RenderInsert?, post: RenderInsert?) {
+        queue.sync {
+            preInsert = pre
+            postInsert = post
+            guard let rs = render else {
+                setBase { $0.hasPreInsert = pre != nil; $0.hasPostInsert = post != nil; $0.insertError = nil }
+                return
+            }
+            let wait = max(0.05, 4 * Double(max(rs.bufferFrames, 512)) / max(1, rs.sampleRate))
+            if !rs.activeOwners.isEmpty && (pre != nil || post != nil) {
+                let g = rs.mailbox.post(.empty)
+                guard rs.mailbox.waitForAdoption(g, timeout: wait) else {
+                    do { try rebuild(reason: "inserts changed (IO thread did not confirm the hand-off)") } catch {}
+                    return
+                }
+                rs.activeOwners.removeAll()
+                rs.retiredOwners.removeAll()
+            }
+            let (pair, err) = prepareInserts(sampleRate: rs.sampleRate, tapChannels: rs.scratchChannels,
+                                             outChannels: rs.outCount, maxFrames: rs.maxFrames)
+            let g = rs.mailbox.post(InsertPairRT(pre: pair.pre, post: pair.post))
+            rs.retiredOwners += rs.activeOwners
+            rs.activeOwners = [pair.pre?.owner, pair.post?.owner].compactMap { $0 }
+            rs.setInsertLatency(pre: pair.pre, post: pair.post)
+            // Wait (bounded) for the IO thread to switch so the old owners can be released here, never on it.
+            if rs.mailbox.waitForAdoption(g, timeout: wait) { rs.retiredOwners.removeAll() }
+            setBase { $0.hasPreInsert = pair.pre != nil; $0.hasPostInsert = pair.post != nil; $0.insertError = err }
+        }
+        publish()
+    }
+
+    /// Prepares the stored inserts (engine queue, the inserts not running). Failures leave that insert out.
+    private func prepareInserts(sampleRate: Double, tapChannels: Int, outChannels: Int, maxFrames: Int)
+        -> (pair: (pre: RenderInsert?, post: RenderInsert?), error: String?) {
+        var errors: [String] = []
+        var pre = preInsert, post = postInsert
+        if let p = pre {
+            do { try p.prepare(sampleRate, tapChannels, maxFrames) } catch { pre = nil; errors.append("pre-EQ insert: \(error)") }
+        }
+        if let p = post {
+            do { try p.prepare(sampleRate, outChannels, maxFrames) } catch { post = nil; errors.append("post-EQ insert: \(error)") }
+        }
+        return ((pre, post), errors.isEmpty ? nil : errors.joined(separator: "; "))
     }
 
     /// Install the function that picks a profile for an output (see ``ProfileResolver``). It is consulted
@@ -511,35 +615,32 @@ public final class CorrectionEngine: @unchecked Sendable {
         if !dev.isVirtual && !configuration.allowPhysicalOutput {
             throw CorrectionEngineError.physicalOutputNotAllowed(uid: dev.uid, name: dev.name)
         }
-        if let pid = EHAL.hogOwner(dev.id), pid != getpid() {
+        if let pid = dev.hogModeOwnerPID, pid != getpid() {
             throw CorrectionEngineError.outputDeviceHogged(uid: dev.uid, ownerPID: pid)
+        }
+    }
+
+    /// The MPAudio tap options for the configured source.
+    static func tapOptions(for source: TapSource, outputDeviceUID: String) throws -> SystemAudioTap.Options {
+        switch source {
+        case let .global(mute, excluded):
+            return .init(mono: false, excludeCurrentProcess: true, excludedPIDs: excluded, muteBehavior: mute,
+                         name: "MonitorPower Correction Tap")
+        case let .outputDeviceOnly(mute):
+            return .init(mono: false, excludeCurrentProcess: true, muteBehavior: mute,
+                         name: "MonitorPower Correction Tap (device)", deviceUID: outputDeviceUID)
+        case let .processes(pids, deviceUID, stream):
+            guard pids.contains(where: { SystemAudioTap.processObject(pid: $0) != nil }) else {
+                throw CorrectionEngineError.invalidConfiguration("none of pids \(pids) is a HAL audio process yet")
+            }
+            return .init(mono: false, muteBehavior: .unmuted, name: "MonitorPower Correction Tap (processes)",
+                         includedPIDs: pids, deviceUID: deviceUID, stream: deviceUID == nil ? nil : max(0, stream))
         }
     }
 
     private func makeBackend(output dev: AudioDevice) throws -> TapBackend {
         do {
-            switch configuration.source {
-            case let .global(mute, excluded):
-                return try SystemTapBackend(mute: mute, excludedPIDs: excluded)
-            case let .outputDeviceOnly(mute):
-                let me = SystemAudioTap.processObject(pid: getpid()).map { [$0] } ?? []
-                let d = CATapDescription(stereoGlobalTapButExcludeProcesses: me)
-                d.deviceUID = dev.uid
-                d.muteBehavior = mute == .muted ? .muted : (mute == .mutedWhenTapped ? .mutedWhenTapped : .unmuted)
-                d.name = "MonitorPower Correction Tap (device)"
-                return try DescribedTapBackend(description: d)
-            case let .processes(pids, deviceUID, stream):
-                let objs = pids.compactMap { SystemAudioTap.processObject(pid: $0) }
-                guard !objs.isEmpty else {
-                    throw CorrectionEngineError.invalidConfiguration("none of pids \(pids) is a HAL audio process yet")
-                }
-                let d: CATapDescription
-                if let deviceUID { d = CATapDescription(processes: objs, deviceUID: deviceUID, stream: UInt(max(0, stream))) }
-                else { d = CATapDescription(stereoMixdownOfProcesses: objs) }
-                d.muteBehavior = .unmuted
-                d.name = "MonitorPower Correction Tap (processes)"
-                return try DescribedTapBackend(description: d)
-            }
+            return try SystemTapBackend(options: Self.tapOptions(for: configuration.source, outputDeviceUID: dev.uid))
         } catch let e as CorrectionEngineError {
             throw e
         } catch {
@@ -561,7 +662,7 @@ public final class CorrectionEngine: @unchecked Sendable {
             }
             try validate(dev)
             let wanted = configuration.outputChannels
-                ?? (dev.outputChannels >= 2 ? EHAL.preferredStereo(dev.id) : [0])
+                ?? (dev.outputChannels >= 2 ? dev.preferredStereoChannels : [0])
             let channels = Array(wanted.filter { $0 >= 0 && $0 < dev.outputChannels }.prefix(configuration.renderer.maxChannels))
             guard !channels.isEmpty else {
                 throw CorrectionEngineError.invalidConfiguration("output channels \(wanted) not on \(dev.name) (\(dev.outputChannels) outputs)")
@@ -572,26 +673,53 @@ public final class CorrectionEngine: @unchecked Sendable {
             applyProvider(for: out)
 
             let b = try makeBackend(output: dev)
-            let rate = dev.nominalSampleRate > 0 ? dev.nominalSampleRate : b.tapSampleRate
+            var rate = dev.nominalSampleRate > 0 ? dev.nominalSampleRate : b.tapSampleRate
             try? renderer.setSampleRate(rate)
-            let rs = RenderState(renderer: renderer, outputChannels: channels, sampleRate: rate)
+            let maxFrames = max(RenderState.defaultMaxFrames, 2 * (configuration.ioBufferFrames ?? 0))
+            let tapCh = max(1, b.tapChannelCount)
+            var prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
+            let rs = RenderState(renderer: renderer, outputChannels: channels, sampleRate: rate, tapChannels: tapCh,
+                                 maxFrames: maxFrames,
+                                 inserts: InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post))
+            rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
+            rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
+            let block = rs.makeBlock()
             do {
-                try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout, render: rs.makeBlock())
+                try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout,
+                            bufferFrames: configuration.ioBufferFrames, render: block)
             } catch {
                 b.invalidate()
                 throw CorrectionEngineError.coreAudio("starting tap aggregate on \(dev.name): \(error)")
             }
             backend = b
             render = rs
-            if let want = configuration.ioBufferFrames, let agg = b.aggregateID {
-                EHAL.setBufferFrames(agg, want)
+            // The aggregate runs at the output's rate; if it differs from the snapshot, restart once at the real rate
+            // (inserts must be re-prepared with the stream stopped).
+            if let aggRate = b.aggregateSampleRate, aggRate > 0, aggRate != rate {
+                b.stop()
+                rate = aggRate
+                try? renderer.setSampleRate(rate)
+                rs.setSampleRate(rate)
+                prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
+                _ = rs.mailbox.post(InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post))
+                rs.mailbox.adoptNow()
+                rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
+                rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
+                do {
+                    try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout,
+                                bufferFrames: configuration.ioBufferFrames, render: block)
+                } catch {
+                    throw CorrectionEngineError.coreAudio("restarting tap aggregate on \(dev.name) at \(rate) Hz: \(error)")
+                }
             }
-            // Aggregate rate is the output's; re-check in case it differs from the snapshot.
-            if let agg = b.aggregateID, let aggRate = try? EHAL.get(agg, kAudioDevicePropertyNominalSampleRate, Float64(0)),
-               aggRate > 0, aggRate != rate {
-                try? renderer.setSampleRate(aggRate)
-                rs.setSampleRate(aggRate)
+            setBase {
+                $0.hasPreInsert = prepared.pair.pre != nil
+                $0.hasPostInsert = prepared.pair.post != nil
+                $0.insertError = prepared.error
             }
+            // Permission state comes from the first-cycle watchdog alone: without System Audio Recording the HAL never
+            // calls the IOProc. The TCC status string is diagnostic (`unknown` in release builds, where MPAudio's
+            // private preflight is disabled).
             guard b.waitForFirstCycle(timeout: configuration.firstCycleTimeout) else {
                 teardownIO()
                 let p = AudioPermissions.systemAudioCapture()
@@ -604,8 +732,8 @@ public final class CorrectionEngine: @unchecked Sendable {
                 let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.setBase { $0.overloads += 1 } }
                 var a = EHAL.addr(kAudioDeviceProcessorOverload)
                 if AudioObjectAddPropertyListenerBlock(agg, &a, queue, block) == noErr { overloadListener = (agg, block) }
-                rs.bufferFrames = EHAL.u32(agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal)
             }
+            rs.bufferFrames = b.bufferFrameSize ?? 0
             let lat = dev.latency(input: false)
             rs.outputDeviceFrames = lat.total
             restarts += 1
@@ -654,6 +782,9 @@ final class RenderState: @unchecked Sendable {
     }
 
     static let maxInputs = 64
+    static let defaultMaxFrames = 4096
+    /// Meter time constant (peak decay and RMS averaging).
+    static let meterSeconds = 0.3
     /// Strong owner; the IO path goes through `rendererRef._withUnsafeGuaranteedRef`, which costs no retain/release.
     let renderer: EQRenderer
     private let rendererRef: Unmanaged<EQRenderer>
@@ -661,14 +792,43 @@ final class RenderState: @unchecked Sendable {
     let outCount: Int
     let inPtrs: UnsafeMutablePointer<EQChannelPointer>
     let outPtrs: UnsafeMutablePointer<EQChannelPointer>
+    let inSlice: UnsafeMutablePointer<EQChannelPointer>
+    let outSlice: UnsafeMutablePointer<EQChannelPointer>
+    /// Planar scratch for the pre-EQ insert: `scratchChannels × maxFrames`.
+    let scratch: UnsafeMutablePointer<Float>
+    let scratchPtrs: UnsafeMutablePointer<EQChannelPointer>
+    let scratchChannels: Int
+    let maxFrames: Int
+    let meterPeak: UnsafeMutablePointer<Float>
+    let meterMS: UnsafeMutablePointer<Float>
     let stats: UnsafeMutablePointer<Stats>
     let rate: UnsafeMutablePointer<Double>
+    let mailbox: InsertMailbox
+    /// IO-thread view of the mailbox's raw storage (no class access on the IO thread).
+    private let mailboxRef: Unmanaged<InsertMailbox>
+    private let activePair: UnsafeMutablePointer<InsertPairRT>
     let ticksToNanos: Double
     var bufferFrames = 0
     var outputDeviceFrames = 0
+    private let controlLock = NSLock()
+    private var _insertLatency: () -> Int = { 0 }
+    /// Insert latency (control side; read when status is merged).
+    var insertFrames: Int {
+        get { controlLock.withLock { _insertLatency } () }
+        set { controlLock.withLock { _insertLatency = { newValue } } }
+    }
+    /// Live insert latency from the inserts in use.
+    func setInsertLatency(pre: RenderInsert?, post: RenderInsert?) {
+        controlLock.withLock { _insertLatency = { (pre?.currentLatencyFrames ?? 0) + (post?.currentLatencyFrames ?? 0) } }
+    }
+    /// Owners of the inserts the IO thread may be calling (control side only).
+    var activeOwners: [AnyObject] = []
+    /// Owners of replaced inserts whose adoption was not confirmed yet (released with the render state).
+    var retiredOwners: [AnyObject] = []
     var sampleRate: Double { rate.pointee }
 
-    init(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double) {
+    init(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double, tapChannels: Int = 2,
+         maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty) {
         self.renderer = renderer
         rendererRef = Unmanaged.passUnretained(renderer)
         outCount = outputChannels.count
@@ -676,10 +836,25 @@ final class RenderState: @unchecked Sendable {
         outChannels.initialize(from: outputChannels, count: outCount)
         inPtrs = .allocate(capacity: Self.maxInputs)
         outPtrs = .allocate(capacity: max(1, outCount))
+        inSlice = .allocate(capacity: Self.maxInputs)
+        outSlice = .allocate(capacity: max(1, outCount))
+        self.maxFrames = max(16, maxFrames)
+        scratchChannels = max(1, min(tapChannels, Self.maxInputs))
+        scratch = .allocate(capacity: scratchChannels * self.maxFrames)
+        scratch.initialize(repeating: 0, count: scratchChannels * self.maxFrames)
+        scratchPtrs = .allocate(capacity: scratchChannels)
+        for c in 0..<scratchChannels {
+            (scratchPtrs + c).initialize(to: EQChannelPointer(base: scratch + c * self.maxFrames, stride: 1))
+        }
+        meterPeak = .allocate(capacity: max(1, outCount)); meterPeak.initialize(repeating: 0, count: max(1, outCount))
+        meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
         stats = .allocate(capacity: 1)
         stats.initialize(to: Stats())
         rate = .allocate(capacity: 1)
         rate.initialize(to: sampleRate)
+        mailbox = InsertMailbox(initial: inserts)
+        mailboxRef = Unmanaged.passUnretained(mailbox)
+        activePair = mailbox.active
         var tb = mach_timebase_info_data_t()
         mach_timebase_info(&tb)
         ticksToNanos = Double(tb.numer) / Double(tb.denom)
@@ -689,6 +864,12 @@ final class RenderState: @unchecked Sendable {
         outChannels.deallocate()
         inPtrs.deallocate()
         outPtrs.deallocate()
+        inSlice.deallocate()
+        outSlice.deallocate()
+        scratch.deallocate()
+        scratchPtrs.deallocate()
+        meterPeak.deallocate()
+        meterMS.deallocate()
         stats.deallocate()
         rate.deallocate()
     }
@@ -718,6 +899,8 @@ final class RenderState: @unchecked Sendable {
     @inline(__always)
     func renderCycle(_ io: TapIO) {
         let t0 = mach_absolute_time()
+        mailboxRef._withUnsafeGuaranteedRef { $0.poll() }
+        let pair = activePair.pointee
         let inList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: io.input))
         var nIn = 0
         for c in 0..<min(io.tapChannelCount, Self.maxInputs) {
@@ -728,10 +911,42 @@ final class RenderState: @unchecked Sendable {
         for k in 0..<outCount {
             if let p = Self.channel(outList, outChannels[k]) { outPtrs[nOut] = p; nOut += 1 }
         }
-        if nIn > 0, nOut > 0, io.frameCount > 0 {
-            let (ip, op, frames) = (inPtrs, outPtrs, io.frameCount)
-            rendererRef._withUnsafeGuaranteedRef {
-                $0.process(inputs: ip, inputCount: nIn, outputs: op, outputCount: nOut, frameCount: frames)
+        let frames = io.frameCount
+        if nIn > 0, nOut > 0, frames > 0 {
+            var done = 0
+            while done < frames {
+                let n = min(maxFrames, frames - done)
+                for c in 0..<nOut {
+                    let o = outPtrs[c]
+                    outSlice[c] = EQChannelPointer(base: o.base + done * o.stride, stride: o.stride)
+                }
+                if let preFn = pair.preFn, let preCtx = pair.preCtx {
+                    let k = min(nIn, scratchChannels)
+                    for c in 0..<k {
+                        let src = inPtrs[c], d = scratch + c * maxFrames
+                        let base = src.base + done * src.stride, st = src.stride
+                        if st == 1 { d.update(from: base, count: n) } else { for i in 0..<n { d[i] = base[i * st] } }
+                    }
+                    preFn(preCtx, UnsafeRawPointer(scratchPtrs), k, n)
+                    let (sp, op) = (scratchPtrs, outSlice)
+                    rendererRef._withUnsafeGuaranteedRef {
+                        $0.process(inputs: sp, inputCount: k, outputs: op, outputCount: nOut, frameCount: n)
+                    }
+                } else {
+                    for c in 0..<nIn {
+                        let src = inPtrs[c]
+                        inSlice[c] = EQChannelPointer(base: src.base + done * src.stride, stride: src.stride)
+                    }
+                    let (ip, op) = (inSlice, outSlice)
+                    rendererRef._withUnsafeGuaranteedRef {
+                        $0.process(inputs: ip, inputCount: nIn, outputs: op, outputCount: nOut, frameCount: n)
+                    }
+                }
+                if let postFn = pair.postFn, let postCtx = pair.postCtx {
+                    postFn(postCtx, UnsafeRawPointer(outSlice), nOut, n)
+                }
+                meter(nOut, frames: n)
+                done += n
             }
         }
         let elapsed = Double(mach_absolute_time() &- t0) * ticksToNanos
@@ -746,6 +961,24 @@ final class RenderState: @unchecked Sendable {
         st.pointee.lastFrames = io.frameCount
     }
 
+    /// Output meter ballistics on `outSlice` (IO thread; plain word stores).
+    @inline(__always)
+    private func meter(_ nOut: Int, frames n: Int) {
+        let decay = Float(exp(-Double(n) / max(1, rate.pointee * Self.meterSeconds)))
+        for c in 0..<nOut {
+            let p = outSlice[c]
+            var pk: Float = 0, sum: Float = 0
+            for i in 0..<n { let v = p.base[i * p.stride]; let a = abs(v); if a > pk { pk = a }; sum += v * v }
+            let held = meterPeak[c] * decay
+            meterPeak[c] = pk > held ? pk : held
+            meterMS[c] = meterMS[c] * decay + (sum / Float(max(1, n))) * (1 - decay)
+        }
+    }
+
+    static func dbfs(_ linear: Float) -> Double {
+        linear > 0 ? max(CorrectionEngine.OutputLevel.floorDB, 20 * log10(Double(linear))) : CorrectionEngine.OutputLevel.floorDB
+    }
+
     func merge(into s: inout CorrectionEngine.Status) {
         let st = stats.pointee
         s.cycles = st.cycles
@@ -754,7 +987,10 @@ final class RenderState: @unchecked Sendable {
         s.lateCycles = st.late
         s.latency = CorrectionEngine.LatencyEstimate(
             ioDeltaFrames: Int(st.ioDelta.rounded()), bufferFrames: bufferFrames > 0 ? bufferFrames : st.lastFrames,
-            rendererFrames: renderer.latencyFrames, outputDeviceFrames: outputDeviceFrames)
+            rendererFrames: renderer.latencyFrames, outputDeviceFrames: outputDeviceFrames, insertFrames: insertFrames)
+        s.outputLevel = CorrectionEngine.OutputLevel(
+            peakDBFS: (0..<outCount).map { Self.dbfs(meterPeak[$0]) },
+            rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) })
     }
 }
 
@@ -768,13 +1004,19 @@ extension CorrectionEngine {
     public static func simulateIOCycle(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double,
                                        input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>,
                                        frameCount: Int, tapFirstChannel: Int, tapChannelCount: Int,
-                                       inputSampleTime: Double = 0, outputSampleTime: Double = 0) -> Status {
-        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate)
+                                       inputSampleTime: Double = 0, outputSampleTime: Double = 0,
+                                       pre: RenderInsert? = nil, post: RenderInsert? = nil,
+                                       maxFrames: Int? = nil) -> Status {
+        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
+                             tapChannels: tapChannelCount, maxFrames: maxFrames ?? RenderState.defaultMaxFrames,
+                             inserts: InsertPairRT(pre: pre, post: post))
+        rs.setInsertLatency(pre: pre, post: post)
         rs.renderCycle(TapIO(input: input, output: output, frameCount: frameCount, tapFirstChannel: tapFirstChannel,
                              tapChannelCount: tapChannelCount, inputSampleTime: inputSampleTime,
                              outputSampleTime: outputSampleTime, hostTime: 0))
         var s = Status.initial
         rs.merge(into: &s)
+        withExtendedLifetime((pre?.owner, post?.owner)) {}
         return s
     }
 }
@@ -784,13 +1026,52 @@ extension CorrectionEngine {
     /// the render state alive.
     @_spi(Testing)
     public static func makeIOCycleBody(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double,
-                                       tapFirstChannel: Int, tapChannelCount: Int)
+                                       tapFirstChannel: Int, tapChannelCount: Int,
+                                       pre: RenderInsert? = nil, post: RenderInsert? = nil)
         -> (keepAlive: AnyObject, body: (UnsafePointer<AudioBufferList>, UnsafeMutablePointer<AudioBufferList>, Int) -> Void) {
-        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate)
+        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
+                             tapChannels: tapChannelCount, inserts: InsertPairRT(pre: pre, post: post))
+        rs.activeOwners = [pre?.owner, post?.owner].compactMap { $0 }
+        rs.setInsertLatency(pre: pre, post: post)
         let block = rs.makeBlock()
         return (rs, { input, output, frames in
             block(TapIO(input: input, output: output, frameCount: frames, tapFirstChannel: tapFirstChannel,
                         tapChannelCount: tapChannelCount, inputSampleTime: 0, outputSampleTime: 0, hostTime: 0))
         })
+    }
+}
+
+extension CorrectionEngine {
+    /// Posts a new insert pair to the render state of a ``makeIOCycleBody(renderer:outputChannels:sampleRate:tapFirstChannel:tapChannelCount:pre:post:)``
+    /// body, exactly as ``setInserts(pre:post:)`` does for a running stream (the body adopts it on its next cycle).
+    /// The caller keeps the inserts' owners alive. Returns the posted generation.
+    @_spi(Testing)
+    @discardableResult
+    public static func postIOCycleInserts(_ keepAlive: AnyObject, pre: RenderInsert?, post: RenderInsert?) -> Int {
+        guard let rs = keepAlive as? RenderState else { return 0 }
+        rs.setInsertLatency(pre: pre, post: post)
+        return rs.mailbox.post(InsertPairRT(pre: pre, post: post))
+    }
+
+    /// Generation the body's IO side has adopted (see ``postIOCycleInserts(_:pre:post:)``).
+    @_spi(Testing)
+    public static func adoptedIOCycleInsertGeneration(_ keepAlive: AnyObject) -> Int {
+        (keepAlive as? RenderState)?.mailbox.adoptedGeneration.pointee ?? 0
+    }
+
+    /// Counters, latency and meter of a ``makeIOCycleBody(renderer:outputChannels:sampleRate:tapFirstChannel:tapChannelCount:pre:post:)`` body.
+    @_spi(Testing)
+    public static func ioCycleStatus(_ keepAlive: AnyObject) -> Status {
+        var s = Status.initial
+        (keepAlive as? RenderState)?.merge(into: &s)
+        return s
+    }
+}
+
+extension CorrectionEngine {
+    /// The `SystemAudioTap.Options` the engine builds for `source` (no tap is created).
+    @_spi(Testing)
+    public static func tapOptionsForTesting(_ source: TapSource, outputDeviceUID: String) throws -> SystemAudioTap.Options {
+        try tapOptions(for: source, outputDeviceUID: outputDeviceUID)
     }
 }

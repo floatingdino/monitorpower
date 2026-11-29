@@ -1,7 +1,7 @@
-# MonitorPower app (T14, with T13)
+# MonitorPower app (T14, with T13; T22 integration)
 
 Code: `Sources/MPAppKit/` (all logic, state, view models, SwiftUI views — testable),
-`Sources/MonitorPowerApp/` (a 10-line `@main`), `scripts/bundle.sh`. Tests: `Tests/MPAppKitTests/`.
+`Sources/MonitorPowerApp/` (a small `@main` launcher), `scripts/bundle.sh`, `scripts/verify-bundle.sh`. Tests: `Tests/MPAppKitTests/`.
 
 ## Shape
 
@@ -12,9 +12,11 @@ MonitorPowerApp (@main) ── AppLifecycleDelegate ── AppModel (main actor,
                                                     ├─ TargetLibrary (built-ins + Targets/*.json)
                                                     ├─ MicCalLibrary (MicCalibrations/*)
                                                     ├─ SettingsStore (app-settings.json)
-                                                    └─ AutoEqCatalog (actor; ~/Library/Caches/MonitorPower/AutoEq)
+                                                    ├─ AutoEqCatalog (actor; ~/Library/Caches/MonitorPower/AutoEq)
+                                                    ├─ SidetoneModel, ProcessedMicModel (MPHost via HostServices)
+                                                    └─ effects sync: active profile's AU chains → engine
    windows:  MenuBarView · WizardView(MeasurementWizardModel) · HeadphoneLibraryView(HeadphoneLibraryModel)
-             · MoreWindowView(ProfileManagerModel)
+             · MoreWindowView(ProfileManagerModel, EffectsModel)
 ```
 
 Every system dependency is behind a protocol in `Services/Protocols.swift`, bundled in `AppEnvironment`:
@@ -28,6 +30,11 @@ Every system dependency is behind a protocol in `Services/Protocols.swift`, bund
 | `FileTrashing` | `FileManager.trashItem` | same | moves into a scratch dir |
 | `LoginItemControlling` | `SMAppService.mainApp`, only with `MP_ENABLE_LOGIN_ITEM=1` and the app in /Applications | deferred | fake |
 | `AutoEqTransport` | `URLSessionAutoEqTransport` | same (only on user action) | in-memory routes |
+| `HostServices.effects` (`EffectsHosting`) | `LiveEffectsHost`: `PluginCatalogue` + `OutputEffects` → `EngineControlling.installEffects` | `InertEffectsHost` (nothing instantiated) | `InertEffectsHost(catalogue:)` records applies |
+| `HostServices.sidetone` (`SidetoneProviding`) | MPHost `Sidetone` | refuses | `FakeSidetoneProvider` |
+| `HostServices.processedMic` | `PassthroughEngine` → Mic Feed | not installed, refuses | fake |
+| `HostServices.defaultInput` (`DefaultInputSwitching`) | sets `kAudioHardwarePropertyDefaultInputDevice` (explicit click only) | reads, never writes | in-memory fake |
+| `HostServices.inputMetering` | MPAudio `InputLevelMeter` (input-only IOProc) | refuses | fake meter |
 
 T13 (auto-switching) is the resolver attached to a follow-default engine: on every default-output or
 data-source change the engine asks the resolver before audio starts on the new output; every store
@@ -39,8 +46,10 @@ change (save, assignment) re-resolves the current output. The app only writes as
 **Menu bar** (MenuBarExtra, window style, `LSUIElement` — no Dock icon):
 on/off switch · status line · current output + data source · profile picker for this output (assigns;
 scoped to the data source when the device has one, e.g. built-in "Headphones" vs "Internal Speakers") ·
-"Bypass (compare)" · compact plot (measured / target / predicted, or the EQ curve) · limiter indicator,
-DSP load, added latency · Measure… · Headphones… · More… · Quit.
+"Bypass (compare)" · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
+RMS after correction and effects, read from the engine 10× a second while the menu is open) · limiter indicator,
+DSP load, added latency, "Effects" when plug-ins are in the path · **Hear yourself (sidetone)** toggle (with the
+headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · Measure… · Headphones… · More… · Quit.
 
 **Measure** window (wizard): Setup → Level → Measure → Result → Fit → Save → Verify.
 
@@ -51,7 +60,9 @@ DSP load, added latency · Measure… · Headphones… · More… · Quit.
 2. *Level*: "Play test signal" (1 s sweep 50 Hz–10 kHz) at the shown level; input peak/RMS meter with a
    verdict: clipping (blocks), no signal (blocks), low (warns), good, hot (warns). Level starts at
    −40 dBFS; ± in 3 dB steps, never above the ceiling; "Allow 6 dB louder" raises the ceiling up to −6 dBFS.
-   Any change of level or signal path invalidates the reading.
+   Any change of level or signal path invalidates the reading. "Show live input level" (explicit click; may ask for
+   the microphone permission once) runs MPAudio's `InputLevelMeter` on the mic (and loopback) channel: an input-only
+   IOProc, nothing is played; it stops when leaving the step, changing the input or starting a sweep.
 3. *Measure*: one click per position (prompt between positions), progress bar. Analysis uses the
    conformance study's room gate (125 ms half-Hann / 500 ms Tukey 0.5), applies the mic calibration and,
    with a loopback channel, reports the acoustic delay. Positions are power-averaged.
@@ -77,8 +88,20 @@ AutoEq target, predicted), attribution + licence notice, import as profile, assi
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
 .mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
 bypass, default profile, global bypass) · Targets (list, import, remove) · Microphones (calibration files,
-which inputs use them) · Effects (placeholder — `SEAM(S01)` for MPHost AU chains) · Settings (launch at
-login, sample rate / buffer / latency / load, diagnostics export, load problems).
+which inputs use them) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
+"after the correction EQ" with on/off, mix, move up/down, move before/after EQ, Edit… (plug-in window or generic
+parameter list, only on click), remove; "Add effect" menu from the catalogue grouped by manufacturer, Apple first,
+others "runs isolated"; missing plug-ins keep their settings) · **Monitoring** (sidetone: toggle, level, low cut,
+mute, latency + guidance, confirmed outputs; processed microphone, shown only when the T18 driver is installed:
+microphone + channel, "Send to MonitorPower Mic", input effects, "Use for all apps" = make MonitorPower Mic the
+default input, restored on disable/quit/next launch) · Settings (launch at login, sample rate / buffer / latency /
+effects latency / load, diagnostics export, load problems).
+
+Effects reach the engine through `AppModel.syncEffects` whenever the active profile (or its chain) changes while
+correction is on: bypass/mix edits go to the live units; other edits re-load the chain off the main thread
+(serialised; the newest wins). Sidetone safety: refused outputs (speakers) never start; any physical output needs the
+user's explicit "I'm using headphones on this output" once per device + data source (persisted), and only then is
+`allowPhysicalOutput` set for that start (never persisted as true).
 
 ## State diagram (engine intent)
 
@@ -141,10 +164,26 @@ commit count, `MPGitCommit`), `Contents/Resources/MonitorPower_MPCurves.bundle`,
 `com.apple.security.device.audio-input`, ad-hoc unless `--sign` is given (timestamped then). Verifies with
 `plutil -lint` and `codesign --verify --strict --deep`.
 
-MPCurves' generated `Bundle.module` only looks at the .app root (forbidden by code signing) and an absolute
-build path; `BuiltInTargets.load()` therefore reads the CSVs from `Contents/Resources` itself and never
-touches the Harman statics inside an app bundle (requested fix in MPCurves: a custom accessor that also
-checks `Bundle.main.resourceURL`).
+MPCurves resolves its resources itself (`MPCurvesResources`, T22): `Bundle.main.resourceURL` (`Contents/Resources`
+of the signed, relocated app) first, then SwiftPM's locations (next to `Bundle.main`, next to the binary/xctest),
+never trapping; `TargetCurve.availableBuiltIns()` is the non-trapping list the app uses (`BuiltInTargets.load()` is now
+a thin wrapper; the app's own CSV loader is gone).
+
+`scripts/verify-bundle.sh [--launch]` checks a built bundle: structure (executable, Info.plist keys, resources in
+`Contents/Resources`, nothing at the root, signature), `MonitorPower --list-targets` inside the bundle (all six
+built-ins load from `Contents/Resources`), and with `--launch` a real safe-mode launch (scratch support dir) whose
+stderr must list the targets with "problems: none", then SIGTERM. Last run (T22, debug build): all checks pass.
+
+## Offscreen previews
+
+`MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
+with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` — no screen capture, no Screen Recording
+permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
+wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
+`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
+`more-devices.png`, `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
+`more-settings.png`. `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
+rendering shows controls in their inactive-window look (grey switches/accents).
 
 ## Manual test script (with the user present)
 
@@ -168,7 +207,20 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 7. More: edit a filter with Live audition on (audible change, no clicks); export each format and open the
    files; delete a profile (appears in Trash); diagnostics export.
 8. Visual check in light and dark mode: plot colours/dashes distinguishable, text readable, no clipped
-   layouts at default sizes.
+   layouts at default sizes. Compare with `dist/previews/*.png`.
+9. Effects: More → Effects, profile = the one playing, Add effect → AUNBandEQ "after EQ", Edit… → pull a band down
+   12 dB (audible), close the panel, toggle it off/on (no click), move it before the EQ; quit + relaunch → restored.
+   Add a third-party effect → "runs isolated" (Activity Monitor shows `AUHostingService`); licence dialogs possible.
+10. Wizard level step: "Show live input level" → the meter moves when you talk/clap, nothing plays; Back stops it.
+11. Sidetone, **headphones only, monitors turned down, mic away from the headphones, level −20 dB**: menu toggle →
+    the app asks "Are you listening on headphones on …?" (also for the built-in headphone jack) → confirm → you hear
+    yourself; latency label shows (< 10 ms at 64 frames on the built-in jack). Unplug the headphones → "Muted: …" in
+    red, no sound from the speakers; unmute stays refused until headphones are back. On the Scarlett (monitors share
+    outputs 1–2!) confirm only with the monitors muted.
+12. After installing the driver (`Driver/install.sh`): More → Monitoring shows "Processed microphone": pick the
+    EMM-6 input, Send to MonitorPower Mic, add AUNBandEQ, record "MonitorPower Mic" in QuickTime (EQ audible).
+    "Use for all apps" → System Settings → Sound → Input shows MonitorPower Mic; turn it off / quit → your previous
+    input is back. Force-quit while it is the default, relaunch → previous input restored.
 
 ## Known gaps
 
@@ -176,12 +228,27 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
   menu was looked at (no UI automation allowed). Layout, colours and dark mode are unverified.
 - The live engine path (tap → EQ → output, muting, switching, permission prompt inside the .app) is
   unverified, as in docs/engine.md; the safe-mode launch only proves the bundle starts.
-- Level check is a 1 s burst per click, not a continuous live meter (MPAudio has no input-metering API).
-- Engine status has no output level meter; the menu shows limiter activity (`limitedFrames`) and DSP load.
+- Seen only as offscreen renders (`dist/previews`), never as live windows or with real hardware.
+- Effects, sidetone, processed mic and the live input meter are tested with fakes (and MPHost/MPAudio on the
+  virtual simulators); never with the real tap (permission), real headphones, the driver, or third-party plug-ins.
+- Effects are synced to the engine after the resolver switched profiles (the EQ switches first, plug-ins follow a
+  moment later).
+- The processed-mic route does not restart itself at launch (it starts on the user's click); its input chain is
+  edited as persisted state (no editor window for input plug-ins yet).
 - Verification applies the correction offline to the sweep (identical DSP), not through the system tap.
 - Per-channel (L/R) profiles: the PEQ editor edits the shared filters and saving makes them linked; the
   wizard fits one response for all selected output channels.
 - FIR WAV is export-only; REW text imports but REW can't read our export (format limitation).
 - System Settings deep links are undocumented anchors (best effort).
 - Launch at login is never registered by development builds.
-- `AudioPermissions.systemAudioCapture()` (private preflight) is used only for diagnostics.
+- `AudioPermissions.systemAudioCapture()` (private preflight) is used only for diagnostics (`unknown` in release).
+
+## T20 APIs adopted (T22)
+
+`ProfileStore(trash:)` → profile deletes go through `environment.trash` (`store.delete`); `Profile.attribution`
+(was `autoEqAttribution`); the worst position's `QualityReport` (Codable) is saved with a measured profile in
+`unknownFields["measurementQuality"]`; `ResponseAverager.average(alignment: ResponseLevelAlignment.none)`;
+`AutoEqIndex.resolve` (Return in the headphone search picks an exact/unique match: `selectBestMatch()`);
+`fetchProfileWithWarnings` (preview keeps the import warnings); `RecordedTake.init(PlayRecordResult)` (public T20 init);
+MPCurves' own resource accessor replaces the app's CSV loader. `ResponseFileParser.measurement` has no caller in the
+app (it only parsed response files in the removed loader).

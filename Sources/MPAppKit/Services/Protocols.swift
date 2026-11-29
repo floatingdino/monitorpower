@@ -1,5 +1,6 @@
 import Foundation
 import MPEngine
+import MPHost
 import MPProfile
 
 // The seams between the app's view models and the system. Live implementations: LiveServices.swift.
@@ -110,15 +111,25 @@ public struct EngineStatus: Equatable, Sendable {
     public var addedLatencyFrames: Int?
     public var restarts: Int
     public var lastRebuildReason: String?
+    /// Output meter after EQ + effects (loudest channel), dBFS; nil when not running.
+    public var outputPeakDBFS: Double?
+    public var outputRMSDBFS: Double?
+    /// Effects (Audio Unit chains) currently in the output path.
+    public var effectsActive: Bool
+    /// Latency of the effects, frames (part of `addedLatencyFrames`).
+    public var effectsLatencyFrames: Int
 
     public init(phase: EnginePhase = .stopped, output: OutputIdentity? = nil, sampleRate: Double = 0,
                 activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0, callbackLoad: Double = 0,
                 limitedFrames: Int = 0, bufferFrames: Int? = nil, addedLatencyFrames: Int? = nil,
-                restarts: Int = 0, lastRebuildReason: String? = nil) {
+                restarts: Int = 0, lastRebuildReason: String? = nil, outputPeakDBFS: Double? = nil,
+                outputRMSDBFS: Double? = nil, effectsActive: Bool = false, effectsLatencyFrames: Int = 0) {
         self.phase = phase; self.output = output; self.sampleRate = sampleRate
         self.activeProfileID = activeProfileID; self.bypassed = bypassed; self.cycles = cycles
         self.callbackLoad = callbackLoad; self.limitedFrames = limitedFrames; self.bufferFrames = bufferFrames
         self.addedLatencyFrames = addedLatencyFrames; self.restarts = restarts; self.lastRebuildReason = lastRebuildReason
+        self.outputPeakDBFS = outputPeakDBFS; self.outputRMSDBFS = outputRMSDBFS
+        self.effectsActive = effectsActive; self.effectsLatencyFrames = effectsLatencyFrames
     }
 
     public static let stopped = EngineStatus()
@@ -158,6 +169,12 @@ public protocol EngineControlling: AnyObject, Sendable {
     func endAudition()
     var status: EngineStatus { get }
     func statusUpdates() -> AsyncStream<EngineStatus>
+    /// Runs `effects`' pre-/post-EQ plug-in chains in the output path (nil = none). Default: ignored.
+    func installEffects(_ effects: OutputEffects?)
+}
+
+extension EngineControlling {
+    public func installEffects(_ effects: OutputEffects?) {}
 }
 
 // MARK: - Measurement I/O
@@ -183,7 +200,8 @@ public struct PlayRecordRequest: Equatable, Sendable {
     }
 }
 
-/// What a play+record run returns (app-side mirror of `PlayRecordResult`).
+/// What a play+record run returns (the app's sendable view of MPAudio's `PlayRecordResult`, see
+/// `RecordedTake.init(_:)`).
 public struct RecordedTake: Sendable {
     /// One row per requested input channel; index 0 aligned with signal start.
     public var recording: [[Float]]

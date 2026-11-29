@@ -37,8 +37,8 @@ final class OutputSafetyTests: XCTestCase {
         Row(traits: t("Kitchen HomePod", .airPlay), expect: .refuse, confirmedExpect: .refuse, note: "HomePod"),
         Row(traits: t("Car Audio", .bluetooth), expect: .confirm, confirmedExpect: .allow, note: "unknown BT"),
         Row(traits: t("Wing Simulator", .virtual, source: "Default"), expect: .allow, confirmedExpect: .allow, note: "virtual test device"),
-        Row(traits: t("MonitorPower Mic Feed", .virtual, uid: MonitorPowerDeviceUID.micFeed), expect: .allow, confirmedExpect: .allow, note: "driver feed"),
-        Row(traits: t("MonitorPower Output", .virtual, uid: MonitorPowerDeviceUID.output), expect: .refuse, confirmedExpect: .refuse, note: "plays on speakers"),
+        Row(traits: t("MonitorPower Mic Feed", .virtual, uid: MonitorPowerVirtualDevice.micFeedUID), expect: .allow, confirmedExpect: .allow, note: "driver feed"),
+        Row(traits: t("MonitorPower Output", .virtual, uid: MonitorPowerVirtualDevice.outputUID), expect: .refuse, confirmedExpect: .refuse, note: "plays on speakers"),
         Row(traits: t("Multi-Output Device", .aggregate), expect: .confirm, confirmedExpect: .allow, note: "aggregate"),
         Row(traits: t("Mystery", .unknown), expect: .confirm, confirmedExpect: .allow, note: "unknown"),
         Row(traits: t("Studio Monitor Speakers", .usb), expect: .refuse, confirmedExpect: .refuse, note: "speaker by name"),
@@ -76,8 +76,8 @@ final class OutputSafetyTests: XCTestCase {
         let allow = PhysicalOutputGuard(allowPhysicalOutput: true)
         let scarlett = Self.t("Scarlett", .usb)
         let wing = Self.t("Wing Simulator", .virtual)
-        let feed = Self.t("Feed", .virtual, uid: MonitorPowerDeviceUID.micFeed)
-        let mpOut = Self.t("MonitorPower Output", .virtual, uid: MonitorPowerDeviceUID.output)
+        let feed = Self.t("Feed", .virtual, uid: MonitorPowerVirtualDevice.micFeedUID)
+        let mpOut = Self.t("MonitorPower Output", .virtual, uid: MonitorPowerVirtualDevice.outputUID)
         let agg = Self.t("Agg", .aggregate)
         XCTAssertFalse(deny.evaluate(scarlett).isAllowed)
         XCTAssertTrue(allow.evaluate(scarlett).isAllowed)

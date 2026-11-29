@@ -24,6 +24,8 @@ public struct MenuBarView: View {
                 }
                 outputSection
                 Divider()
+                SidetoneSection(model: model.sidetone, compact: true)
+                Divider()
                 actions
             }
         }
@@ -95,6 +97,7 @@ public struct MenuBarView: View {
                     ResponsePlotView(model: plot, compact: true)
                         .frame(height: 140)
                 }
+                if model.engineStatus.isRunning { outputMeter }
                 indicators
             }
         } else {
@@ -117,6 +120,20 @@ public struct MenuBarView: View {
                                     : "Profile used for \(out.dataSource!) on this device")
     }
 
+    /// Output level after correction + effects, refreshed 10× a second from the engine while the menu is open.
+    private var outputMeter: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+            let s = model.liveEngineStatus()
+            HStack(spacing: 6) {
+                Text("Out").font(.caption2).foregroundStyle(.secondary)
+                DBMeterBar(peakDBFS: s.outputPeakDBFS, rmsDBFS: s.outputRMSDBFS)
+                Text(s.outputPeakDBFS.map { $0 > -100 ? String(format: "%.0f dB", $0) : "—" } ?? "—")
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+            }
+        }
+        .help("Output level after the correction and effects (peak, with the RMS level as the solid bar)")
+    }
+
     private var indicators: some View {
         let s = model.engineStatus
         return HStack(spacing: 12) {
@@ -126,6 +143,7 @@ public struct MenuBarView: View {
             if s.isRunning {
                 Text(String(format: "DSP %.1f%%", s.callbackLoad * 100)).foregroundStyle(.secondary)
                 if let ms = s.addedLatencyMilliseconds { Text(String(format: "+%.1f ms", ms)).foregroundStyle(.secondary) }
+                if s.effectsActive { Label("Effects", systemImage: "puzzlepiece.extension").foregroundStyle(.secondary) }
             }
         }
         .font(.caption2)

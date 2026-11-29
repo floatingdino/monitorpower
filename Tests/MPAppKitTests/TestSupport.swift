@@ -1,6 +1,7 @@
 import Foundation
 import MPCore
 import MPEngine
+import MPHost
 import MPMeasure
 import MPProfile
 import XCTest
@@ -28,6 +29,9 @@ final class FakeEngine: EngineControlling, @unchecked Sendable {
     private(set) var appliedProfiles: [UUID?] = []
     private(set) var auditions: [StereoEQ?] = []
     private(set) var endAuditionCount = 0
+    /// Effects handed to the engine, in order.
+    private(set) var installedEffects: [OutputEffects?] = []
+    func installEffects(_ effects: OutputEffects?) { lock.withLock { installedEffects.append(effects) } }
 
     init(output: OutputIdentity?) { self.output = output }
 
@@ -270,6 +274,8 @@ struct Harness {
     let transport: FakeAutoEqTransport
     var permissions: FakePermissions
     var flags: AppLaunchFlags
+    /// Host-feature seams (effects, sidetone, processed mic, default input, input meter); inert by default.
+    var host: HostServices = .inert()
 
     init(devices: [DeviceSummary] = [Devices.speakers, Devices.virtualLoop, Devices.builtInSpeakers],
          audio: FakeAudioRunner.Behaviour = .loopback(gainDB: -10, noiseDBFS: -90, roomMode: nil),
@@ -293,7 +299,7 @@ struct Harness {
     var environment: AppEnvironment {
         AppEnvironment(paths: paths, flags: flags, engine: engine, devices: devices, audio: audio,
                        permissions: permissions, trash: trash, loginItem: loginItem, urlOpener: urls,
-                       autoEqTransport: transport, now: { Date(timeIntervalSince1970: 1_900_000_000) })
+                       autoEqTransport: transport, now: { Date(timeIntervalSince1970: 1_900_000_000) }, host: host)
     }
 
     @MainActor

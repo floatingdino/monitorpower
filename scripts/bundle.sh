@@ -7,7 +7,8 @@
 #   (e.g. a Developer ID); nothing else ever picks one from the keychain.
 # - Hardened runtime is on, with only the audio-input entitlement (the app needs no others).
 # - MPCurves' SwiftPM resource bundle is copied to Contents/Resources (code signing forbids it at the
-#   .app root, where the generated accessor looks; MPAppKit's BuiltInTargets reads it from Resources).
+#   .app root, where the generated accessor looks; MPCurvesResources finds it in Contents/Resources).
+# - Check the result with scripts/verify-bundle.sh [--launch].
 # - Version: CFBundleShortVersionString = latest git tag (or 0.1.0), CFBundleVersion = commit count,
 #   plus the short commit hash in MPGitCommit.
 #
@@ -25,7 +26,7 @@ while [[ $# -gt 0 ]]; do
         --sign) IDENTITY="${2:?--sign needs an identity}"; shift 2 ;;
         --scratch-path) SCRATCH="${2:?}"; shift 2 ;;
         --no-build) BUILD=0; shift ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 64 ;;
     esac
 done

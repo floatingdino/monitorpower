@@ -2,6 +2,7 @@ import Foundation
 import MPAudio
 import MPCurves
 import MPEngine
+import MPHost
 import MPMeasure
 import MPProfile
 
@@ -101,6 +102,18 @@ public enum ErrorMapper {
             return UserFacingError(title: context ?? "Target problem", message: e.errorDescription ?? "\(e)")
         case let e as AppFileError:
             return UserFacingError(title: context ?? "File problem", message: e.message)
+        case let e as Sidetone.SidetoneError:
+            switch e {
+            case .noOutput: return UserFacingError(title: context ?? "Sidetone", message: "There is no output device.")
+            case .noInput: return UserFacingError(title: context ?? "Sidetone", message: "There is no microphone (input device).")
+            case let .refused(r): return UserFacingError(title: context ?? "Sidetone refused", message: "\(r). Sidetone only plays to headphones.")
+            case let .needsConfirmation(r): return UserFacingError(title: context ?? "Sidetone", message: r)
+            }
+        case let e as PassthroughError:
+            let rec: RecoveryAction? = { if case .noAudioCycles = e { return .openMicrophoneSettings }; return nil }()
+            return UserFacingError(title: context ?? "Audio routing problem", message: e.description, recovery: rec)
+        case let e as PluginHostError:
+            return UserFacingError(title: context ?? "Plug-in problem", message: e.description)
         default:
             return UserFacingError(title: title, message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         }

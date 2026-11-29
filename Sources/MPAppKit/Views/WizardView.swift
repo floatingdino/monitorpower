@@ -237,6 +237,41 @@ private struct LevelStep: View {
                 }
                 .padding(4)
             }
+            GroupBox("Live microphone level") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        if wizard.liveMeterRunning {
+                            Button("Stop live meter") { wizard.stopLiveMeter() }.controlSize(.small)
+                        } else {
+                            Button("Show live input level") { Task { await wizard.startLiveMeter() } }
+                                .controlSize(.small).disabled(wizard.inputDevice == nil)
+                        }
+                        Text("Listens only; nothing is played.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let mic = wizard.liveInput.first {
+                        HStack {
+                            Text("Mic").font(.caption).frame(width: 60, alignment: .leading)
+                            DBMeterBar(peakDBFS: mic.peakDBFS, rmsDBFS: mic.rmsDBFS, height: 10)
+                            Text(Fmt.dbfs(mic.peakDBFS)).font(.caption.monospacedDigit()).frame(width: 80, alignment: .trailing)
+                        }
+                        if wizard.liveInput.count > 1 {
+                            let lb = wizard.liveInput[1]
+                            HStack {
+                                Text("Loopback").font(.caption).frame(width: 60, alignment: .leading)
+                                DBMeterBar(peakDBFS: lb.peakDBFS, rmsDBFS: lb.rmsDBFS, height: 10)
+                                Text(Fmt.dbfs(lb.peakDBFS)).font(.caption.monospacedDigit()).frame(width: 80, alignment: .trailing)
+                            }
+                        }
+                        if mic.clipped { Label("Clipping — lower the input gain.", systemImage: "xmark.octagon").font(.caption).foregroundStyle(.red) }
+                        else if wizard.liveVerdict == .noSignal {
+                            Text("Background only — that's expected while nothing plays. Click Play test signal to check the level.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(4)
+            }
+            .onDisappear { wizard.stopLiveMeter() }
             if let r = wizard.lastReading {
                 GroupBox("Microphone input") {
                     VStack(alignment: .leading, spacing: 6) {

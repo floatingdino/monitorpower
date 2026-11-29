@@ -1,7 +1,7 @@
 # MPEngine — live slot-in correction (T12)
 
-Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `TapBackend.swift`, `ProfileResolver.swift`,
-`SleepWake.swift`). Tests: `Tests/MPEngineTests/`. Background: `docs/process-tap.md`, `docs/research.md` §4.
+Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `RenderInsert.swift`, `TapBackend.swift`,
+`ProfileResolver.swift`, `SleepWake.swift`). Tests: `Tests/MPEngineTests/`. Background: `docs/process-tap.md`, `docs/research.md` §4.
 
 ## Architecture
 
@@ -10,14 +10,15 @@ Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `TapBac
                                                               │  private aggregate device
                        real output device (clock main) ◄──────┤  (tap drift-compensated to the device clock)
                                                               │
-                     one IOProc on the aggregate:  tap channels → EQRenderer → device output channels
+     one IOProc on the aggregate:  tap channels → [pre insert] → EQRenderer → [post insert] → meter → device output channels
 ```
 
 | Type | Role |
 |---|---|
 | `EQRenderer` | Core Audio–independent DSP: per-channel biquad cascades (stereo-linked or per channel), preamp, crossfaded program swaps, bit-transparent bypass ramp, linked safety limiter + NaN/Inf guard. Zero added latency. |
 | `CorrectionEngine` | Owns the tap backend + aggregate + IOProc; output selection (`.followDefault` / `.device(uid:)`); rebuilds on device events; status/observability; permission watchdog; safety guards. |
-| `TapBackend` (internal) | `SystemTapBackend` wraps MPAudio's `SystemAudioTap` (global stereo tap, product path). `DescribedTapBackend` builds a tap from any `CATapDescription` (process include-lists, device-scoped taps) — needed for the live test and the experimental `.outputDeviceOnly` source until MPAudio grows that API. |
+| `RenderInsert` | Dependency-free C-callback hook for a pre-EQ and a post-EQ insert (MPHost's plug-in chains). See "Inserts" below. |
+| `TapBackend` (internal) | `SystemTapBackend` wraps MPAudio's `SystemAudioTap` for every source: `SystemAudioTap.Options` with `includedPIDs` / `deviceUID` / `stream` (T20) describes global, device-scoped and include-list taps, and `start(bufferFrameSize:)` sets the IO buffer before `AudioDeviceStart`. (`DescribedTapBackend` and the duplicated HAL helpers were deleted in T22; preferred stereo channels and the hog-mode owner come from `AudioDevice.preferredStereoChannels` / `hogModeOwnerPID`.) |
 | `ProfileResolver` | `ProfileStore` + `AssignmentTable` → profile + bypass for an output (uid / name / data source); installs itself as the engine's profile provider and re-resolves on store changes. |
 
 Tap sources (`CorrectionEngine.TapSource`):
@@ -100,16 +101,57 @@ the EQ runs at the aggregate's nominal rate. Output channels default to the devi
 → mono output = (L+R)/2; more outputs than programs → the last program (right) is reused. Hog mode (another pid) →
 `.outputDeviceHogged`; aggregate/multi-output devices → `.unsupportedOutputDevice` (can't be nested).
 
-Permission: the first-cycle watchdog (`firstCycleTimeout`, 2 s) — `AudioDeviceStart` succeeds but the IOProc never runs
-when System Audio Recording is not granted → `.systemAudioPermissionMissing(status:)` with the read-only TCC preflight
-status, and the engine disarms. A *revoked* permission is reported by others as silent buffers instead — not detected
+Permission: the first-cycle watchdog (`firstCycleTimeout`, 2 s) is the only permission signal — `AudioDeviceStart`
+succeeds but the IOProc never runs when System Audio Recording is not granted → `.systemAudioPermissionMissing(status:)`,
+and the engine disarms. `status` is diagnostic only: MPAudio's private TCC preflight is enabled in debug builds and
+returns `unknown` in release builds (`AudioPermissions.PrivateTCCDiagnostics.isEnabled`); `.noAudioCycles` is reported
+only when that diagnostic positively reads "authorized". A *revoked* permission is reported by others as silent buffers instead — not detected
 (we can't tell silence from "nothing playing").
+
+## Inserts (pre/post EQ) and the output meter (T22)
+
+```swift
+public struct RenderInsert {            // MPEngine/RenderInsert.swift — MPHost's InsertRenderCallback maps 1:1
+    var context: UnsafeMutableRawPointer; var function: @convention(c) (ctx, channels, nChannels, nFrames) -> Void
+    var latencyFrames: Int; var owner: AnyObject
+    var prepare: (sampleRate, channels, maxFrames) throws -> Void; var latencyProvider: (() -> Int)?
+}
+engine.setInserts(pre: RenderInsert?, post: RenderInsert?)
+```
+
+* **pre** runs in place on a preallocated planar scratch copy of the tap channels (`tapChannels × maxFrames`,
+  `maxFrames = max(4096, 2 × ioBufferFrames)`), which then feeds the EQ; the tap buffer itself is untouched.
+  **post** runs in place on the device's output channel pointers after the EQ (any stride). Cycles longer than
+  `maxFrames` are sliced (inserts never see more than `maxFrames`).
+* `prepare` is called on the engine queue with the stream stopped during every rebuild (rate/device change:
+  `pre` with the tap channel count, `post` with the output channel count). An insert whose `prepare` throws is left out
+  and reported in `Status.insertError`.
+* **Live swap without a restart**: while running, `setInserts` prepares the new pair on the engine queue and posts it to
+  a per-stream mailbox; the IO thread `os_unfair_lock_trylock`s it at the start of each cycle (never blocks). If inserts
+  are already running, the IO thread is first switched to "no inserts" and its adoption awaited (bounded: 4 buffers),
+  so an insert is never re-prepared while it renders; the replaced owners are released on the engine queue only after
+  the IO thread confirmed the switch (or with the render state, after the IOProc is destroyed). If the IO thread does
+  not confirm (stalled device), the stream is rebuilt instead.
+* `LatencyEstimate.insertFrames` = Σ `currentLatencyFrames` of the inserts in use (live, via `latencyProvider`, e.g. a
+  plug-in chain whose latency changes with bypass); `addedFrames` includes it.
+* **Output meter**: after the post insert, per written channel, lock-free word stores — peak with a 300 ms exponential
+  decay and RMS averaged over ~300 ms → `Status.outputLevel` (`peakDBFS`, `rmsDBFS`, `maxPeakDBFS`, floor −120 dBFS).
+* `Status`, `OutputInfo` and `LatencyEstimate` have public memberwise initialisers (fakes, app tests).
+
+Verified (`InsertHookTests`): ordering pre → EQ → post on strided device channels with slicing (1000 frames in
+256-frame slices), tap untouched, no-insert path bit-equal to the plain renderer, meter (0.5 sine: peak −6.02 dB, RMS
+−9.03 dB), mailbox adoption on the next cycle, and the full IOProc body with pre + post inserts + meter ×3000 while
+another thread posts new insert pairs every 0.2 ms: **0 allocations, 0 retains, 0 releases (release build)**;
+debug: 0 allocations, 2 balanced retain/release pairs per cycle on closure contexts, as before. MPHost's
+`EngineInsertTests` run real Apple AUs (AUPeakLimiter pre, AUNBandEQ post) through this IOProc body: −3.00 dB at
+1 kHz as composed, insert latency 96 frames.
 
 ## Latency budget (48 kHz)
 
 | Stage | Frames | Notes |
 |---|---|---|
 | EQRenderer | 0 | IIR, no look-ahead limiter |
+| Inserts | `insertFrames` | e.g. AUPeakLimiter 96 frames (2 ms); a bypassed latent plug-in drops its latency |
 | Tap → our IOProc → output presentation | `ioDeltaFrames` = output − input sample time of the cycle (measured live, in `status.latency`) | ≈ one IO buffer + both safety offsets |
 | Tap capture internal buffering | unknown (≤ 1 cycle expected) | unverified |
 | Output device latency | `outputDeviceFrames` | paid by direct playback too, not "added" |
@@ -155,18 +197,13 @@ of the 10.67 ms period** (0.32 % while crossfading); debug build 1.25 ms (11.7 %
 
 ## Requested changes outside MPEngine
 
-1. **MPAudio `SystemAudioTap`: accept a custom tap description** — e.g. `Options.includeProcesses: [pid_t]?`,
-   `Options.deviceUID: String?`, `Options.stream: Int?` (mapping to `CATapDescription(processes:deviceUID:stream:)`,
-   `stereoMixdownOfProcesses:`, and `deviceUID` on the global description), or `init(description: CATapDescription)`.
-   Then `DescribedTapBackend` (a near-copy of SystemAudioTap's aggregate/IOProc code) can be deleted.
-2. **MPAudio `SystemAudioTap.start`: optional `bufferFrameSize`** applied before `AudioDeviceStart` (the engine now
-   sets it right after start, which costs one reconfiguration).
-3. **MPAudio `SystemAudioTap.RenderContext`**: a public memberwise init would let tests drive render blocks without
-   Core Audio (MPEngine uses its own `TapIO` struct meanwhile).
-4. `AudioDevice` could expose `preferredStereoChannels` and `hogModeOwner` (MPEngine reads them itself via `EHAL`).
+None open. Done in T20/T22: `SystemAudioTap` custom descriptions (`Options.includedPIDs/deviceUID/stream`,
+`init(description:)`), `start(bufferFrameSize:)`, public `RenderContext` init, `AudioDevice.preferredStereoChannels`
+and `hogModeOwnerPID`.
 
 ## Unverified (permission was `notDetermined`, nobody present)
 
+* Live insert swaps and the output meter on a running tap (same reason; verified on the real IOProc body offline).
 * Every live audio path: the tap delivering audio, the EQ'd result on Wing, muting behaviour, rendering to a physical
   device, measured `ioDeltaFrames`, rebuild on real default-output / rate / data-source changes, unplug, sleep/wake.
   What *was* exercised live: tap + aggregate creation with the Wing Simulator as clock main and a process-scoped

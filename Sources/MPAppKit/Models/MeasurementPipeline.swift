@@ -193,7 +193,7 @@ public enum WizardAnalysis {
     public static func combine(_ positions: [PositionMeasurement], sampleRate: Double) throws -> MeasurementOutcome {
         guard let first = positions.first else { throw MeasurementError.emptyInput }
         let response = positions.count == 1 ? first.response
-            : try ResponseAverager.average(positions.map(\.response), method: .power)
+            : try ResponseAverager.average(positions.map(\.response), method: .power, alignment: ResponseLevelAlignment.none)
         let verdict = positions.map(\.quality.verdict).max() ?? .fail
         var usable: ClosedRange<Double>? = first.quality.usableRange
         for p in positions.dropFirst() {

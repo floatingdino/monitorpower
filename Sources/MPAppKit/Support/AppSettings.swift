@@ -1,4 +1,5 @@
 import Foundation
+import MPHost
 
 /// Small persisted app preferences (not profiles or assignments: those live in the `ProfileStore`).
 public struct AppSettings: Codable, Equatable, Sendable {
@@ -18,6 +19,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var lastMeasurementInputUID: String?
     /// Sweep length used by the wizard, seconds.
     public var sweepDuration: Double = 6
+    /// Sidetone ("hear yourself") configuration (T22). `allowPhysicalOutput` is never persisted as true: the
+    /// model sets it per start, only for an output the user confirmed.
+    public var sidetone: Sidetone.Settings = Sidetone.Settings(gainDB: -20)
+    /// Outputs the user confirmed as headphones for the sidetone (device UID + data source).
+    public var sidetoneConfirmations: [LoudspeakerPolicy.Confirmation] = []
+    /// Processed microphone for other apps (needs the T18 driver).
+    public var processedMic = ProcessedMicSettings()
 
     public init() {}
 
@@ -32,7 +40,28 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastMeasurementOutputUID = try? c.decodeIfPresent(String.self, forKey: .lastMeasurementOutputUID)
         lastMeasurementInputUID = try? c.decodeIfPresent(String.self, forKey: .lastMeasurementInputUID)
         sweepDuration = (try? c.decodeIfPresent(Double.self, forKey: .sweepDuration)) ?? d.sweepDuration
+        sidetone = (try? c.decodeIfPresent(Sidetone.Settings.self, forKey: .sidetone)) ?? d.sidetone
+        sidetone.allowPhysicalOutput = false
+        sidetoneConfirmations = (try? c.decodeIfPresent([LoudspeakerPolicy.Confirmation].self, forKey: .sidetoneConfirmations)) ?? []
+        processedMic = (try? c.decodeIfPresent(ProcessedMicSettings.self, forKey: .processedMic)) ?? d.processedMic
     }
+}
+
+/// Settings of the processed-microphone route (physical mic → input plug-ins → "MonitorPower Mic").
+public struct ProcessedMicSettings: Codable, Equatable, Sendable {
+    /// The physical microphone (nil = not chosen yet).
+    public var inputUID: String?
+    /// 0-based input channels (1 or 2).
+    public var inputChannels: [Int] = [0]
+    /// Input plug-in chain (role `input`).
+    public var chain: PluginChainState?
+    /// The user turned the route on (restored at launch only when the driver is present; never in safe mode).
+    public var enabled = false
+    /// "MonitorPower Mic" was made the default input by us; `previousDefaultInputUID` is what to restore.
+    public var madeDefault = false
+    public var previousDefaultInputUID: String?
+
+    public init() {}
 }
 
 /// Loads and atomically saves `AppSettings` as JSON. Main-actor confined (it is owned by `AppModel`).

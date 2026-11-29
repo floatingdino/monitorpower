@@ -217,7 +217,7 @@ See the coordinator's first report. Track answers here:
 
 - MPHost: AU catalogue, slots/chains (state in `Profile.pluginChain` key `au.chain.<role>`), `AudioInsert` seam, `PassthroughEngine`, `Sidetone` with loudspeaker policy and auto-mute. 42 tests, verified on Wing/X32 simulators with Apple AUs only. Passthrough 5.3 ms at 128 frames on the virtual loop.
 - Unverified: real hardware/headphones, AUv3, third-party plugin editors, Mic Feed as aggregate sub-device (driver not installed), real unplug/rate changes. Ducking is a stub.
-- T22 (doing): integration — MPEngine `RenderInsert` + `CorrectionEngine.setInserts(pre:post:)` + latency field (spec in docs/host.md); MPAudio public aggregate/duplex helper so `HostHAL.swift` can go, `VirtualDevice` constants replace `MonitorPowerDeviceUID`; drop MPEngine `DescribedTapBackend`; app UI for effects chain, sidetone, processed-mic toggle.
+- T22 (done): integration — MPEngine `RenderInsert` + `CorrectionEngine.setInserts(pre:post:)` + latency field (spec in docs/host.md); MPAudio public aggregate/duplex helper so `HostHAL.swift` can go, `VirtualDevice` constants replace `MonitorPowerDeviceUID`; drop MPEngine `DescribedTapBackend`; app UI for effects chain, sidetone, processed-mic toggle.
 - Safety note: on the Scarlett, monitors and headphones share outputs 1–2, so sidetone there can only be made safe by the user (policy asks for confirmation).
 
 ## T14 / T20 outcomes (docs/app.md)
@@ -233,3 +233,11 @@ See the coordinator's first report. Track answers here:
 - Roll-off protection now derives from the measurement's own shape; realised cascade gain is capped in the protected region. Preamp covers full-scale sweeps (not arbitrary signals → engine limiter stays).
 - Room preset above 300 Hz is now genuinely limited to ~3 dB cut per region (no stacking); raise `TransitionLimits.maxCutDB` for deeper treble correction.
 - Callers: `config.restricted(to: usableRange)`; verification must compensate preamp (mpcal has both; app wizard has both).
+
+## T22 outcomes
+
+- Full suite: 570 tests, 0 failures, 5 gated skips (clean build, 2026-11-30).
+- Engine inserts (`RenderInsert`, `setInserts(pre:post:)`) swap lock-free on a running stream; output meter in `Status`. Effects tab, Monitoring tab (sidetone, processed mic when driver installed), live input meter in wizard, output meter in menu.
+- `scripts/verify-bundle.sh [--launch]` checks a bundle; `MP_APP_SAFE_MODE=1 MonitorPower --render-previews <dir>` renders the UI offscreen to PNG (18 images in dist/previews, gitignored).
+- Coordinator note: commit 135c835 (T21) accidentally included a staged deletion of `Sources/MPHost/HostHAL.swift` from T22's index, so that single commit does not build on its own; the T22 commit restores a building tree. Use `git commit <paths>` (not index-wide commits) while agents share the checkout.
+- Remaining work: T17 user docs/README; T16 hardware verify + tap coverage matrix (needs user + System Audio Recording); post-install driver checklist (needs user install); real multi-position calibration; D5/D6 conformance near-misses; VST3 (S04, deferred).

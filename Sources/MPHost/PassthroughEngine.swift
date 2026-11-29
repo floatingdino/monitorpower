@@ -51,7 +51,7 @@ public final class PassthroughEngine: @unchecked Sendable {
         public var inputDeviceUID: String
         /// 0-based input channels (1…8). Their count is the processing width.
         public var inputChannels: [Int]
-        /// Output device UID; may be a hidden device such as ``MonitorPowerDeviceUID/micFeed`` (looked up by UID,
+        /// Output device UID; may be a hidden device such as `MonitorPowerVirtualDevice.micFeedUID` (looked up by UID,
         /// need not be present until ``PassthroughEngine/start()``).
         public var outputDeviceUID: String
         /// 0-based output channels.
@@ -351,65 +351,46 @@ public final class PassthroughEngine: @unchecked Sendable {
 // MARK: - IO session (one device or aggregate + IOProc)
 
 final class IOSession {
-    let device: AudioObjectID
-    let aggregate: HostAggregate?
+    let duplex: DuplexIOSession
     let render: RenderState
-    let sampleRate: Double
-    let bufferFrames: Int
+    var aggregate: AnyObject? { duplex.usesAggregate ? duplex : nil }
+    var sampleRate: Double { duplex.sampleRate }
+    var bufferFrames: Int { duplex.bufferFrames }
     let inputDeviceLatency: Int
     let outputDeviceLatency: Int
-    private var procID: AudioDeviceIOProcID?
-    private var started = false
 
     init(configuration cfg: PassthroughEngine.Configuration, input: AudioDevice, output: AudioDevice,
          inserts: [AudioInsert], controls: UnsafeMutablePointer<PassthroughEngine.RTControls>,
          inputMeters: LevelMeters, outputMeters: LevelMeters) throws {
-        let same = input.id == output.id
-        var inOffset = 0
-        if same {
-            device = input.id
-            aggregate = nil
-        } else {
-            let agg = try HostAggregate(name: "MonitorPower Passthrough", subDeviceUIDs: [output.uid, input.uid],
-                                        mainUID: output.uid, driftCompensate: [input.uid])
-            guard agg.waitForChannels(input: output.inputChannels + input.inputChannels,
-                                      output: output.outputChannels + input.outputChannels) else {
-                agg.destroy()
-                throw PassthroughError.coreAudio("private aggregate did not publish its channels")
+        let duplex: DuplexIOSession
+        do {
+            duplex = try DuplexIOSession(input: input, output: output, ioBufferFrames: cfg.ioBufferFrames,
+                                         name: "MonitorPower Passthrough")
+        } catch let e as DuplexIOSession.SessionError {
+            switch e {
+            case .notFloat32: throw PassthroughError.unsupportedFormat(e.description)
+            case .aggregateTimeout: throw PassthroughError.coreAudio(e.description)
             }
-            device = agg.id
-            aggregate = agg
-            inOffset = output.inputChannels   // aggregate channel order follows the sub-device list
+        } catch {
+            throw PassthroughError.coreAudio("\(error)")
         }
-        for scope in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput] where !HostHAL.isFloat32IO(device, scope: scope) {
-            aggregate?.destroy()
-            throw PassthroughError.unsupportedFormat("IO is not Float32 linear PCM")
-        }
-        if let want = cfg.ioBufferFrames { HostHAL.setBufferFrames(device, want) }
-        bufferFrames = HostHAL.bufferFrames(device)
-        sampleRate = HostHAL.nominalRate(device)
-        let inLat = input.latency(input: true), outLat = output.latency(input: false)
-        inputDeviceLatency = inLat.device + inLat.stream
-        outputDeviceLatency = outLat.device + outLat.stream
-        let maxFrames = max(4096, bufferFrames * 2)
-        render = RenderState(inputChannels: cfg.inputChannels.map { $0 + inOffset }, outputChannels: cfg.outputChannels,
+        self.duplex = duplex
+        (inputDeviceLatency, outputDeviceLatency) = duplex.deviceLatencies
+        let maxFrames = max(4096, duplex.bufferFrames * 2)
+        let offset = duplex.inputChannelOffset
+        render = RenderState(inputChannels: cfg.inputChannels.map { $0 + offset },
+                             outputChannels: cfg.outputChannels,
                              inserts: inserts, controls: controls, inputMeters: inputMeters, outputMeters: outputMeters,
-                             sampleRate: sampleRate, maxFrames: maxFrames, rampSeconds: cfg.rampSeconds)
-        let fmt = InsertFormat(sampleRate: sampleRate, channelCount: cfg.inputChannels.count)
+                             sampleRate: duplex.sampleRate, maxFrames: maxFrames, rampSeconds: cfg.rampSeconds)
+        let fmt = InsertFormat(sampleRate: duplex.sampleRate, channelCount: cfg.inputChannels.count)
         do { for i in inserts { try i.prepare(format: fmt, maxFrames: maxFrames) } }
-        catch { aggregate?.destroy(); throw error }
+        catch { duplex.invalidate(); throw error }
     }
 
     func start(timeout: TimeInterval) throws {
         let body = render.makeBlock()
-        var pid: AudioDeviceIOProcID?
-        try HostHAL.check(AudioDeviceCreateIOProcIDWithBlock(&pid, device, nil) { _, inInput, inInputTime, outOutput, inOutputTime in
-            body(inInput, inInputTime, outOutput, inOutputTime)
-        }, "AudioDeviceCreateIOProcIDWithBlock")
-        procID = pid
-        guard let pid else { throw PassthroughError.coreAudio("no IOProc") }
-        try HostHAL.check(AudioDeviceStart(device, pid), "AudioDeviceStart")
-        started = true
+        do { try duplex.start { i, it, o, ot in body(i, it, o, ot) } }
+        catch { throw PassthroughError.coreAudio("\(error)") }
         let deadline = Date().addingTimeInterval(timeout)
         while render.stats.pointee.cycles == 0 && Date() < deadline { usleep(2_000) }
         if render.stats.pointee.cycles == 0 {
@@ -418,15 +399,7 @@ final class IOSession {
         }
     }
 
-    func teardown() {
-        if let pid = procID {
-            if started { AudioDeviceStop(device, pid) }
-            AudioDeviceDestroyIOProcID(device, pid)
-            procID = nil
-            started = false
-        }
-        aggregate?.destroy()
-    }
+    func teardown() { duplex.invalidate() }
 
     deinit { teardown() }
 }

@@ -31,7 +31,7 @@ let package = Package(
         .testTarget(name: "MPEngineTests", dependencies: ["MPEngine"]),
         .target(name: "MPHost", dependencies: ["MPCore", "MPAudio", "MPEngine", "MPProfile"]),
         .testTarget(name: "MPHostTests", dependencies: ["MPHost"]),
-        .target(name: "MPAppKit", dependencies: ["MPCore", "MPMeasure", "MPCurves", "MPAudio", "MPFit", "MPProfile", "MPEngine"]),
+        .target(name: "MPAppKit", dependencies: ["MPCore", "MPMeasure", "MPCurves", "MPAudio", "MPFit", "MPProfile", "MPEngine", "MPHost"]),
         .testTarget(name: "MPAppKitTests", dependencies: ["MPAppKit"]),
         .executableTarget(name: "MonitorPowerApp", dependencies: ["MPAppKit"]),
         .target(name: "MPSim", dependencies: ["MPCore", "MPMeasure"]),

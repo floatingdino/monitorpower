@@ -27,17 +27,13 @@ public struct OutputDeviceTraits: Sendable, Equatable, Hashable {
     public var isVirtual: Bool { transport == .virtual }
 }
 
-/// UIDs of MonitorPower's own virtual devices (mirrors `Driver/src/DeviceConstants.hpp`, docs/driver.md). Kept
-/// here as string constants so MPHost does not depend on the driver being installed.
+/// Deprecated: use MPAudio's `MonitorPowerVirtualDevice` (the single Swift mirror of the driver's UIDs).
+@available(*, deprecated, message: "Use MonitorPowerVirtualDevice (MPAudio)")
 public enum MonitorPowerDeviceUID {
-    /// Visible virtual microphone (input) other apps record from.
-    public static let mic = "com.monitorpower.device.mic"
-    /// Hidden output we write the processed mic into; loops to ``mic``.
-    public static let micFeed = "com.monitorpower.device.mic.feed"
-    /// Visible virtual output (fallback route); its audio is EQ'd and played on the user's real speakers.
-    public static let output = "com.monitorpower.device.output"
-    /// Hidden input that returns what apps played into ``output``.
-    public static let outputReturn = "com.monitorpower.device.output.return"
+    public static let mic = MonitorPowerVirtualDevice.micUID
+    public static let micFeed = MonitorPowerVirtualDevice.micFeedUID
+    public static let output = MonitorPowerVirtualDevice.outputUID
+    public static let outputReturn = MonitorPowerVirtualDevice.outputReturnUID
 }
 
 /// Rule 1 (passthrough and sidetone): live input may only be rendered to a physical device when the caller says
@@ -55,7 +51,7 @@ public struct PhysicalOutputGuard: Sendable, Equatable {
     }
 
     public func evaluate(_ t: OutputDeviceTraits) -> Verdict {
-        if t.uid == MonitorPowerDeviceUID.output || t.uid == MonitorPowerDeviceUID.mic {
+        if t.uid == MonitorPowerVirtualDevice.outputUID || t.uid == MonitorPowerVirtualDevice.micUID || t.uid == MonitorPowerVirtualDevice.outputReturnUID {
             return .refused("\(t.name) is routed to the loudspeakers (or is an input) — never a passthrough destination")
         }
         if t.transport == .aggregate || t.transport == .autoAggregate {
@@ -115,7 +111,7 @@ public struct LoudspeakerPolicy: Sendable, Equatable {
     public var loopsToLoudspeakerUIDs: Set<String>
 
     public init(confirmedHeadphones: Set<Confirmation> = [],
-                loopsToLoudspeakerUIDs: Set<String> = [MonitorPowerDeviceUID.output]) {
+                loopsToLoudspeakerUIDs: Set<String> = [MonitorPowerVirtualDevice.outputUID]) {
         self.confirmedHeadphones = confirmedHeadphones
         self.loopsToLoudspeakerUIDs = loopsToLoudspeakerUIDs
     }

@@ -1,0 +1,78 @@
+#!/bin/bash
+# Checks a bundle built by scripts/bundle.sh, without installing or changing anything:
+#   1. structure: executable, Info.plist keys, MPCurves resource bundle (+ both Harman CSVs) in Contents/Resources,
+#      nothing at the bundle root, valid code signature;
+#   2. `MonitorPower --list-targets` (no UI) inside the relocated, signed bundle: all built-in targets load and the
+#      resources resolve inside Contents/Resources;
+#   3. with --launch: a real SAFE-MODE launch (MP_APP_SAFE_MODE=1, scratch MP_APP_SUPPORT_DIR) for a few seconds; its
+#      stderr must log the loaded targets with "problems: none"; then the app is quit with SIGTERM (its handler stops
+#      everything). Safe mode: no engine, no playback, no permission prompts, no login item.
+#
+#   scripts/verify-bundle.sh [--app <path>] [--launch] [--seconds N]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$ROOT/dist/MonitorPower.app"
+LAUNCH=0
+SECONDS_UP=4
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --app) APP="${2:?}"; shift 2 ;;
+        --launch) LAUNCH=1; shift ;;
+        --seconds) SECONDS_UP="${2:?}"; shift 2 ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        *) echo "unknown option: $1" >&2; exit 64 ;;
+    esac
+done
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok: $*"; }
+
+EXE="$APP/Contents/MacOS/MonitorPower"
+RES="$APP/Contents/Resources/MonitorPower_MPCurves.bundle"
+[[ -x "$EXE" ]] || fail "missing executable $EXE"
+ok "executable"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null || fail "Info.plist invalid"
+for key in CFBundleIdentifier CFBundleExecutable NSMicrophoneUsageDescription NSAudioCaptureUsageDescription LSUIElement; do
+    /usr/libexec/PlistBuddy -c "Print :$key" "$APP/Contents/Info.plist" >/dev/null 2>&1 || fail "Info.plist lacks $key"
+done
+ok "Info.plist keys"
+for f in harman-over-ear-2018.csv harman-in-ear-2019.csv ATTRIBUTION.md; do
+    [[ -f "$RES/$f" || -f "$RES/Contents/Resources/$f" ]] || fail "resource $f missing from $RES"
+done
+ok "MPCurves resources in Contents/Resources"
+extra="$(find "$APP" -maxdepth 1 -mindepth 1 ! -name Contents)"
+[[ -z "$extra" ]] || fail "unexpected items at the bundle root: $extra"
+ok "nothing at the bundle root"
+codesign --verify --strict --deep "$APP" 2>/dev/null || fail "code signature invalid"
+ok "code signature"
+
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/mp-verify.XXXXXX")"
+trap 'rm -rf "$SCRATCH"' EXIT
+OUT="$(MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR="$SCRATCH/support" "$EXE" --list-targets)" || fail "--list-targets exited $?: $OUT"
+echo "$OUT" | sed 's/^/   /'
+echo "$OUT" | grep -q "headphone.harman-oe-2018" || fail "Harman over-ear target not loaded"
+echo "$OUT" | grep -q "headphone.harman-ie-2019" || fail "Harman in-ear target not loaded"
+echo "$OUT" | grep -q "^resources: .*Contents/Resources/MonitorPower_MPCurves.bundle" || fail "resources not resolved inside the app"
+echo "$OUT" | grep -q "^problems: none" || fail "problems reported"
+ok "--list-targets inside the bundle"
+
+if [[ $LAUNCH == 1 ]]; then
+    LOG="$SCRATCH/launch.log"
+    MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR="$SCRATCH/support" "$EXE" >"$LOG" 2>&1 &
+    PID=$!
+    sleep "$SECONDS_UP"
+    if kill -0 "$PID" 2>/dev/null; then
+        kill -TERM "$PID"
+        for _ in $(seq 1 50); do kill -0 "$PID" 2>/dev/null || break; sleep 0.1; done
+        kill -0 "$PID" 2>/dev/null && { kill -KILL "$PID"; fail "app did not quit on SIGTERM"; }
+    else
+        cat "$LOG" >&2; fail "app exited early"
+    fi
+    sed 's/^/   /' "$LOG"
+    grep -q "SAFE MODE" "$LOG" || fail "no safe-mode banner"
+    grep -q "targets .*headphone.harman-oe-2018" "$LOG" || fail "safe-mode launch did not log the headphone targets"
+    grep -q "problems: none" "$LOG" || fail "safe-mode launch logged problems"
+    ok "safe-mode launch logged all targets and quit on SIGTERM"
+fi
+echo "Bundle OK: $APP"

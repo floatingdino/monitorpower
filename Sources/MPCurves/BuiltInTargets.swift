@@ -59,22 +59,13 @@ extension TargetCurve {
         shape: .parametric(.xCurve))
 
     /// Harman over-ear 2018 headphone target (AutoEq digitisation, MIT).
-    public static let harmanOverEar2018 = TargetCurve(
-        id: "headphone.harman-oe-2018",
-        displayName: "Harman over-ear 2018",
-        category: .headphoneOverEar,
-        description: "Harman's 2018 over-ear headphone target, normalised to 0 dB at 1 kHz.",
-        attribution: "Harman International (Olive, Welti et al.). Data: AutoEq targets/Harman over-ear 2018.csv, © Jaakko Pasanen, MIT License. See ATTRIBUTION.md.",
-        shape: .tabulated(bundledTable("harman-over-ear-2018")))
+    ///
+    /// Stops the process if the bundled CSV is missing (a packaging bug); apps should use
+    /// ``availableBuiltIns(main:)``, which never traps.
+    public static let harmanOverEar2018 = headphoneSpecs[0].make(bundledTable(headphoneSpecs[0].file))
 
-    /// Harman in-ear 2019 headphone target (AutoEq digitisation, MIT).
-    public static let harmanInEar2019 = TargetCurve(
-        id: "headphone.harman-ie-2019",
-        displayName: "Harman in-ear 2019",
-        category: .headphoneInEar,
-        description: "Harman's 2019 in-ear target, normalised to 0 dB at 1 kHz.",
-        attribution: "Harman International (Olive, Welti et al.). Data: AutoEq targets/Harman in-ear 2019.csv, © Jaakko Pasanen, MIT License. See ATTRIBUTION.md.",
-        shape: .tabulated(bundledTable("harman-in-ear-2019")))
+    /// Harman in-ear 2019 headphone target (AutoEq digitisation, MIT). Same caveat as ``harmanOverEar2018``.
+    public static let harmanInEar2019 = headphoneSpecs[1].make(bundledTable(headphoneSpecs[1].file))
 
     /// Builds a custom parametric room target.
     public static func room(
@@ -94,15 +85,12 @@ extension TargetCurve {
     ]
 }
 
-/// Loads a bundled CSV. Bundled data is part of the build and covered by tests, so a failure
-/// here is a packaging bug.
+/// Loads a bundled CSV via ``MPCurvesResources`` (works in `swift test`, `swift run` and inside a signed,
+/// relocated `.app`). Bundled data is part of the build and covered by tests, so a failure here is a packaging bug.
 private func bundledTable(_ name: String) -> FrequencyResponse {
-    guard let url = Bundle.module.url(forResource: name, withExtension: "csv") else {
-        preconditionFailure("MPCurves: missing bundled resource \(name).csv")
-    }
     do {
-        return try ResponseFileParser.parse(contentsOf: url).response
+        return try MPCurvesResources.table(name)
     } catch {
-        preconditionFailure("MPCurves: bundled resource \(name).csv failed to parse: \(error)")
+        preconditionFailure("MPCurves: \(error)")
     }
 }

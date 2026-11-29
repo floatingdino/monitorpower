@@ -15,20 +15,23 @@ public struct AppEnvironment: @unchecked Sendable {
     /// Network seam of the AutoEq catalog.
     public var autoEqTransport: AutoEqTransport
     public var now: @Sendable () -> Date
+    /// Effects, sidetone, processed mic, default-input switch, live input meter (T22).
+    public var host: HostServices
 
     public init(paths: AppPaths, flags: AppLaunchFlags, engine: EngineControlling, devices: AudioDeviceProviding,
                 audio: MeasurementAudioRunning, permissions: PermissionProviding, trash: FileTrashing,
                 loginItem: LoginItemControlling, urlOpener: URLOpening, autoEqTransport: AutoEqTransport,
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                now: @escaping @Sendable () -> Date = { Date() }, host: HostServices = .inert()) {
         self.paths = paths; self.flags = flags; self.engine = engine; self.devices = devices; self.audio = audio
         self.permissions = permissions; self.trash = trash; self.loginItem = loginItem; self.urlOpener = urlOpener
-        self.autoEqTransport = autoEqTransport; self.now = now
+        self.autoEqTransport = autoEqTransport; self.now = now; self.host = host
     }
 
     public var safeMode: Bool { flags.safeMode }
 
-    /// The production environment. In safe mode (`MP_APP_SAFE_MODE=1`) the engine, audio runner and
-    /// permission requests are replaced by inert versions *here*, so no code path can reach them.
+    /// The production environment. In safe mode (`MP_APP_SAFE_MODE=1`) the engine, audio runner,
+    /// permission requests and every host service (effects loading, sidetone, processed mic, default-input
+    /// switch, input meter) are replaced by inert versions *here*, so no code path can reach them.
     public static func live(environment env: [String: String] = ProcessInfo.processInfo.environment) -> AppEnvironment {
         let flags = AppLaunchFlags.from(environment: env)
         let paths = AppPaths.live(environment: env)
@@ -41,6 +44,7 @@ public struct AppEnvironment: @unchecked Sendable {
             trash: SystemTrash(),
             loginItem: LoginItemController(allowRegistration: flags.allowLoginItemRegistration && !flags.safeMode),
             urlOpener: WorkspaceURLOpener(),
-            autoEqTransport: URLSessionAutoEqTransport())
+            autoEqTransport: URLSessionAutoEqTransport(),
+            host: flags.safeMode ? .inert() : .live())
     }
 }

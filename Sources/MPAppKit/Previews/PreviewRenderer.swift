@@ -1,0 +1,184 @@
+import AppKit
+import Foundation
+import MPCurves
+import MPHost
+import MPProfile
+import SwiftUI
+
+/// Renders the main views offscreen to PNG with sample data (`MonitorPower --render-previews <dir>`, safe mode only).
+///
+/// Views are hosted in borderless windows that are never ordered on screen; images come from
+/// `NSView.cacheDisplay(in:to:)` (the view's own drawing — no screen capture, no Screen Recording permission). The app
+/// model runs on `AppEnvironment.preview`: in-memory engine, devices, simulated room, invented headphone index and
+/// plug-in catalogue, so nothing touches audio I/O, TCC, the network or the user's data.
+@MainActor
+public enum PreviewRenderer {
+    public struct Output: Sendable {
+        public var files: [URL]
+        public var problems: [String]
+    }
+
+    /// Renders every preview into `directory`. Returns the written files.
+    public static func renderAll(to directory: URL) async -> Output {
+        var files: [URL] = []
+        var problems: [String] = []
+        let fm = FileManager.default
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let scratch = fm.temporaryDirectory.appendingPathComponent("MonitorPowerPreviews-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: scratch) }
+        let (env, transport) = AppEnvironment.preview(root: scratch)
+        let app = AppModel(environment: env)
+        app.settings.update { $0.introAcknowledged = true; $0.engineEnabled = true }
+        await app.launch()
+
+        func save<V: View>(_ name: String, _ view: V, size: CGSize, dark: Bool = false) {
+            do { files.append(try render(view, size: size, dark: dark, to: directory.appendingPathComponent("\(name).png"))) }
+            catch { problems.append("\(name): \(error)") }
+        }
+
+        // Wizard with a simulated measurement.
+        let wizard = app.makeWizard()
+        wizard.outputUID = PreviewDevices.interface.uid
+        wizard.outputChannels = [1]
+        wizard.inputUID = PreviewDevices.interface.uid
+        wizard.inputChannel = 1
+        wizard.loopbackChannel = 0
+        wizard.physicalOutputConfirmed = true
+        wizard.positions = 2
+        wizard.sweepDuration = 3
+        let wizardSize = CGSize(width: 700, height: 760)
+        save("wizard-1-setup", WizardView(wizard: wizard), size: wizardSize)
+        wizard.goTo(.levelCheck)
+        for _ in 0..<4 { wizard.raiseCeiling() }
+        for _ in 0..<8 { wizard.raiseLevel() }
+        await wizard.playLevelCheck()
+        await wizard.startLiveMeter()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        save("wizard-2-level", WizardView(wizard: wizard), size: wizardSize)
+        await wizard.measureNextPosition()
+        save("wizard-3-measure", WizardView(wizard: wizard), size: wizardSize)
+        await wizard.measureNextPosition()
+        save("wizard-4-result", WizardView(wizard: wizard), size: wizardSize)
+        await wizard.runFit()
+        wizard.profileName = "Studio monitors (measured)"
+        save("wizard-5-fit", WizardView(wizard: wizard), size: CGSize(width: 700, height: 1000))
+        wizard.saveProfile()
+        save("wizard-6-save", WizardView(wizard: wizard), size: wizardSize)
+        await wizard.runVerification()
+        save("wizard-7-verify", WizardView(wizard: wizard), size: CGSize(width: 700, height: 900))
+        if let e = wizard.error { problems.append("wizard: \(e.title): \(e.message)") }
+
+        // Headphone library (invented index served from memory).
+        let c = app.catalog
+        let sha = AutoEqConfiguration.defaultPinnedCommit
+        transport.set(c.rawURL(commit: sha, pathComponents: ["results", "INDEX.md"]), text: PreviewAutoEqTransport.index)
+        if let entries = try? AutoEqIndexParser.parse(PreviewAutoEqTransport.index).entries {
+            for e in entries {
+                transport.set(c.rawURL(commit: sha, entry: e, file: "\(e.fileStem) ParametricEQ.txt"), text: PreviewAutoEqTransport.peq)
+                transport.set(c.rawURL(commit: sha, entry: e, file: "\(e.fileStem).csv"), text: PreviewAutoEqTransport.csv)
+            }
+        }
+        let lib = app.makeHeadphoneLibrary()
+        await lib.loadIndex()
+        lib.query = "acme"
+        await lib.search()
+        if let first = lib.results.first { await lib.select(first.model) }
+        lib.assignOutputUID = PreviewDevices.laptop.uid
+        save("headphone-library", HeadphoneLibraryView(library: lib), size: CGSize(width: 960, height: 680))
+        lib.importSelected()
+
+        // Effects on the measured profile (one plug-in "missing" to show that state).
+        let effects = app.makeEffects()
+        effects.loadCatalogue()
+        if let measured = app.profiles.first(where: { $0.name.contains("measured") }) { effects.profileID = measured.id }
+        if let eq = PreviewCatalogue.all.first(where: { $0.name == "AUNBandEQ" }) { effects.add(eq, position: .preEQ) }
+        if let lim = PreviewCatalogue.all.first(where: { $0.name == "AUPeakLimiter" }) { effects.add(lim, position: .postEQ) }
+        let missing = PreviewCatalogue.descriptor(PluginIdentifier(string: "aufx.rvrb.Smpl")!, "Sample Room Reverb", "Sample Plug-ins", tags: [])
+        effects.add(missing, position: .postEQ)
+        if let r = effects.rows(.postEQ).last { effects.setMix(r.id, 0.35); effects.setBypass(r.id, true) }
+
+        // Sidetone: the confirmation prompt, then running.
+        app.sidetone.start()
+        let manager = app.makeProfileManager()
+        manager.selectedProfileID = effects.profileID
+        let moreSize = CGSize(width: 900, height: 640)
+        save("sidetone-confirm", MoreWindowView(manager: manager, effects: effects, initialTab: "monitoring"), size: moreSize)
+        save("menu-sidetone-confirm", MenuBarView(model: app), size: CGSize(width: 340, height: 640))
+        app.sidetone.confirmHeadphones()
+        app.processedMic.setInput(PreviewDevices.interface.uid)
+        app.processedMic.start()
+
+        save("menu", MenuBarView(model: app), size: CGSize(width: 340, height: 600))
+        save("menu-dark", MenuBarView(model: app), size: CGSize(width: 340, height: 600), dark: true)
+        save("more-profiles", MoreWindowView(manager: manager, effects: effects, initialTab: "profiles"), size: CGSize(width: 900, height: 760))
+        save("more-devices", MoreWindowView(manager: manager, effects: effects, initialTab: "devices"), size: moreSize)
+        save("more-effects", MoreWindowView(manager: manager, effects: effects, initialTab: "effects"), size: moreSize)
+        save("more-effects-dark", MoreWindowView(manager: manager, effects: effects, initialTab: "effects"), size: moreSize, dark: true)
+        save("more-monitoring", MoreWindowView(manager: manager, effects: effects, initialTab: "monitoring"), size: CGSize(width: 900, height: 820))
+        save("more-settings", MoreWindowView(manager: manager, effects: effects, initialTab: "settings"), size: moreSize)
+        app.processedMic.stop()
+        app.shutdown()
+        return Output(files: files, problems: problems)
+    }
+
+    enum RenderError: Error { case noBitmap, noPNG }
+
+    /// Hosts `view` in an offscreen window (never shown), lets SwiftUI lay out, and writes the drawing as PNG.
+    static func render<V: View>(_ view: V, size: CGSize, dark: Bool, to url: URL) throws -> URL {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        for _ in 0..<4 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        }
+        host.layoutSubtreeIfNeeded()
+        host.display()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw RenderError.noBitmap }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { throw RenderError.noPNG }
+        try png.write(to: url, options: .atomic)
+        window.contentView = nil
+        window.close()
+        return url
+    }
+
+    /// Entry point for `--render-previews <dir>`: runs an accessory-less NSApplication (no Dock icon, no menu bar
+    /// item, no windows on screen), renders, prints the files and exits.
+    public static func runApp(outputDirectory: String) -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            let out = await renderAll(to: URL(fileURLWithPath: (outputDirectory as NSString).expandingTildeInPath, isDirectory: true))
+            for f in out.files { print(f.path) }
+            for p in out.problems { FileHandle.standardError.write(Data("preview problem: \(p)\n".utf8)) }
+            exit(out.problems.isEmpty ? 0 : 3)
+        }
+        app.run()
+        exit(0)
+    }
+}
+
+/// Command-line actions of the app executable that need no UI.
+public enum AppCommandLine {
+    /// `--list-targets`: prints the built-in targets (and where MPCurves' resources were found) and exits 0, or 2
+    /// when a built-in is missing. Used by `scripts/verify-bundle.sh` on the signed `.app`.
+    /// Returns nil when no CLI action was requested.
+    public static func run(arguments: [String]) -> Int32? {
+        guard arguments.contains("--list-targets") else { return nil }
+        let r = BuiltInTargets.load()
+        print("targets: " + r.targets.map(\.id).joined(separator: ","))
+        print("resources: " + (MPCurvesResourcesLocator.bundlePath ?? "not found"))
+        print("problems: " + (r.problem ?? "none"))
+        return r.problem == nil ? 0 : 2
+    }
+}
+
+enum MPCurvesResourcesLocator {
+    static var bundlePath: String? { MPCurvesResources.bundleURL()?.path }
+}

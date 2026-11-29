@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import MPAudio
 import MPEngine
+import MPHost
 import MPProfile
 import ServiceManagement
 
@@ -49,6 +50,11 @@ public final class LiveCorrectionEngine: EngineControlling, @unchecked Sendable 
             cont.onTermination = { _ in e.removeStatusHandler(t) }
         }
     }
+
+    /// Installs the chains through MPEngine's `setInserts` (lock-free hand-off while running).
+    public func installEffects(_ effects: OutputEffects?) {
+        if let effects { effects.install(into: engine) } else { engine.setInserts(pre: nil, post: nil) }
+    }
 }
 
 extension EngineFailure {
@@ -83,7 +89,9 @@ extension EngineStatus {
                   output: s.output.map { OutputIdentity(uid: $0.uid, name: $0.name, dataSource: $0.dataSource, isVirtual: $0.isVirtual) },
                   sampleRate: s.sampleRate, activeProfileID: s.activeProfileID, bypassed: s.bypassed, cycles: s.cycles,
                   callbackLoad: s.callbackLoad, limitedFrames: s.limitedFrames, bufferFrames: s.latency?.bufferFrames,
-                  addedLatencyFrames: s.latency?.addedFrames, restarts: s.restarts, lastRebuildReason: s.lastRebuildReason)
+                  addedLatencyFrames: s.latency?.addedFrames, restarts: s.restarts, lastRebuildReason: s.lastRebuildReason,
+                  outputPeakDBFS: s.outputLevel?.maxPeakDBFS, outputRMSDBFS: s.outputLevel?.maxRMSDBFS,
+                  effectsActive: s.hasPreInsert || s.hasPostInsert, effectsLatencyFrames: s.latency?.insertFrames ?? 0)
     }
 }
 
@@ -154,10 +162,15 @@ public struct LiveAudioRunner: MeasurementAudioRunning {
             inputDeviceUID: r.inputUID, inputChannels: r.inputChannels,
             sampleRate: r.sampleRate, maxOutputGainDB: r.maxOutputGainDB, tailSeconds: r.tailSeconds,
             allowPhysicalOutput: r.allowPhysicalOutput)
-        let result = try await PlayRecordSession(cfg).runAsync(signal: [signal])
-        return RecordedTake(recording: result.recording, sampleRate: result.sampleRate,
-                            appliedGainDB: result.appliedGainDB, overloadCount: result.overloadCount,
-                            discontinuityCount: result.discontinuityCount)
+        return RecordedTake(try await PlayRecordSession(cfg).runAsync(signal: [signal]))
+    }
+}
+
+extension RecordedTake {
+    /// From MPAudio's result (T20 made `PlayRecordResult` publicly constructible, so fakes can build either).
+    public init(_ r: PlayRecordResult) {
+        self.init(recording: r.recording, sampleRate: r.sampleRate, appliedGainDB: r.appliedGainDB,
+                  overloadCount: r.overloadCount, discontinuityCount: r.discontinuityCount)
     }
 }
 

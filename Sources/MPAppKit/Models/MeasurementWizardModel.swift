@@ -1,5 +1,6 @@
 import Foundation
 import MPCore
+import MPAudio
 import MPCurves
 import MPFit
 import MPMeasure
@@ -65,6 +66,11 @@ public final class MeasurementWizardModel {
     public private(set) var levelDBFS: Double = AudioSafety.defaultCeilingDBFS
     public private(set) var ceilingDBFS: Double = AudioSafety.defaultCeilingDBFS
     public private(set) var lastReading: LevelReading?
+    /// Continuous input meter (level step): mic channel first, then the loopback channel if any.
+    public private(set) var liveInput: [InputLevelMeter.Level] = []
+    public private(set) var liveMeterRunning = false
+    @ObservationIgnored private var liveMeter: InputMeterControlling?
+    @ObservationIgnored private var liveMeterTask: Task<Void, Never>?
 
     // MARK: Measure / result
     public private(set) var completed: [PositionMeasurement] = []
@@ -84,6 +90,9 @@ public final class MeasurementWizardModel {
     public var assignToOutput = true
     public var assignToDataSourceOnly = true
     public private(set) var savedProfile: Profile?
+
+    /// `Profile.unknownFields` key holding the measurement's `QualityReport`.
+    public static let qualityFieldKey = "measurementQuality"
 
     // MARK: Verify
     public var verificationToleranceDB: Double = 3
@@ -119,6 +128,7 @@ public final class MeasurementWizardModel {
     }
 
     private func inputChanged() {
+        stopLiveMeter()
         if let d = inputDevice, inputChannel >= d.inputChannels { inputChannel = 0 }
         if let uid = inputUID { micCalID = app.settings.settings.micCalibrationByInputUID[uid].flatMap { app.micCals.entry(id: $0)?.id } }
         invalidateLevel()
@@ -211,12 +221,59 @@ public final class MeasurementWizardModel {
         case .save, .verify: guard fit != nil else { return refuse(.noFit) }
         }
         error = nil
+        if s != .levelCheck { stopLiveMeter() }
         step = s
     }
 
     public func back() {
         guard let prev = Step(rawValue: step.rawValue - 1), !busy else { return }
+        if prev != .levelCheck { stopLiveMeter() }
         step = prev
+    }
+
+    // MARK: Live input meter
+
+    /// Explicit user action: show the microphone level continuously (an input-only meter; nothing is played).
+    /// May ask for the microphone permission once.
+    public func startLiveMeter() async {
+        guard !liveMeterRunning, let i = inputDevice else { return }
+        do {
+            try await ensureMicrophone()
+            let channels = [inputChannel] + (loopbackChannel.map { [$0] } ?? [])
+            let m = app.environment.host.inputMetering.makeMeter(deviceUID: i.uid, channels: channels)
+            try await Task.detached(priority: .userInitiated) { try m.start() }.value
+            liveMeter = m
+            liveMeterRunning = true
+            error = nil
+            liveMeterTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    guard let self, let m = self.liveMeter else { return }
+                    self.liveInput = m.read()
+                }
+            }
+        } catch {
+            self.error = ErrorMapper.map(error, context: "Input meter")
+        }
+    }
+
+    public func stopLiveMeter() {
+        liveMeterTask?.cancel()
+        liveMeterTask = nil
+        liveMeter?.stop()
+        liveMeter = nil
+        liveMeterRunning = false
+        liveInput = []
+    }
+
+    /// Verdict for the live mic reading (same thresholds as the level check).
+    public var liveVerdict: LevelReading.Verdict? {
+        guard let l = liveInput.first else { return nil }
+        if l.clipped || l.peakDBFS >= LevelReading.clipDBFS { return .clipping }
+        if l.peakDBFS < LevelReading.noSignalDBFS { return .noSignal }
+        if l.peakDBFS < LevelReading.lowDBFS { return .low }
+        if l.peakDBFS >= LevelReading.hotDBFS { return .hot }
+        return .good
     }
 
     private func refuse(_ r: WizardRefusal) { error = ErrorMapper.map(r) }
@@ -302,6 +359,7 @@ public final class MeasurementWizardModel {
         do {
             let (req, o) = try makeRequest(tail: 0.5)
             try await ensureMicrophone()
+            stopLiveMeter()
             let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS, duration: sweepDuration))
             busy = true
             statusText = positions > 1 ? "Measuring position \(nextPosition) of \(positions)…" : "Measuring…"
@@ -391,9 +449,14 @@ public final class MeasurementWizardModel {
                                            date: app.environment.now(), raw: o.response, predictedCorrected: fit.predicted)
         var notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error \(Fmt.db(fit.before.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.after.rmsDB, decimals: 2, unit: "")) dB."
         if let mic = app.micCals.entry(id: micCalID) { notes += " Mic calibration: \(mic.id)." }
-        let profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
+        var profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
                               filters: fit.filters, preampDB: fit.preampDB, targetID: target.id,
                               targetCurve: targetResponse, measurements: [snapshot], notes: notes, source: .measured)
+        // The worst position's quality report (Codable since T20), kept with the profile for later review.
+        if let worst = o.positions.max(by: { $0.quality.verdict < $1.quality.verdict })?.quality,
+           let json = try? JSONValue(encoding: worst) {
+            profile.unknownFields[Self.qualityFieldKey] = json
+        }
         let assignTo = assignToOutput ? outputDevice?.outputIdentity : nil
         do {
             savedProfile = try app.save(profile, assignTo: assignTo, dataSourceOnly: assignToDataSourceOnly)

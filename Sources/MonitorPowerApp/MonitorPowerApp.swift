@@ -1,8 +1,28 @@
+import Foundation
 import MPAppKit
 import SwiftUI
 
 /// Thin entry point: all logic lives in MPAppKit (see docs/app.md).
+///
+/// Command-line actions (no UI): `--list-targets` (bundle check) and `--render-previews <dir>` (offscreen PNGs of
+/// the main views with sample data; requires `MP_APP_SAFE_MODE=1`). Otherwise the SwiftUI app starts.
 @main
+enum Launcher {
+    static func main() {
+        let args = CommandLine.arguments
+        if let code = AppCommandLine.run(arguments: args) { exit(code) }
+        if let i = args.firstIndex(of: "--render-previews") {
+            guard AppLaunchFlags.from().safeMode else {
+                FileHandle.standardError.write(Data("--render-previews needs MP_APP_SAFE_MODE=1\n".utf8))
+                exit(64)
+            }
+            let dir = args.indices.contains(i + 1) ? args[i + 1] : "dist/previews"
+            MainActor.assumeIsolated { PreviewRenderer.runApp(outputDirectory: dir) }
+        }
+        MonitorPowerMain.main()
+    }
+}
+
 struct MonitorPowerMain: App {
     @NSApplicationDelegateAdaptor(AppLifecycleDelegate.self) private var delegate
 

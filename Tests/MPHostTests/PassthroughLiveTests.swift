@@ -28,11 +28,11 @@ final class PassthroughLiveTests: XCTestCase {
 
     func testMissingMicFeedIsReportedNotRequired() throws {
         guard let wing = HostTestEnv.wing() else { throw XCTSkip("Wing Simulator not installed") }
-        if AudioDevice.lookup(uid: MonitorPowerDeviceUID.micFeed) != nil { throw XCTSkip("driver installed; covered by the manual script") }
+        if AudioDevice.lookup(uid: MonitorPowerVirtualDevice.micFeedUID) != nil { throw XCTSkip("driver installed; covered by the manual script") }
         let e = PassthroughEngine(configuration: .init(inputDeviceUID: wing.uid, inputChannels: [0],
-                                                       outputDeviceUID: MonitorPowerDeviceUID.micFeed, outputChannels: [0, 1]))
+                                                       outputDeviceUID: MonitorPowerVirtualDevice.micFeedUID, outputChannels: [0, 1]))
         XCTAssertThrowsError(try e.start()) {
-            XCTAssertEqual($0 as? PassthroughError, .deviceNotFound(uid: MonitorPowerDeviceUID.micFeed))
+            XCTAssertEqual($0 as? PassthroughError, .deviceNotFound(uid: MonitorPowerVirtualDevice.micFeedUID))
         }
     }
 

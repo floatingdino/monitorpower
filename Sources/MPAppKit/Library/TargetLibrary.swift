@@ -2,62 +2,14 @@ import Foundation
 import MPCore
 import MPCurves
 
-/// Built-in targets, loaded without tripping MPCurves' resource accessor inside the .app.
-///
-/// MPCurves' SwiftPM-generated `Bundle.module` only looks next to `Bundle.main.bundleURL` (the .app
-/// root, which code signing forbids putting anything in) and at an absolute build path. Touching
-/// `TargetCurve.builtIns`, `.harmanOverEar2018` or `.harmanInEar2019` inside a relocated .app would
-/// therefore hit its `preconditionFailure`. This loader never touches those statics when running
-/// from an app bundle: it reads the same CSVs from `Contents/Resources/MonitorPower_MPCurves.bundle`
-/// (where scripts/bundle.sh copies it). Outside an app bundle (swift run, tests) the statics are fine.
+/// Built-in targets for the app. Thin wrapper over MPCurves' non-trapping
+/// `TargetCurve.availableBuiltIns()`, which finds the bundled headphone CSVs inside a signed,
+/// relocated `.app` (`Contents/Resources/MonitorPower_MPCurves.bundle`) as well as in `swift run`/tests.
 public enum BuiltInTargets {
-    static let resourceBundleName = "MonitorPower_MPCurves.bundle"
-
-    /// Locations checked for the MPCurves resource bundle, most specific first.
-    static func candidateResourceBundles() -> [URL] {
-        var urls: [URL] = []
-        if let r = Bundle.main.resourceURL { urls.append(r.appendingPathComponent(resourceBundleName)) }
-        urls.append(Bundle.main.bundleURL.appendingPathComponent(resourceBundleName))
-        if let exe = Bundle.main.executableURL?.deletingLastPathComponent() {
-            urls.append(exe.appendingPathComponent(resourceBundleName))
-        }
-        return urls
-    }
-
-    /// All built-in targets in picker order. Headphone targets are skipped (with `problem` set) if
-    /// their data can't be found inside an app bundle.
+    /// All built-in targets in picker order; `problem` describes any missing tabulated target.
     public static func load() -> (targets: [TargetCurve], problem: String?) {
-        var out: [TargetCurve] = [.flat, .harmanInRoom, .bk1974, .xCurve]
-        let insideApp = Bundle.main.bundleURL.pathExtension == "app"
-        let fm = FileManager.default
-        if let bundle = candidateResourceBundles().first(where: { fm.fileExists(atPath: $0.appendingPathComponent("harman-over-ear-2018.csv").path) }) {
-            do {
-                out.append(try tabulated(bundle, "harman-over-ear-2018", id: "headphone.harman-oe-2018",
-                                         name: "Harman over-ear 2018", category: .headphoneOverEar,
-                                         description: "Harman's 2018 over-ear headphone target, normalised to 0 dB at 1 kHz."))
-                out.append(try tabulated(bundle, "harman-in-ear-2019", id: "headphone.harman-ie-2019",
-                                         name: "Harman in-ear 2019", category: .headphoneInEar,
-                                         description: "Harman's 2019 in-ear target, normalised to 0 dB at 1 kHz."))
-                return (out, nil)
-            } catch {
-                return (out, "Built-in headphone targets unreadable: \(error)")
-            }
-        }
-        if !insideApp {
-            out.append(.harmanOverEar2018)
-            out.append(.harmanInEar2019)
-            return (out, nil)
-        }
-        return (out, "Built-in headphone targets missing from the app bundle (\(resourceBundleName)).")
-    }
-
-    private static func tabulated(_ bundle: URL, _ file: String, id: String, name: String,
-                                  category: TargetCategory, description: String) throws -> TargetCurve {
-        let table = try ResponseFileParser.parse(contentsOf: bundle.appendingPathComponent("\(file).csv"))
-        return TargetCurve(
-            id: id, displayName: name, category: category, description: description,
-            attribution: "Harman International (Olive, Welti et al.). Data: AutoEq targets, © Jaakko Pasanen, MIT License.",
-            shape: .tabulated(FrequencyResponse(frequencies: table.response.frequencies, magnitudeDB: table.response.magnitudeDB)))
+        let r = TargetCurve.availableBuiltIns()
+        return (r.targets, r.problems.isEmpty ? nil : r.problems.joined(separator: "; "))
     }
 }
 

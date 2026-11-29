@@ -30,6 +30,8 @@ public final class HeadphoneLibraryModel {
     public private(set) var selectedModel: AutoEqModel?
     public private(set) var selectedEntry: AutoEqEntry?
     public private(set) var preview: AutoEqResult?
+    /// The profile + import warnings for the preview (`AutoEqCatalog.fetchProfileWithWarnings`).
+    public private(set) var previewFetch: AutoEqProfileFetch?
     public private(set) var previewPlot: PlotModel?
     public private(set) var fetching = false
     public var error: UserFacingError?
@@ -94,12 +96,14 @@ public final class HeadphoneLibraryModel {
     public func select(entry: AutoEqEntry) async {
         guard let index else { return }
         selectedEntry = entry
-        preview = nil; previewPlot = nil; importedProfile = nil
+        preview = nil; previewFetch = nil; previewPlot = nil; importedProfile = nil
         fetching = true
         defer { fetching = false }
         do {
-            let r = try await app.catalog.fetchResult(for: entry, commit: index.commit, includeMeasurement: true)
+            let fetched = try await app.catalog.fetchProfileWithWarnings(for: entry, in: index, includeMeasurement: true)
             guard selectedEntry == entry else { return }
+            let r = fetched.result
+            previewFetch = fetched
             preview = r
             profileName = r.suggestedProfileName
             previewPlot = Self.plot(for: r)
@@ -120,6 +124,23 @@ public final class HeadphoneLibraryModel {
         return .correctionOnly(eq)
     }
 
+    /// "Enter" in the search field: picks the model whose name matches the query exactly (or the only hit),
+    /// via `AutoEqIndex.resolve`. Returns false when the query is ambiguous or unknown.
+    @discardableResult
+    public func selectBestMatch() async -> Bool {
+        guard let index, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        let q = query, ff = formFactor
+        let resolution = await Task.detached(priority: .userInitiated) { index.resolve(modelName: q, formFactor: ff) }.value
+        switch resolution {
+        case let .exact(entry, model), let .unique(entry, model):
+            selectedModel = model
+            await select(entry: entry)
+            return true
+        default:
+            return false
+        }
+    }
+
     /// The attribution text that must be shown with an AutoEq profile.
     public var attributionText: String? {
         guard let a = preview?.attribution else { return nil }
@@ -130,8 +151,10 @@ public final class HeadphoneLibraryModel {
     @discardableResult
     public func importSelected() -> Profile? {
         guard let r = preview else { return nil }
-        var p = r.makeProfile(name: profileName.isEmpty ? nil : profileName, now: app.environment.now())
-        if !r.warnings.isEmpty { p.notes += "\nImport notes: " + r.warnings.joined(separator: "; ") }
+        var p = previewFetch?.profile ?? r.makeProfile(now: app.environment.now())
+        if !profileName.isEmpty { p.name = profileName }
+        let warnings = previewFetch?.warnings ?? r.warnings
+        if !warnings.isEmpty { p.notes += "\nImport notes: " + warnings.joined(separator: "; ") }
         let target = assignOutputUID.flatMap { uid in app.outputs.first { $0.uid == uid }?.outputIdentity
             ?? (app.currentOutput?.uid == uid ? app.currentOutput : nil) }
         do {

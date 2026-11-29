@@ -1,6 +1,6 @@
 # MPHost — Audio Unit host, passthrough and sidetone (S01–S03)
 
-Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (42 tests). Background: [research §5](research.md#5-plugin-hosting),
+Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (46 tests). Background: [research §5](research.md#5-plugin-hosting),
 [engine.md](engine.md) (the correction path and its lock-free hand-off), [driver.md](driver.md) (the virtual mic).
 
 ## What is here
@@ -16,8 +16,9 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (42 tests). Background: [re
 | `EQRendererInsert`, `LevelMeters` | `EQRendererInsert.swift` | `EQRenderer` as an insert; lock-free meters. |
 | `PassthroughEngine` | `PassthroughEngine.swift` | Input device/channels → inserts → gain/mute → output device/channels (S02). |
 | `Sidetone` | `Sidetone.swift` | Mic → headphones monitor (S03). |
-| `PhysicalOutputGuard`, `LoudspeakerPolicy`, `OutputDeviceTraits`, `MonitorPowerDeviceUID` | `OutputSafety.swift` | Testable safety rules. |
-| `HostHAL`, `HostAggregate`, `DeviceEventSource` | `HostHAL.swift` | Small Core Audio helpers (MPAudio's are internal) and the injectable device-event seam. |
+| `PhysicalOutputGuard`, `LoudspeakerPolicy`, `OutputDeviceTraits` | `OutputSafety.swift` | Testable safety rules. Driver UIDs come from MPAudio's `MonitorPowerVirtualDevice` (`MonitorPowerDeviceUID` remains as a deprecated alias). |
+| `makeRenderInsert()`, `OutputEffects` | `EngineInserts.swift` | Any `AudioInsert` as MPEngine's `RenderInsert`; the per-profile pre/post-EQ chains, persisted in `Profile.pluginChain`, installed with `CorrectionEngine.setInserts`. |
+| `DeviceEventSource` | `DeviceEvents.swift` | The injectable device-event seam. (`HostHAL.swift` was deleted in T22: the passthrough's device/aggregate/IOProc handling is MPAudio's public `DuplexIOSession`.) |
 | `BlockABI` | `BlockABI.swift` | Calling AU render blocks from the audio thread without Swift bridging. |
 
 ```
@@ -26,7 +27,7 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (42 tests). Background: [re
  (EQChannelPointer,    │          bypass ramp / wet-dry with latency-compensated dry, per slot           │     (in place)
   any stride)          └──────────────────────────────────────────────────────────────────────────────────┘
 
- Output path (MPEngine hook, proposed):  tap ──► [pre insert] ──► EQRenderer ──► [post insert] ──► output device
+ Output path (MPEngine hook):  tap ──► [pre PluginChain] ──► EQRenderer ──► [post PluginChain] ──► output device
  PassthroughEngine:  input dev/ch ──► inserts… ──► gain/mute ramp ──► output dev/ch (k ← processed min(k, n−1))
  Sidetone:           mic ch ──► [input PluginChain] ──► EQRenderer(HPF, gain, limiter) ──► mute/duck ──► L+R
 ```
@@ -139,42 +140,31 @@ Payload (schema 1):
 * API: `chain.state(role:)`, `PluginChain.restore(_:policy:format:)` (async) / `restoreSync`, and on `Profile`:
   `pluginChainState(role:)`, `setPluginChainState(_:)`, `removePluginChainState(role:)`.
 
-## Output-path insert (MPEngine hook — not implemented in MPEngine; owner must add)
+## Output-path insert (MPEngine hook — implemented in T22)
 
-MPEngine cannot import MPHost, so the hook is a dependency-free C callback that `InsertRenderCallback` maps onto 1:1.
-Minimal change, all in `Sources/MPEngine`:
+MPEngine cannot import MPHost, so the hook is a dependency-free C callback, `MPEngine.RenderInsert`, onto which
+`InsertRenderCallback` maps 1:1 (spec and realtime hand-off in [engine.md, "Inserts"](engine.md)):
 
 ```swift
-// New file MPEngine/RenderInsert.swift
-public struct RenderInsert {
-    public typealias Function = @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer /* UnsafePointer<EQChannelPointer> */, Int /* channels */, Int /* frames */) -> Void
-    public var context: UnsafeMutableRawPointer
-    public var function: Function
-    public var latencyFrames: Int
-    public var owner: AnyObject                                   // keeps context alive; never touched on the IO thread
-    public var prepare: (_ sampleRate: Double, _ channels: Int, _ maxFrames: Int) throws -> Void
-}
-// CorrectionEngine
-public func setInserts(pre: RenderInsert?, post: RenderInsert?)    // stored; triggers rebuild() (stream restart)
+let fx = OutputEffects(pre: preChain, post: postChain)   // or: await OutputEffects.restore(from: profile)
+fx.install(into: correctionEngine)                       // = engine.setInserts(pre: pre.makeRenderInsert(), post: …)
+try fx.save(into: &profile)                              // roles output.preEQ / output.postEQ; empty chain = no entry
 ```
 
-* `rebuild()`: after the aggregate exists and before `start`, call `pre?.prepare(rate, tapChannels, maxFrames)` and
-  `post?.prepare(rate, outCount, maxFrames)`; pass both into `RenderState`.
-* `RenderState` preallocates a planar scratch `maxInputs × maxFrames` (+ `EQChannelPointer` array). In `renderCycle`:
-  if `pre`: copy the tap channels into the scratch, `pre.function(pre.context, scratchPtrs, nIn, frames)`, then
-  `renderer.process(inputs: scratchPtrs, …)`; otherwise as today. After `renderer.process`: if `post`,
-  `post.function(post.context, outPtrs, nOut, frames)` (in place on the device's output channels, any stride).
-* `LatencyEstimate` gains `insertFrames = pre.latencyFrames + post.latencyFrames`.
-* MPHost side (one line once the type exists): `RenderInsert(context: cb.context, function: cb.function,
-  latencyFrames: chain.latencyFrames, owner: cb.owner, prepare: { try chain.prepare(format: .init(sampleRate: $0,
-  channelCount: $1), maxFrames: $2) })` with `let cb = chain.makeRenderCallback()`.
+* `AudioInsert.makeRenderInsert()` wraps any insert: C function + context from `makeRenderCallback()`, an owner that
+  keeps both alive, `prepare` → `prepare(format:maxFrames:)`, and a live `latencyProvider` (the chain's latency changes
+  when slots are bypassed or added).
+* `OutputEffects.engineInserts()` returns nil for an empty chain (no scratch copy, no call on the IO thread);
+  `needsReinstall` says when a chain went empty ↔ non-empty, which needs `install(into:)` again. Edits inside a chain
+  (add, remove, move, bypass, mix) are lock-free and need no engine call. `move(slotID:to:)` moves a slot between pre and
+  post keeping its unit and state.
+* The engine prepares the chains with the stream stopped on every rebuild (rate/device change) and swaps new inserts in
+  without a restart while running (engine.md).
+* Verified (`EngineInsertTests`): AUPeakLimiter (pre) + EQ (+6 dB peak, −3 dB preamp) + AUNBandEQ (post, −6 dB) through
+  the engine's real IOProc body = **−3.00 dB** at 1 kHz; engine insert latency 96 frames; persistence round trip of both
+  roles incl. bypass/mix and a move pre↔post; stored-while-stopped install.
 
-`EQInsertComposer` is exactly this composition, offline. Tests: EQ (+6 dB peak, −3 dB preamp) → AUNBandEQ (−6 dB) gives
-−3.000 dB at 1 kHz; the composer equals "EQ then chain" by hand to < 1e-6; a pre insert (AUDelay 5 ms + AUPeakLimiter)
-places an impulse at 240 + 96 frames and the composer reports 96 frames latency (AUDelay reports 0).
-
-Live chain edits during correction are safe (lock-free swap); changing the *format* needs the restart that a device or
-rate change already causes.
+`EQInsertComposer` remains the offline reference of the same composition.
 
 ## PassthroughEngine (S02)
 
@@ -193,7 +183,9 @@ rate change already causes.
 * `status`: state, rate, aggregate in use, cycles, callback load (EWMA/peak), late cycles, and `Latency`:
   `ioDeltaFrames` (output − input sample time of a cycle), HAL device+stream latencies in/out, insert latency →
   `totalFrames`/`totalMilliseconds` (mic-to-ear estimate).
-* Destination "MonitorPower Mic Feed": `outputDeviceUID: MonitorPowerDeviceUID.micFeed` (hidden device, looked up by UID;
+* Device handling is MPAudio's `DuplexIOSession` (same device → IOProc on it; two devices → private aggregate, output
+  device = clock main, input drift-compensated, input channels at `inputChannelOffset`; Float32 check; buffer request).
+* Destination "MonitorPower Mic Feed": `outputDeviceUID: MonitorPowerVirtualDevice.micFeedUID` (hidden device, looked up by UID;
   absent → `deviceNotFound`, tested). It is virtual, so no `allowPhysicalOutput` is needed.
 
 **Measured on the simulators** (48 kHz; each simulator loop = 128 frames):
@@ -230,7 +222,8 @@ st.isMuted.toggle(); st.gainDB = -3; st.latencyReadout?.guidance          // UI 
   "distracting echo" with fixes (64-frame buffer, remove latent plugins, same interface for mic and headphones);
   Bluetooth outputs always get "use wired headphones" (100–250 ms).
 * Ducking when system audio is loud: seam only — `SidetoneDuckingSource` protocol + `applyDucking(db:)` (ramped
-  passthrough gain after the limiter). Feeding it needs a level meter on the correction engine's output (not present).
+  passthrough gain after the limiter). The correction engine now has an output meter (`Status.outputLevel`, T22) that
+  a ducking source could read; not wired.
 
 ### Loudspeaker policy (`LoudspeakerPolicy`, table-tested in `OutputSafetyTests`)
 
@@ -253,25 +246,19 @@ Confirmations are keyed by device UID **and** data source and are `Codable` for 
 headphone whose name contains a speaker word (e.g. Bose "SoundLink" headphones) is refused and cannot be confirmed — a
 known false negative, preferred over a false positive.
 
-## How the app should present this (MPAppKit / MonitorPowerApp)
+## How the app presents this (MPAppKit, T22 — see docs/app.md)
 
-* **Effects per profile**: a section listing `PluginCatalogue.shared.loadCachedOrScan()` grouped by manufacturer (Apple
-  first; mark third-party "runs isolated"). Chain editor: rows with bypass toggle, mix slider, "Edit…", drag to reorder,
-  remove; a pre/post-EQ picker (`InsertPosition`). On change: `profile.setPluginChainState(try chain.state(role:
-  PluginChainState.Role.output(position)))` and save. On profile apply: `PluginChain.restore(...)` off the main thread,
-  show `report.unavailable` as "missing plugin — settings kept".
-* **Editor window**: `slot.requestViewController { vc in … }` (main queue) → present in an `NSPanel`/sheet sized to
-  `vc.preferredContentSize`; generic fallback rows from `GenericParameterViewModel` fit a SwiftUI `List`. Close the
-  panel before removing the slot.
-* **Sidetone**: one toggle + gain slider + mute in the menu; show `latencyReadout` ("4.0 ms") and its guidance; on
-  `needsConfirmation` show the reason with "I'm using headphones on this output"; persist `Sidetone.Settings` and the
-  policy's confirmations; reflect `.autoMuted(reason)` prominently ("Muted: speakers selected").
-* **Processed mic for other apps** (S05, needs the T18 driver installed): a `PassthroughEngine` from the physical mic to
-  `MonitorPowerDeviceUID.micFeed` (channels `[0, 1]`) with the input `PluginChain`; apps select "MonitorPower Mic". Follow
-  driver.md's "become the default input" rules (persist/restore the user's default; the mic's rate may be changed by
-  other apps — the engine rebuilds on `sampleRateChanged`; never change the physical mic's rate). Whether a hidden device
-  can be an aggregate sub-device is unverified (driver.md); if it can't, the passthrough needs a two-IOProc variant with
-  a ring buffer.
+* **Effects** (More → Effects): per profile; rows from the persisted `PluginChainState` (no unit needed to list, reorder,
+  bypass, set mix or move pre/post EQ); catalogue grouped by manufacturer (Apple first, others "runs isolated"); "Edit…"
+  opens the plug-in's own editor in an `NSPanel` (or a generic SwiftUI parameter list) only on a click, using the live
+  unit when that profile is playing, else a unit loaded for editing; its `fullState` is saved back when the panel closes.
+  Missing plug-ins show "Missing plug-in — settings kept". When the edited profile is the active one, the app hands the
+  change to the engine (bypass/mix on live units; layout changes re-load the chains off the main thread).
+* **Sidetone** (menu toggle + More → Monitoring): gain, low cut, mute, latency + guidance, auto-muted state; the app
+  plays the mic to a physical output only after the user confirmed that output (device + data source) — stricter than
+  the policy, which would auto-allow recognised headphones.
+* **Processed microphone** (More → Monitoring, only with the driver installed): `PassthroughEngine` mic → input chain →
+  Mic Feed; "make MonitorPower Mic the default input" only on an explicit click, restored on disable/quit/next launch.
 
 ## VST3 (deferred, S04)
 
@@ -297,6 +284,9 @@ monitors and the headphone jack from the same outputs 1–2); keep the measureme
 with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = true`).
 
 1. `swift test --filter MPHostTests` — all live tests run on the Wing/X32 simulators only.
+1b. Effects through the correction engine (System Audio Recording allowed, monitors low): in the app, More → Effects,
+   add AUNBandEQ to the playing profile "after EQ", Edit…, pull a band down 12 dB → audible; bypass toggle → no click;
+   move it "before EQ"; quit and relaunch → the chain is restored; uninstall a third-party plug-in → "Missing plug-in".
 2. Plugin UI: in the app (or a scratch AppKit host) add AUNBandEQ and a third-party effect to a chain → "Edit…" opens its
    editor; third-party loads out of process (Activity Monitor shows `AUHostingService`); expect possible licence dialogs
    from commercial plugins on first load.
@@ -329,9 +319,6 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
 
 ## Requested changes outside MPHost
 
-1. **MPEngine**: `RenderInsert` + `CorrectionEngine.setInserts(pre:post:)` + the `RenderState` changes above.
-2. **MPAudio**: make `PrivateAggregateDevice` (and `HAL.bufferChannelCounts`/`isFloat32IO`/a buffer-size setter) public,
-   or add a public "duplex IOProc session" helper — then `HostHAL.swift` can go. A public memberwise `AudioDevice` init
-   (or a device protocol) would let the passthrough's device handling be tested with fakes too. When T20's
-   `VirtualDevice.swift` lands, replace `MonitorPowerDeviceUID` with it.
-3. **MPAppKit/App** (T14 follow-up): chain editor, plugin editor panel, sidetone toggle, processed-mic toggle as above.
+None open. Done in T22: MPEngine `RenderInsert` + `setInserts`; MPAudio `DuplexIOSession` (replaces `HostHAL.swift`),
+public `AudioDevice` memberwise init, `MonitorPowerVirtualDevice` (replaces `MonitorPowerDeviceUID`); app chain editor,
+plug-in editor panel, sidetone toggle and processed-mic section.

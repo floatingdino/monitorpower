@@ -4,12 +4,18 @@ import MPProfile
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "More" window: profiles, assignments, targets, mic calibration, effects (placeholder), settings.
+/// The "More" window: profiles, assignments, targets, mic calibration, effects, monitoring (sidetone,
+/// processed microphone), settings.
 public struct MoreWindowView: View {
     @Bindable var manager: ProfileManagerModel
-    @State private var tab = "profiles"
+    @State private var tab: String
+    @State private var effects: EffectsModel?
 
-    public init(manager: ProfileManagerModel) { self.manager = manager }
+    public init(manager: ProfileManagerModel, effects: EffectsModel? = nil, initialTab: String = "profiles") {
+        self.manager = manager
+        _effects = State(initialValue: effects)
+        _tab = State(initialValue: initialTab)
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -22,6 +28,7 @@ public struct MoreWindowView: View {
                 TargetsTab(manager: manager).tabItem { Text("Targets") }.tag("targets")
                 MicCalTab(manager: manager).tabItem { Text("Microphones") }.tag("mics")
                 effectsTab.tabItem { Text("Effects") }.tag("effects")
+                MonitoringTab(app: manager.app).tabItem { Text("Monitoring") }.tag("monitoring")
                 SettingsTab(manager: manager).tabItem { Text("Settings") }.tag("settings")
             }
             .padding(8)
@@ -30,14 +37,13 @@ public struct MoreWindowView: View {
         .frame(minWidth: 820, minHeight: 560)
     }
 
-    // SEAM(S01): plug-in (AU) effect chains from MPHost go here once that module is ready.
+    @ViewBuilder
     private var effectsTab: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "puzzlepiece.extension").font(.largeTitle).foregroundStyle(.secondary)
-            Text("Audio Unit effects").font(.headline)
-            Text("Coming soon: add Audio Unit plug-ins to the output path.").foregroundStyle(.secondary)
+        if let effects {
+            EffectsTab(effects: effects)
+        } else {
+            ProgressView().onAppear { effects = manager.app.makeEffects() }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -109,7 +115,7 @@ private struct ProfilesTab: View {
                     if let c = manager.draftCorrectionPlot, !d.measurements.isEmpty {
                         ResponsePlotView(model: c, compact: true).frame(height: 110)
                     }
-                    if let a = d.autoEqAttribution {
+                    if let a = d.attribution {
                         NoticeText(text: "AutoEq: \(a.model), measured by \(a.source). \(AutoEqAttribution.notice)", systemImage: "quote.bubble")
                     }
                     if !d.isStereoLinked {
@@ -314,6 +320,7 @@ private struct SettingsTab: View {
                 InfoRow(label: "Sample rate", value: s.sampleRate > 0 ? "\(Int(s.sampleRate)) Hz" : "—")
                 InfoRow(label: "Buffer", value: s.bufferFrames.map { "\($0) frames" } ?? "—")
                 InfoRow(label: "Added latency", value: s.addedLatencyMilliseconds.map { String(format: "%.1f ms", $0) } ?? "—")
+                InfoRow(label: "Effects", value: s.effectsActive ? "\(s.effectsLatencyFrames) frames latency" : "none")
                 InfoRow(label: "DSP load", value: s.isRunning ? String(format: "%.1f %%", s.callbackLoad * 100) : "—")
                 InfoRow(label: "Restarts", value: "\(s.restarts)")
                 Text("MonitorPower follows your output's sample rate; it never changes device rates or volumes.")

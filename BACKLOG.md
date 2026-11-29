@@ -57,7 +57,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T01 | done | — | `Sources/MPCore`, `Tests/MPCoreTests` | Biquad (RBJ coeffs from PEQFilter, complex response, cascade response, realtime-safe processor), fractional-octave smoothing, log-grid resample/interpolate, FrequencyResponse arithmetic (add/sub/normalise/average), WAV read/write. Keep existing public signatures. |
 | T02 | doing | — | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Exponential sine sweep + inverse filter, deconvolution to IR, peak alignment, frequency-dependent/gated windowing, IR→FrequencyResponse, multi-measurement averaging (power + vector), SNR/clipping/level quality checks. Tests against synthetic systems with known responses. |
 | T03 | done | — | `Sources/MPCurves`, `Tests/MPCurvesTests` | Built-in targets (flat, Harman-style room with adjustable bass shelf + tilt, B&K 1974, Harman OE 2018 / IE 2019 headphone, X-curve), target import (CSV, REW txt, AutoEq csv), mic calibration import (miniDSP UMIK, REW .cal/.txt, Dayton, with sensitivity header + optional phase) and apply-to-measurement. |
-| T05 | doing | — | `Sources/MPAudio`, `Tests/MPAudioTests` | Core Audio device enumeration (UID, name, channels, rates, transport, default in/out), device-change listener, synchronous play+record of a buffer on chosen devices/channels with latency reporting, and a process-tap spike (tap system audio → passthrough to a device) documenting permissions. No audible output unattended. |
+| T05 | done | — | `Sources/MPAudio`, `Tests/MPAudioTests` | Core Audio device enumeration (UID, name, channels, rates, transport, default in/out), device-change listener, synchronous play+record of a buffer on chosen devices/channels with latency reporting, and a process-tap spike (tap system audio → passthrough to a device) documenting permissions. No audible output unattended. |
 | T06 | done | — | `docs/research.md` | Prior-art + licensing check: AutoEq (data + targets licence, DB layout), REW formats, CamillaDSP, eqMac, process-tap gotchas, VST3 SDK licence + minimal hosting path, AU hosting API. Recommend reuse vs build per item. |
 
 ### Wave 2 — calibration pipeline
@@ -98,9 +98,9 @@ See the coordinator's first report. Track answers here:
 
 - [x] Git: commit locally to main after each verified task (answered 2026-11-29). No push.
 - [ ] Audible test signals on Scarlett 2i4 / speakers OK, and when?
-- [ ] Physical loopback cable (Scarlett out 3/4 → in 1/2) for hardware-in-loop tests?
+- [~] Physical loopback cable: no longer required for silent I/O tests — "Wing Simulator" loops out N → in N bit-exact (128-frame delay). Still useful for real-DAC/ADC checks.
 - [ ] Measurement mic model + calibration file path
-- [ ] Microphone + System Audio Recording permissions granted to the Claude app / built binaries
+- [ ] Permissions: Microphone already granted to the Claude app. System Audio Recording is NOT determined — user must allow it for the Claude app (tests) and later for MonitorPower.app. Until then the tap IOProc never fires.
 - [ ] Sign with the Developer ID identity in the keychain, or ad-hoc only?
 
 ## Agent brief template
@@ -134,3 +134,11 @@ See the coordinator's first report. Track answers here:
 - T07 defaults to check on review: correct up to transition frequency, cut-only above, capped boosts, skip nulls.
 - REW filter text: import-only is acceptable. Mic cal: subtract by default, invert toggle for Dayton.
 - VST3 SDK is MIT since 3.8.0; still deferred (S04) — AU first.
+
+## T05 outcomes (see docs/process-tap.md)
+
+- Hardware-in-loop without sound: use Wing Simulator (UID lookup by name) as the loopback device for measure/verify integration tests; X32 Simulator for two-device aggregate path.
+- `MP_HW_TESTS=1` without `--filter` plays at −40 dBFS on the default output (Scarlett). Never set it unattended without a filter.
+- Tap unverified until permission: captured audio, mute behaviours, render to physical device, latency, default-device switch, sleep/unplug. All belong to T12/T16.
+- `AudioPermissions.systemAudioCapture()` uses private `TCCAccessPreflight` via dlsym (diagnostic only) — remove or gate before any distribution.
+- Info.plist (T14) needs `NSAudioCaptureUsageDescription` and `NSMicrophoneUsageDescription`.

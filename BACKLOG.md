@@ -90,6 +90,25 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | T29 | done | T12,T24 | `Sources/MPAudio` | Live tap never ran: tap aggregates used tap auto-start, so the IOProc only ran while a tapped app was already playing (looked like missing permission). Auto-start now off. Self-test passes on the X32→Wing simulator loopback (0.02/0.03 dB, `measurements/selftest-pass-2026-11-30.json`). Product path (global tap → physical output) still not run live. |
 
+### Wave 4 — discovery picks (user picked T31–T43 minus T41 on 2026-11-30; full task text in docs/discovery.md §c)
+
+Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36, T39 · B = T34, T35, T40, T42 · C = T37, T38, T43.
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| T31 | todo | T12 | `Sources/MPEngine`, `Sources/MPAppKit` | Loudness-matched bypass (default on; setting for bit-transparent), optional blind A/B. |
+| T32 | todo | T21 | `Sources/MPFit`, `Sources/MPAppKit`, `Sources/mpcal` | Honest scoring: fit RMS and verify assess only the correctable band; protected/skipped regions shaded and explained; plain change summary. |
+| T33 | todo | T14,T24 | `Sources/MPAppKit` | First-run setup assistant + readiness checklist. Skippable, silent, never prompts by itself. |
+| T34 | todo | T14 | `Sources/MPAppKit`, `Sources/MPMeasure` | Guided multi-position measurement: position map, live overlays, consistency check, redo/drop, centre-only mode; keep per-position responses. |
+| T35 | todo | T12,T09 | `Sources/MPProfile`, `Sources/MPEngine`, `Sources/MPAppKit` | Preference trims: per-profile bass/treble shelves after the fitted EQ, live, no refit. |
+| T36 | todo | T14 | `Sources/MPAppKit`, `Sources/MonitorPowerApp` | Global hotkeys (Carbon, no Accessibility permission) + App Intents. |
+| T37 | todo | T28 | `Sources/MPProfile`, `Sources/MPAppKit` | Measurement history per output, overlay any two, drift warning. |
+| T38 | todo | T19,T08 | `Sources/MPMeasure`, `Sources/MPSim`, `Sources/MPAppKit` | Moving-mic (pink-noise RTA average) measurement. |
+| T39 | todo (desk spike only; needs the user's iPhone for the real check) | T26 | `docs/iphone-mic-spike.md` | iPhone-as-mic spike: go/no-go report. |
+| T40 | todo | T14 | `Sources/MPAppKit` | Chart accessibility: VoiceOver descriptors, Audio Graph, colour-blind-safe dashes, display smoothing selector. |
+| T42 | todo (detection can only be verified offline until T16 runs live) | T16 | `Sources/MPAudio`, `Sources/MPAppKit` | Coverage indicator: processes not being corrected, each with a fix. |
+| T43 | todo | T12,T23 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-channel level, delay (0–10 ms), polarity; pre-filled from wizard distances; EAPO/CamillaDSP Delay import/export. |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

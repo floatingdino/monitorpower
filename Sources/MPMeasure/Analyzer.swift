@@ -195,15 +195,46 @@ public enum MeasurementAnalyzer {
         }
 
         // 6. Quality.
+        let gated = GatedResponseInfo(frequencies: grid,
+                                      power: response.magnitudeDB.map { pow(10, ($0 - offset) / 10) },
+                                      windowEnergy: windowEnergies(windowing: config.windowing, frequencies: grid,
+                                                                   preSamples: pre, postSamples: post, sampleRate: fs))
         let quality = QualityAnalysis.evaluate(raw: recording, averaged: averaged, sweep: sweep,
                                                latency: latency, irPeakToNoiseDB: irPNR,
-                                               band: (fmin, fmax), thresholds: config.thresholds)
+                                               band: (fmin, fmax), gated: gated,
+                                               deconvolution: config.deconvolution,
+                                               thresholds: config.thresholds)
 
         return MeasurementResult(impulseResponse: linear, response: response,
                                  latencySamples: latency,
                                  fractionalLatencySamples: peak.fractional - Double(lead),
                                  latencySeconds: (peak.fractional - Double(lead)) / fs,
                                  harmonics: harmonics, thd: thd, quality: quality, levelOffsetDB: offset)
+    }
+
+    /// Σw² of the IR window applied at each frequency, restricted to the extracted IR span
+    /// [−pre, post) samples around the peak.
+    static func windowEnergies(windowing: IRWindowing, frequencies: [Double], preSamples pre: Int,
+                               postSamples post: Int, sampleRate fs: Double) -> [Double] {
+        func energy(_ g: FixedGate) -> Double {
+            let l = min(pre, Int((g.leftWidth * fs).rounded(.up)))
+            let r = min(post - 1, Int((g.rightWidth * fs).rounded(.up)))
+            guard r >= -l else { return 0 }
+            var e = 0.0
+            for d in -l...r { let w = g.weight(offset: Double(d), sampleRate: fs); e += w * w }
+            return e
+        }
+        switch windowing {
+        case .none: return frequencies.map { _ in Double(pre + post) }
+        case .gate(let g): let e = energy(g); return frequencies.map { _ in e }
+        case .frequencyDependent(let w):
+            var cache: [Double: Double] = [:] // keyed by right width (left follows from it)
+            return frequencies.map { f in
+                let g = w.gate(at: f)
+                if let e = cache[g.rightWidth] { return e }
+                let e = energy(g); cache[g.rightWidth] = e; return e
+            }
+        }
     }
 
     /// `Float` convenience overload (capture buffers are usually `Float`).

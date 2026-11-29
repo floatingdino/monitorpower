@@ -101,7 +101,7 @@ final class SimBehaviourTests: XCTestCase {
         print("[MPSim] noisy verdict \(res.quality.verdict): \(res.quality.reasons)")
         XCTAssertGreaterThanOrEqual(res.quality.verdict, .warn)
         XCTAssertTrue(res.quality.issues.contains { $0.code == .lowSNR })
-        XCTAssertEqual(res.quality.noiseFloorDBFS!, -38, accuracy: 1.0)
+        XCTAssertEqual(res.quality.rawNoiseFloorDBFS!, -38, accuracy: 1.0)
     }
 
     func testClippingScenarioTriggersClipping() throws {
@@ -123,7 +123,7 @@ final class SimBehaviourTests: XCTestCase {
             var s = SimScenario.idealFlat.system
             s.interface.noise = BackgroundNoise(colour: colour, levelDBFS: -80)
             let res = try SimTest.measure(s)
-            XCTAssertEqual(res.quality.noiseFloorDBFS!, -80, accuracy: 0.5, "\(colour)")
+            XCTAssertEqual(res.quality.rawNoiseFloorDBFS!, -80, accuracy: 0.5, "\(colour)")
         }
     }
 

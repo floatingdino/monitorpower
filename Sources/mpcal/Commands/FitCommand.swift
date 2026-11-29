@@ -1,0 +1,187 @@
+import ArgumentParser
+import Foundation
+import MPCore
+import MPCurves
+import MPFit
+import MPProfile
+
+/// Fit smoothing argument: `N` (1/N octave), `variable` or `none`.
+struct SmoothingArgument: ExpressibleByArgument, Equatable {
+    var value: FitSmoothing
+    init(_ v: FitSmoothing) { value = v }
+    init?(argument: String) {
+        switch argument.lowercased() {
+        case "none", "0": value = .none
+        case "variable", "var": value = .variable
+        default:
+            guard let n = Int(argument), n > 0, n <= 96 else { return nil }
+            value = .fractionalOctave(n)
+        }
+    }
+}
+
+struct FitCommand: CalCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "fit",
+        abstract: "Fit parametric EQ that moves a measurement towards a target.",
+        discussion: """
+        Presets: room (loudspeakers: cut-biased, ≤ +3 dB boosts, gentle-only above a 300 Hz \
+        transition, nulls and roll-offs never boosted) and headphone (peaking + shelves, ±12 dB, \
+        20 Hz–16 kHz). Default: headphone for headphone targets, room otherwise. Individual options \
+        override the preset. Prints filters, preamp, before/after error and warnings.
+
+        --save-profile stores a profile (with snapshots of the target and the measurement) in the \
+        store; --export fmt:path (repeatable; eqapo, rew, camilladsp, mpprofile, fir-wav) writes \
+        files directly. The measurement may also be a REW/AutoEq/CSV response table.
+        """)
+
+    enum Preset: String, ExpressibleByArgument, CaseIterable { case room, headphone, generic }
+
+    @OptionGroup var global: GlobalOptions
+    @Option(help: "Measurement JSON (or a response table file).") var measurement: String
+    @Option(help: "Target id (see `targets list`) or a target file.") var target: String
+    @Option(help: "room | headphone | generic (default: from the target's category).") var preset: Preset?
+    @Option(help: "Maximum number of filters.") var maxFilters: Int?
+    @Option(help: "Maximum boost per filter, dB.") var maxBoost: Double?
+    @Option(help: "Maximum cut per filter, dB (positive).") var maxCut: Double?
+    @Option(help: "Lower edge of the correction band, Hz.") var fmin: Double?
+    @Option(help: "Upper edge of the correction band, Hz.") var fmax: Double?
+    @Option(help: "Minimum Q.") var minQ: Double?
+    @Option(help: "Maximum Q.") var maxQ: Double?
+    @Option(help: "Measurement smoothing before fitting: N (1/N octave), variable, none.") var smoothing: SmoothingArgument?
+    @Option(help: "Transition (Schroeder) frequency in Hz for the room preset, or 'none' to disable its limits.")
+    var transition: String?
+    @Option(help: "Sample rate the filters are designed for, Hz.") var sampleRate: Double = 48_000
+    @Option(help: "Profile name (default: \"<target> fit\").") var name: String?
+    @Option(help: "Profile kind: speakers, headphones, other (default from preset).") var kind: Profile.Kind?
+    @Flag(help: "Save the result as a profile in the store.") var saveProfile = false
+    @Option(help: "Write the result as <format>:<path> (eqapo, rew, camilladsp, mpprofile, fir-wav). Repeatable.")
+    var export: [ExportSpec] = []
+    @Option(help: "FIR length in taps for fir-wav exports.") var firLength: Int = 32_768
+
+    func validate() throws {
+        if let m = maxFilters, !(1...64).contains(m) { throw ValidationError("--max-filters must be 1…64") }
+        if let b = maxBoost, !(0...24).contains(b) { throw ValidationError("--max-boost must be 0…24 dB") }
+        if let c = maxCut, !(0...40).contains(c) { throw ValidationError("--max-cut must be 0…40 dB (a positive magnitude)") }
+        if let a = fmin, a <= 0 { throw ValidationError("--fmin must be > 0") }
+        if let a = fmin, let b = fmax, b <= a { throw ValidationError("--fmax must be above --fmin") }
+        if let a = minQ, a <= 0 { throw ValidationError("--min-q must be > 0") }
+        if let a = minQ, let b = maxQ, b < a { throw ValidationError("--max-q must be ≥ --min-q") }
+        if let t = transition, t.lowercased() != "none", (Double(t) ?? 0) <= 0 {
+            throw ValidationError("--transition must be a frequency in Hz or 'none'")
+        }
+        guard sampleRate >= 8000, sampleRate <= 384_000 else { throw ValidationError("--sample-rate must be 8000…384000") }
+        guard (64...1_048_576).contains(firLength) else { throw ValidationError("--fir-length must be 64…1048576") }
+    }
+
+    /// Preset implied by the options and target category.
+    func effectivePreset(for target: TargetCurve) -> Preset {
+        if let preset { return preset }
+        switch target.category {
+        case .headphoneOverEar, .headphoneInEar: return .headphone
+        default: return .room
+        }
+    }
+
+    /// The FitConfig after applying preset and overrides.
+    func fitConfig(preset: Preset) -> FitConfig {
+        var c: FitConfig
+        switch preset {
+        case .room: c = .room
+        case .headphone: c = .headphone
+        case .generic: c = FitConfig()
+        }
+        if let v = maxFilters { c.maxFilters = v }
+        if let v = maxBoost { c.maxBoostDB = v }
+        if let v = maxCut { c.maxCutDB = v }
+        if let v = fmin { c.fmin = v }
+        if let v = fmax { c.fmax = v }
+        if let v = minQ { c.minQ = v }
+        if let v = maxQ { c.maxQ = v }
+        if let v = smoothing { c.smoothing = v.value }
+        if let t = transition {
+            if t.lowercased() == "none" { c.transition = nil } else if let f = Double(t) {
+                if c.transition != nil { c.transition!.frequency = f } else { c.transition = TransitionLimits(frequency: f) }
+            }
+        }
+        if c.fmax > sampleRate / 2 { c.fmax = sampleRate / 2 * 0.95 }
+        c.sampleRate = sampleRate
+        return c
+    }
+
+    struct Output: Encodable {
+        var target: String
+        var preset: String
+        var config: FitConfig
+        var filters: [PEQFilter]
+        var preampDB: Double
+        var maxCascadeGainDB: Double
+        var bandMin: Double
+        var bandMax: Double
+        var targetOffsetDB: Double
+        var before: ErrorStats
+        var after: ErrorStats
+        var warnings: [String]
+        var profileID: UUID?
+        var exports: [String]
+    }
+
+    /// Runs the fit and builds the (unsaved) profile.
+    static func fit(measurement doc: MeasurementDocument, target: TargetCurve, config: FitConfig,
+                    profileName: String, kind: Profile.Kind) -> (FitResult, Profile) {
+        let freqs = doc.response.frequencies
+        let targetResponse = target.response(on: freqs)
+        let result = PEQFitter.fit(measurement: doc.response, target: targetResponse, config: config)
+        let snapshot = MeasurementSnapshot(label: doc.label ?? doc.source, date: doc.createdAt,
+                                           raw: doc.response, predictedCorrected: result.predicted)
+        let profile = Profile(name: profileName, kind: kind, filters: result.filters, preampDB: result.preampDB,
+                              targetID: target.id, targetCurve: targetResponse, measurements: [snapshot],
+                              notes: "Fitted to \(target.displayName) over \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz; "
+                                + "RMS error \(Fmt.num(result.before.rmsDB, 2)) → \(Fmt.num(result.after.rmsDB, 2)) dB.",
+                              source: .measured)
+        return (result, profile)
+    }
+
+    func execute(_ io: CommandIO) throws {
+        let ctx = context
+        let doc = try MeasurementDocument.load(measurement)
+        let curve = try ctx.targets.resolve(target)
+        let p = effectivePreset(for: curve)
+        let cfg = fitConfig(preset: p)
+        let defaultKind: Profile.Kind = p == .headphone ? .headphones : (p == .room ? .speakers : .other)
+        let fitted = Self.fit(measurement: doc, target: curve, config: cfg,
+                              profileName: name ?? "\(curve.displayName) fit", kind: kind ?? defaultKind)
+        let result = fitted.0
+        var profile = fitted.1
+        var savedID: UUID?
+        if saveProfile {
+            do { profile = try ctx.profileStore.save(profile) } catch {
+                throw CLIError.failure("Cannot save profile: \(error.localizedDescription)", code: "io-error")
+            }
+            savedID = profile.id
+        }
+        var exported: [String] = []
+        for spec in export {
+            let w = try ProfileSupport.export(profile, format: spec.format, to: fileURL(spec.path),
+                                              sampleRate: sampleRate, firLength: firLength)
+            w.forEach { io.warn($0) }
+            exported.append("\(spec.format.rawValue):\(spec.path)")
+        }
+        let out = Output(target: curve.id, preset: p.rawValue, config: cfg, filters: result.filters,
+                         preampDB: result.preampDB, maxCascadeGainDB: result.maxCascadeGainDB,
+                         bandMin: result.bandMin, bandMax: result.bandMax, targetOffsetDB: result.targetOffsetDB,
+                         before: result.before, after: result.after, warnings: result.warnings,
+                         profileID: savedID, exports: exported)
+        try io.emit(out) {
+            var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), band \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz",
+                         ProfileSupport.filterRows(result.filters),
+                         "Preamp: \(Fmt.db(result.preampDB, 2)) dB (cascade peak \(Fmt.db(result.maxCascadeGainDB, 2)) dB at \(Fmt.hz(result.maxCascadeGainFrequency)) Hz)",
+                         "Error vs target: RMS \(Fmt.num(result.before.rmsDB)) → \(Fmt.num(result.after.rmsDB)) dB, "
+                            + "max \(Fmt.num(result.before.maxAbsDB)) → \(Fmt.num(result.after.maxAbsDB)) dB"]
+            for w in result.warnings { lines.append("warning: \(w)") }
+            if let savedID { lines.append("Saved profile \"\(profile.name)\" (\(savedID.uuidString))") }
+            for e in exported { lines.append("Exported \(e)") }
+            return lines.joined(separator: "\n")
+        }
+    }
+}

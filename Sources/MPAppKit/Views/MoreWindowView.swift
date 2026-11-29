@@ -1,0 +1,331 @@
+import MPCore
+import MPCurves
+import MPProfile
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The "More" window: profiles, assignments, targets, mic calibration, effects (placeholder), settings.
+public struct MoreWindowView: View {
+    @Bindable var manager: ProfileManagerModel
+    @State private var tab = "profiles"
+
+    public init(manager: ProfileManagerModel) { self.manager = manager }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            if let e = manager.error {
+                ErrorBanner(error: e, onRecover: nil, onDismiss: { manager.error = nil }).padding(8)
+            }
+            TabView(selection: $tab) {
+                ProfilesTab(manager: manager).tabItem { Text("Profiles") }.tag("profiles")
+                AssignmentsTab(manager: manager).tabItem { Text("Devices") }.tag("devices")
+                TargetsTab(manager: manager).tabItem { Text("Targets") }.tag("targets")
+                MicCalTab(manager: manager).tabItem { Text("Microphones") }.tag("mics")
+                effectsTab.tabItem { Text("Effects") }.tag("effects")
+                SettingsTab(manager: manager).tabItem { Text("Settings") }.tag("settings")
+            }
+            .padding(8)
+            if let n = manager.notice { NoticeText(text: n, systemImage: "checkmark.circle").padding(.bottom, 6) }
+        }
+        .frame(minWidth: 820, minHeight: 560)
+    }
+
+    // SEAM(S01): plug-in (AU) effect chains from MPHost go here once that module is ready.
+    private var effectsTab: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "puzzlepiece.extension").font(.largeTitle).foregroundStyle(.secondary)
+            Text("Audio Unit effects").font(.headline)
+            Text("Coming soon: add Audio Unit plug-ins to the output path.").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Profiles
+
+private struct ProfilesTab: View {
+    @Bindable var manager: ProfileManagerModel
+    @State private var renaming: UUID?
+    @State private var renameText = ""
+    @State private var exportFormat: ExportFormat = .equalizerAPO
+
+    var body: some View {
+        HSplitView {
+            VStack(alignment: .leading) {
+                List(selection: $manager.selectedProfileID) {
+                    ForEach(manager.app.profiles) { p in
+                        VStack(alignment: .leading) {
+                            Text(p.name)
+                            Text("\(p.kind.rawValue) · \(p.source.rawValue) · \(p.filters.count) filters").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .tag(Optional(p.id))
+                        .contextMenu {
+                            Button("Rename…") { renaming = p.id; renameText = p.name }
+                            Button("Duplicate") { manager.duplicate(p.id) }
+                            Divider()
+                            Button("Move to Trash", role: .destructive) { manager.delete(p.id) }
+                        }
+                    }
+                }
+                HStack {
+                    Button { manager.newEmptyProfile() } label: { Image(systemName: "plus") }.help("New empty profile")
+                    Button("Import…") {
+                        if let u = FilePanels.open() { manager.importProfile(from: u) }
+                    }
+                    Spacer()
+                }
+                .padding(6)
+            }
+            .frame(minWidth: 220, idealWidth: 250)
+            editor.frame(minWidth: 520)
+        }
+        .sheet(item: Binding(get: { renaming.map(IdentifiedUUID.init) }, set: { renaming = $0?.id })) { item in
+            VStack(alignment: .leading) {
+                Text("Rename profile").font(.headline)
+                TextField("Name", text: $renameText).frame(width: 280)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { renaming = nil }
+                    Button("Rename") { manager.rename(item.id, to: renameText); renaming = nil }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding()
+        }
+    }
+
+    @ViewBuilder
+    private var editor: some View {
+        if let d = manager.draft {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(d.name).font(.title3.weight(.semibold))
+                        Spacer()
+                        Toggle("Live audition", isOn: Binding(get: { manager.auditioning }, set: { manager.setAudition($0) }))
+                            .disabled(!manager.canAudition)
+                            .help(manager.canAudition ? "Play your edits through the running correction" : "Turn correction on to audition")
+                    }
+                    if let plot = manager.draftPlot { ResponsePlotView(model: plot).frame(height: 200) }
+                    if let c = manager.draftCorrectionPlot, !d.measurements.isEmpty {
+                        ResponsePlotView(model: c, compact: true).frame(height: 110)
+                    }
+                    if let a = d.autoEqAttribution {
+                        NoticeText(text: "AutoEq: \(a.model), measured by \(a.source). \(AutoEqAttribution.notice)", systemImage: "quote.bubble")
+                    }
+                    if !d.isStereoLinked {
+                        NoticeText(text: "This profile has separate left/right EQ; the editor shows the shared (left) filters. Saving makes it stereo-linked.",
+                                   systemImage: "exclamationmark.triangle")
+                    }
+                    filterTable(d)
+                    HStack {
+                        Text("Preamp")
+                        TextField("dB", value: Binding(get: { d.preampDB }, set: { manager.setPreamp($0) }), format: .number.precision(.fractionLength(1)))
+                            .frame(width: 70)
+                        Text("dB")
+                        if let h = manager.draftHeadroomDB, h > 0.05 {
+                            NoticeText(text: "Peaks reach \(Fmt.db(h)) — lower the preamp to avoid limiting.", systemImage: "exclamationmark.triangle")
+                        }
+                        Spacer()
+                        Button("Revert") { manager.revertDraft() }.disabled(!manager.isDirty)
+                        Button("Save") { manager.saveDraft() }.disabled(!manager.isDirty).keyboardShortcut("s")
+                    }
+                    Divider()
+                    HStack {
+                        Picker("Export as", selection: $exportFormat) {
+                            ForEach(ExportFormat.allCases) { Text($0.displayName).tag($0) }
+                        }
+                        .frame(maxWidth: 360)
+                        Button("Export…") {
+                            if let u = FilePanels.save(suggestedName: exportFormat.suggestedFileName(for: d)) {
+                                manager.export(d.id, as: exportFormat, to: u)
+                            }
+                        }
+                    }
+                    if !d.notes.isEmpty { Text(d.notes).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                }
+                .padding(12)
+            }
+        } else {
+            Text("No profile selected").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func filterTable(_ d: Profile) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+                GridRow {
+                    Text("On").bold(); Text("Type").bold(); Text("Frequency (Hz)").bold(); Text("Gain (dB)").bold(); Text("Q").bold(); Text("")
+                }
+                .font(.caption)
+                ForEach(Array(d.filters.enumerated()), id: \.offset) { i, f in
+                    GridRow {
+                        Toggle("", isOn: Binding(get: { f.enabled }, set: { var g = f; g.enabled = $0; manager.setFilter(i, g) })).labelsHidden()
+                        Picker("", selection: Binding(get: { f.kind }, set: { var g = f; g.kind = $0; manager.setFilter(i, g) })) {
+                            Text("Peak").tag(PEQFilter.Kind.peaking); Text("Low shelf").tag(PEQFilter.Kind.lowShelf)
+                            Text("High shelf").tag(PEQFilter.Kind.highShelf); Text("Low pass").tag(PEQFilter.Kind.lowPass)
+                            Text("High pass").tag(PEQFilter.Kind.highPass)
+                        }
+                        .labelsHidden().frame(width: 110)
+                        TextField("", value: Binding(get: { f.frequency }, set: { var g = f; g.frequency = $0; manager.setFilter(i, g) }),
+                                  format: .number.precision(.fractionLength(0...1))).frame(width: 90)
+                        TextField("", value: Binding(get: { f.gainDB }, set: { var g = f; g.gainDB = $0; manager.setFilter(i, g) }),
+                                  format: .number.precision(.fractionLength(1))).frame(width: 70)
+                            .disabled(f.kind == .lowPass || f.kind == .highPass)
+                        TextField("", value: Binding(get: { f.q }, set: { var g = f; g.q = $0; manager.setFilter(i, g) }),
+                                  format: .number.precision(.fractionLength(2))).frame(width: 60)
+                        Button { manager.removeFilter(i) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                    }
+                }
+            }
+            Button { manager.addFilter() } label: { Label("Add filter", systemImage: "plus") }.controlSize(.small)
+        }
+    }
+}
+
+private struct IdentifiedUUID: Identifiable { let id: UUID }
+
+// MARK: - Assignments
+
+private struct AssignmentsTab: View {
+    @Bindable var manager: ProfileManagerModel
+
+    var body: some View {
+        let table = manager.app.assignments
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Which profile each output uses. MonitorPower switches automatically when you change the output or plug in headphones.")
+                .font(.callout).foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow { Text("Output").bold(); Text("Only for").bold(); Text("Profile").bold(); Text("Bypass").bold(); Text("") }
+                ForEach(Array(table.assignments.enumerated()), id: \.offset) { _, a in
+                    GridRow {
+                        Text(a.match.deviceName ?? a.match.deviceUID ?? "?").lineLimit(1)
+                        Text(a.match.dataSource ?? "any").foregroundStyle(.secondary)
+                        Picker("", selection: Binding<UUID?>(get: { a.profileID }, set: { manager.setProfile($0, for: a.match) })) {
+                            Text("No correction").tag(UUID?.none)
+                            ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
+                        }
+                        .labelsHidden().frame(width: 220)
+                        Toggle("", isOn: Binding(get: { a.bypassed }, set: { manager.setBypass($0, for: a.match) })).labelsHidden()
+                        Button { manager.removeAssignment(a.match) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack {
+                Menu("Add output") {
+                    ForEach(manager.app.outputs) { d in
+                        Button(d.name) { manager.addAssignment(for: d.outputIdentity, dataSourceOnly: false) }
+                        if let ds = d.outputDataSource {
+                            Button("\(d.name) — only \(ds)") { manager.addAssignment(for: d.outputIdentity, dataSourceOnly: true) }
+                        }
+                    }
+                }
+                .frame(width: 160)
+                Spacer()
+            }
+            Divider()
+            Picker("Default profile (outputs without a rule)", selection: Binding<UUID?>(
+                get: { table.defaultProfileID }, set: { manager.setDefaultProfile($0) })) {
+                Text("No correction").tag(UUID?.none)
+                ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
+            }
+            .frame(maxWidth: 480)
+            Toggle("Bypass all outputs", isOn: Binding(get: { table.globalBypass }, set: { manager.setGlobalBypass($0) }))
+            Spacer()
+        }
+        .padding(12)
+    }
+}
+
+// MARK: - Targets
+
+private struct TargetsTab: View {
+    @Bindable var manager: ProfileManagerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            List {
+                ForEach(manager.app.targets.all) { t in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(t.displayName + (t.isApproximation ? " (approximation)" : ""))
+                            Text(t.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Text(manager.app.targets.isBuiltIn(id: t.id) ? "Built-in" : "Imported").font(.caption).foregroundStyle(.secondary)
+                        if !manager.app.targets.isBuiltIn(id: t.id) {
+                            Button { manager.removeTarget(t.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Button("Import target…") { if let u = FilePanels.open() { manager.importTarget(from: u) } }
+                Text("CSV, REW text export or AutoEq CSV (frequency, dB).").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+    }
+}
+
+// MARK: - Mic calibration
+
+private struct MicCalTab: View {
+    @Bindable var manager: ProfileManagerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            List {
+                ForEach(manager.app.micCals.entries) { e in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(e.displayName)
+                            Text(e.summary).font(.caption).foregroundStyle(.secondary)
+                            let used = manager.inputs(using: e.id)
+                            if !used.isEmpty { Text("Used for: " + used.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        Button { manager.removeMicCal(e.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack {
+                Button("Import calibration file…") { if let u = FilePanels.open() { manager.importMicCal(from: u) } }
+                Text("miniDSP UMIK, REW .cal/.txt, Dayton EMM-6/UMM-6, CSV.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+    }
+}
+
+// MARK: - Settings
+
+private struct SettingsTab: View {
+    @Bindable var manager: ProfileManagerModel
+
+    var body: some View {
+        let s = manager.app.engineStatus
+        Form {
+            Section("General") {
+                Toggle("Open MonitorPower at login", isOn: Binding(get: { manager.launchAtLogin }, set: { manager.setLaunchAtLogin($0) }))
+                if let m = manager.loginItemMessage { Text(m).font(.caption).foregroundStyle(.secondary) }
+            }
+            Section("Audio") {
+                InfoRow(label: "Output", value: s.output?.displayName ?? "—")
+                InfoRow(label: "Sample rate", value: s.sampleRate > 0 ? "\(Int(s.sampleRate)) Hz" : "—")
+                InfoRow(label: "Buffer", value: s.bufferFrames.map { "\($0) frames" } ?? "—")
+                InfoRow(label: "Added latency", value: s.addedLatencyMilliseconds.map { String(format: "%.1f ms", $0) } ?? "—")
+                InfoRow(label: "DSP load", value: s.isRunning ? String(format: "%.1f %%", s.callbackLoad * 100) : "—")
+                InfoRow(label: "Restarts", value: "\(s.restarts)")
+                Text("MonitorPower follows your output's sample rate; it never changes device rates or volumes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Diagnostics") {
+                Button("Export diagnostics…") {
+                    if let u = FilePanels.save(suggestedName: "MonitorPower diagnostics.json", type: .json) { manager.exportDiagnostics(to: u) }
+                }
+                ForEach(manager.app.profileIssues, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.triangle") }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

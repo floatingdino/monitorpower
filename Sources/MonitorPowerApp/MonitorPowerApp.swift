@@ -1,8 +1,12 @@
+import MPAppKit
 import SwiftUI
 
+/// Thin entry point: all logic lives in MPAppKit (see docs/app.md).
 @main
-struct MonitorPowerApp: App {
+struct MonitorPowerMain: App {
+    @NSApplicationDelegateAdaptor(AppLifecycleDelegate.self) private var delegate
+
     var body: some Scene {
-        MenuBarExtra("MonitorPower", systemImage: "slider.horizontal.3") { Text("MonitorPower") }
+        MonitorPowerScenes(model: delegate.model)
     }
 }

@@ -1,0 +1,327 @@
+import Foundation
+import MPCore
+import MPCurves
+import MPFit
+import MPMeasure
+import MPProfile
+
+/// Result of one level-check burst.
+public struct LevelReading: Equatable, Sendable {
+    public enum Verdict: String, Sendable {
+        /// Input at or near full scale: blocked.
+        case clipping
+        /// Nothing above the noise: blocked.
+        case noSignal
+        /// Weak, usable with a warning.
+        case low
+        case good
+        /// Close to clipping, usable with a warning.
+        case hot
+    }
+
+    /// Output level the burst was played at (peak dBFS).
+    public var levelDBFS: Double
+    /// Input peak / RMS on the measurement channel (sine-referenced dBFS).
+    public var peakDBFS: Double
+    public var rmsDBFS: Double
+    /// Loopback channel peak, when one was recorded.
+    public var loopbackPeakDBFS: Double?
+    public var verdict: Verdict
+
+    public var allowsProceed: Bool { verdict == .good || verdict == .low || verdict == .hot }
+
+    public var message: String {
+        switch verdict {
+        case .clipping: return "Clipping — the input is overloaded. Lower the level or the interface's input gain."
+        case .noSignal: return "No signal detected on this input. Check the mic cable, phantom power (48 V) and channel."
+        case .low: return "Low level — usable, but the bass may be noisy. Raise the level or the mic gain if you can."
+        case .good: return "Good level."
+        case .hot: return "Very close to clipping — consider lowering the input gain a little."
+        }
+    }
+
+    // Thresholds (input peak, dBFS).
+    public static let clipDBFS = -1.0
+    public static let hotDBFS = -6.0
+    public static let lowDBFS = -40.0
+    public static let noSignalDBFS = -60.0
+
+    public static func evaluate(recording: [Float], loopback: [Float]? = nil, levelDBFS: Double) -> LevelReading {
+        func stats(_ x: [Float]) -> (peak: Double, rms: Double, clipped: Bool) {
+            var peak: Float = 0, sum: Double = 0, clipped = false
+            for v in x {
+                let a = abs(v)
+                if a > peak { peak = a }
+                if a >= 0.999 { clipped = true }
+                sum += Double(v) * Double(v)
+            }
+            let rms = x.isEmpty ? 0 : (sum / Double(x.count)).squareRoot()
+            return (20 * log10(max(Double(peak), 1e-12)), 20 * log10(max(rms * 2.0.squareRoot(), 1e-12)), clipped)
+        }
+        let m = stats(recording)
+        let lb = loopback.map(stats)
+        let verdict: Verdict
+        if m.clipped || m.peak >= clipDBFS || (lb.map { $0.clipped || $0.peak >= clipDBFS } ?? false) { verdict = .clipping }
+        else if m.peak < noSignalDBFS { verdict = .noSignal }
+        else if m.peak < lowDBFS { verdict = .low }
+        else if m.peak >= hotDBFS { verdict = .hot }
+        else { verdict = .good }
+        return LevelReading(levelDBFS: levelDBFS, peakDBFS: m.peak, rmsDBFS: m.rms, loopbackPeakDBFS: lb?.peak, verdict: verdict)
+    }
+}
+
+/// One analysed sweep at one microphone position.
+public struct PositionMeasurement: Sendable {
+    /// Response with the mic calibration applied (if any).
+    public var response: FrequencyResponse
+    public var uncalibrated: FrequencyResponse
+    public var quality: QualityReport
+    public var latencySamples: Int
+    /// Delay of the mic vs the loopback reference (acoustic path), when a loopback channel was recorded.
+    public var acousticDelaySamples: Int?
+    public var appliedGainDB: Double
+    public var cleanIO: Bool
+}
+
+/// The combined (averaged) measurement and its verdict in plain language.
+public struct MeasurementOutcome: Sendable {
+    public var response: FrequencyResponse
+    public var positions: [PositionMeasurement]
+    /// Worst verdict over positions.
+    public var verdict: QualityVerdict
+    /// Intersection of the positions' usable ranges.
+    public var usableRange: ClosedRange<Double>?
+    /// Why a correction can't be fitted (nil = usable).
+    public var refusalReason: String?
+    public var sampleRate: Double
+
+    public var isUsable: Bool { refusalReason == nil }
+
+    /// One-line verdict.
+    public var headline: String {
+        if let r = refusalReason { return "Not usable — \(r)" }
+        switch verdict {
+        case .pass: return "Good measurement."
+        case .warn: return "Usable, with caveats."
+        case .fail: return "Usable only in part."
+        }
+    }
+
+    /// Bullet points explaining the verdict.
+    public var details: [String] { WizardAnalysis.describe(self) }
+}
+
+/// Outcome of the verification sweep through the correction.
+public struct VerificationOutcome: Sendable {
+    public struct Band: Sendable, Equatable {
+        public var centerFrequency: Double
+        public var maxAbsDB: Double
+        public var rmsDB: Double
+        public var pass: Bool
+    }
+    public var response: FrequencyResponse
+    public var band: ClosedRange<Double>
+    public var toleranceDB: Double
+    public var bands: [Band]
+    public var rmsDB: Double
+    public var maxAbsDB: Double
+    public var maxAbsFrequency: Double
+    /// RMS difference between the verified and the predicted response over `band`.
+    public var predictionRMSDB: Double?
+    public var quality: QualityVerdict
+
+    public var pass: Bool { !bands.isEmpty && bands.allSatisfy(\.pass) }
+    public var headline: String {
+        pass ? "Pass — within ±\(Fmt.db(toleranceDB, decimals: 0, unit: "")) dB of the target in every octave."
+             : "Fail — \(bands.filter { !$0.pass }.count) octave band(s) deviate more than ±\(Fmt.db(toleranceDB, decimals: 0, unit: "")) dB."
+    }
+}
+
+/// User-facing fit options (mapped onto `FitConfig`).
+public enum FitPreset: String, CaseIterable, Identifiable, Sendable {
+    case room, headphone
+    public var id: String { rawValue }
+    public var displayName: String { self == .room ? "Speakers in a room" : "Headphones" }
+    public var base: FitConfig { self == .room ? .room : .headphone }
+    public static func `for`(_ category: TargetCategory) -> FitPreset {
+        switch category {
+        case .headphoneOverEar, .headphoneInEar: return .headphone
+        default: return .room
+        }
+    }
+}
+
+/// Pure measurement → fit → verify helpers used by the wizard (no I/O, no state).
+public enum WizardAnalysis {
+    /// Room-fitting window recommended by the conformance study (docs/conformance.md, "Windowing
+    /// decision"): 125 ms half-Hann left, 500 ms Tukey(0.5) right.
+    public static let roomWindowing: IRWindowing = .gate(FixedGate(leftWidth: 0.125, rightWidth: 0.5,
+                                                                   leftShape: .halfHann, rightShape: .tukey(taper: 0.5)))
+
+    public static var analysisConfig: AnalysisConfig { AnalysisConfig(windowing: roomWindowing) }
+
+    /// Measurement sweep: 20 Hz to 22 kHz (or just under Nyquist), `duration` s, peak = `level`.
+    public static func sweepConfig(sampleRate: Double, levelDBFS: Double, duration: Double) -> SweepConfig {
+        SweepConfig(startFrequency: 20, endFrequency: min(22_000, sampleRate / 2 * 0.95), duration: duration,
+                    sampleRate: sampleRate, amplitudeDBFS: levelDBFS, leadingSilence: 0.5, trailingSilence: 1.0,
+                    repeats: 1, interSweepGap: 1.0)
+    }
+
+    /// Level-check burst: a 1 s sweep 50 Hz–10 kHz with short silences.
+    public static func levelCheckSignal(sampleRate: Double, levelDBFS: Double) -> [Float] {
+        LogSweep(config: SweepConfig(startFrequency: 50, endFrequency: min(10_000, sampleRate / 2 * 0.9), duration: 1.0,
+                                     sampleRate: sampleRate, amplitudeDBFS: levelDBFS, leadingSilence: 0.1,
+                                     trailingSilence: 0.2)).playback
+    }
+
+    /// Analyses one take: channel 0 = microphone, channel 1 (optional) = loopback reference.
+    public static func analyze(take: RecordedTake, sweep: LogSweep, micCal: MicCalibration?) throws -> PositionMeasurement {
+        guard let mic = take.recording.first else { throw MeasurementError.emptyInput }
+        let result = try MeasurementAnalyzer.analyze(recording: mic, sweep: sweep, config: analysisConfig)
+        var delay: Int?
+        if take.recording.count > 1 {
+            let ref = try MeasurementAnalyzer.analyze(recording: take.recording[1], sweep: sweep, config: analysisConfig)
+            delay = result.latencySamples - ref.latencySamples
+        }
+        let calibrated = micCal.map { $0.apply(to: result.response) } ?? result.response
+        return PositionMeasurement(response: calibrated, uncalibrated: result.response, quality: result.quality,
+                                   latencySamples: result.latencySamples, acousticDelaySamples: delay,
+                                   appliedGainDB: take.appliedGainDB, cleanIO: take.isClean)
+    }
+
+    /// Power-averages positions and decides whether the result can be fitted.
+    public static func combine(_ positions: [PositionMeasurement], sampleRate: Double) throws -> MeasurementOutcome {
+        guard let first = positions.first else { throw MeasurementError.emptyInput }
+        let response = positions.count == 1 ? first.response
+            : try ResponseAverager.average(positions.map(\.response), method: .power)
+        let verdict = positions.map(\.quality.verdict).max() ?? .fail
+        var usable: ClosedRange<Double>? = first.quality.usableRange
+        for p in positions.dropFirst() {
+            guard let u = usable, let r = p.quality.usableRange else { usable = nil; break }
+            let lo = max(u.lowerBound, r.lowerBound), hi = min(u.upperBound, r.upperBound)
+            usable = hi > lo ? lo...hi : nil
+        }
+        var refusal: String?
+        let codes = Set(positions.flatMap { $0.quality.issues.filter { $0.severity == .fail }.map(\.code) })
+        if codes.contains(.clipping) {
+            refusal = "the recording clipped. Lower the level or the input gain and measure again."
+        } else if codes.contains(.sweepNotFound) {
+            refusal = "the sweep wasn't found in the recording. Check the input channel and that the speaker played."
+        } else if let u = usable {
+            if log2(u.upperBound / u.lowerBound) < 2 {
+                refusal = "only \(Fmt.range(u)) is above the noise. Reduce background noise or raise the level."
+            }
+        } else {
+            refusal = "no part of the response is clearly above the background noise."
+        }
+        return MeasurementOutcome(response: response, positions: positions, verdict: verdict, usableRange: usable,
+                                  refusalReason: refusal, sampleRate: sampleRate)
+    }
+
+    /// Plain-language explanation of a measurement outcome.
+    static func describe(_ o: MeasurementOutcome) -> [String] {
+        var out: [String] = []
+        if let u = o.usableRange { out.append("Trustworthy from \(Fmt.range(u)).") }
+        let unreliable = Set(o.positions.flatMap(\.quality.unreliableBands)).sorted()
+        if !unreliable.isEmpty {
+            out.append("Too noisy around " + unreliable.map(Fmt.hz).joined(separator: ", ") + " — the correction leaves those alone.")
+        }
+        if let rec = o.positions.compactMap(\.quality.recommendation).first {
+            var s = "To clean up \(rec.bands.map(Fmt.hz).joined(separator: ", ")): "
+            if rec.suggestedRepeats > 1 {
+                s += "use \(rec.suggestedRepeats) repeats of a \(Int(rec.suggestedDuration.rounded())) s sweep"
+            } else {
+                s += "use a \(Int(rec.suggestedDuration.rounded())) s sweep"
+            }
+            if rec.levelIncreaseDB > 0.5 { s += ", or play \(Fmt.db(rec.levelIncreaseDB, decimals: 0)) louder" }
+            s += "."
+            if !rec.unreachableBands.isEmpty {
+                s += " \(rec.unreachableBands.map(Fmt.hz).joined(separator: ", ")) can't be reached this way (speaker or noise limit)."
+            }
+            out.append(s)
+        }
+        if let hum = o.positions.compactMap(\.quality.mainsHum).first {
+            out.append("Mains hum at \(Fmt.hz(hum.fundamental)) in the background (a ground loop or a nearby power supply).")
+        }
+        if let tone = o.positions.compactMap(\.quality.tonalNoise).first {
+            if let f = tone.seriesFundamental {
+                out.append("A steady tone at \(Fmt.hz(f)) and its harmonics is in the background — likely a fan, pump or air-conditioning. Switch it off if you can.")
+            } else if let t = tone.tones.first {
+                out.append("A steady tone near \(Fmt.hz(t.frequency)) is in the background noise.")
+            }
+        }
+        if o.positions.contains(where: { !$0.cleanIO }) {
+            out.append("The audio interface reported a dropout during the sweep; consider measuring again.")
+        }
+        if let d = o.positions.compactMap(\.acousticDelaySamples).first, o.sampleRate > 0 {
+            let ms = Double(d) / o.sampleRate * 1000
+            out.append(String(format: "Microphone is %.2f ms (≈ %.2f m) from the speaker, measured against the loopback.", ms, ms / 1000 * 343))
+        }
+        if o.positions.count > 1 { out.append("Average of \(o.positions.count) microphone positions.") }
+        return out
+    }
+
+    /// The fit configuration for the user's options. With `clampToUsable` the band is limited to the
+    /// measurement's trustworthy range (docs/conformance.md D3).
+    public static func fitConfig(preset: FitPreset, maxFilters: Int, maxBoostDB: Double, sampleRate: Double,
+                                 usableRange: ClosedRange<Double>?, clampToUsable: Bool) -> FitConfig {
+        var c = preset.base
+        c.maxFilters = maxFilters
+        c.maxBoostDB = maxBoostDB
+        if let t = c.maxTotalBoostDB { c.maxTotalBoostDB = min(t, max(maxBoostDB * 2, 0)) }
+        c.sampleRate = sampleRate
+        if c.fmax > sampleRate / 2 * 0.95 { c.fmax = sampleRate / 2 * 0.95 }
+        if clampToUsable { c = clampBand(c, to: usableRange) }
+        return c
+    }
+
+    /// Clamps `fmin/fmax` to `usable` (no-op when nil or when the overlap would be empty).
+    public static func clampBand(_ config: FitConfig, to usable: ClosedRange<Double>?) -> FitConfig {
+        guard let u = usable else { return config }
+        var c = config
+        let lo = max(c.fmin, u.lowerBound), hi = min(c.fmax, u.upperBound)
+        guard hi > lo * 1.1 else { return config }
+        c.fmin = lo; c.fmax = hi
+        return c
+    }
+
+    /// The verification excitation: the sweep with the profile's filters applied (same DSP as the
+    /// engine), *without* the preamp, renormalised to the sweep's original peak — i.e. the corrected
+    /// signal played |preamp| louder than the engine would, so verification keeps the measurement's
+    /// SNR (docs/conformance.md D3) while never exceeding the checked level.
+    public static func correctedPlayback(_ sweep: LogSweep, eq: EQSettings) -> [Float] {
+        var buf = [sweep.playback]
+        let proc = BiquadProcessor(channelCount: 1, filters: eq.filters, preampDB: 0, sampleRate: sweep.sampleRate)
+        proc.process(&buf)
+        let originalPeak = sweep.playback.reduce(Float(0)) { max($0, abs($1)) }
+        let peak = buf[0].reduce(Float(0)) { max($0, abs($1)) }
+        guard peak > 0, originalPeak > 0 else { return buf[0] }
+        let g = originalPeak / peak
+        return buf[0].map { $0 * g }
+    }
+
+    /// Compares a verification response with the target over `band` (1/6-octave smoothing, target
+    /// level-aligned over 200 Hz–2 kHz ∩ band), per octave.
+    public static func verify(response: FrequencyResponse, target: TargetCurve, band: ClosedRange<Double>,
+                              predicted: FrequencyResponse?, toleranceDB: Double, quality: QualityVerdict) -> VerificationOutcome {
+        let smoothed = response.smoothed(.fractionalOctave(6))
+        let t = target.response(on: smoothed.frequencies)
+        var aLo = max(200, band.lowerBound), aHi = min(2000, band.upperBound)
+        if aHi <= aLo * 1.01 { aLo = band.lowerBound; aHi = band.upperBound }
+        let offset = (smoothed.meanLevel(in: aLo...aHi) ?? 0) - (t.meanLevel(in: aLo...aHi) ?? 0)
+        let aligned = t.offset(by: offset)
+        let stats = ErrorStats.compute(response: smoothed, target: aligned, band: band)
+        let bands = stats.octaveBands.map {
+            VerificationOutcome.Band(centerFrequency: $0.centerFrequency, maxAbsDB: $0.maxAbsDB, rmsDB: $0.rmsDB,
+                                     pass: $0.maxAbsDB <= toleranceDB)
+        }
+        var predRMS: Double?
+        if let p = predicted?.smoothed(.fractionalOctave(6)) {
+            let po = (smoothed.meanLevel(in: aLo...aHi) ?? 0) - (p.meanLevel(in: aLo...aHi) ?? 0)
+            predRMS = smoothed.deviation(from: p.offset(by: po), in: band)?.rms
+        }
+        return VerificationOutcome(response: response, band: band, toleranceDB: toleranceDB, bands: bands,
+                                   rmsDB: stats.rmsDB, maxAbsDB: stats.maxAbsDB, maxAbsFrequency: stats.maxAbsFrequency,
+                                   predictionRMSDB: predRMS, quality: quality)
+    }
+}

@@ -1,0 +1,46 @@
+import Foundation
+import MPProfile
+
+/// Every external dependency of the app in one value, so tests can swap all of them.
+public struct AppEnvironment: @unchecked Sendable {
+    public var paths: AppPaths
+    public var flags: AppLaunchFlags
+    public var engine: EngineControlling
+    public var devices: AudioDeviceProviding
+    public var audio: MeasurementAudioRunning
+    public var permissions: PermissionProviding
+    public var trash: FileTrashing
+    public var loginItem: LoginItemControlling
+    public var urlOpener: URLOpening
+    /// Network seam of the AutoEq catalog.
+    public var autoEqTransport: AutoEqTransport
+    public var now: @Sendable () -> Date
+
+    public init(paths: AppPaths, flags: AppLaunchFlags, engine: EngineControlling, devices: AudioDeviceProviding,
+                audio: MeasurementAudioRunning, permissions: PermissionProviding, trash: FileTrashing,
+                loginItem: LoginItemControlling, urlOpener: URLOpening, autoEqTransport: AutoEqTransport,
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.paths = paths; self.flags = flags; self.engine = engine; self.devices = devices; self.audio = audio
+        self.permissions = permissions; self.trash = trash; self.loginItem = loginItem; self.urlOpener = urlOpener
+        self.autoEqTransport = autoEqTransport; self.now = now
+    }
+
+    public var safeMode: Bool { flags.safeMode }
+
+    /// The production environment. In safe mode (`MP_APP_SAFE_MODE=1`) the engine, audio runner and
+    /// permission requests are replaced by inert versions *here*, so no code path can reach them.
+    public static func live(environment env: [String: String] = ProcessInfo.processInfo.environment) -> AppEnvironment {
+        let flags = AppLaunchFlags.from(environment: env)
+        let paths = AppPaths.live(environment: env)
+        return AppEnvironment(
+            paths: paths, flags: flags,
+            engine: flags.safeMode ? InertEngine() : LiveCorrectionEngine(),
+            devices: LiveDeviceProvider(),
+            audio: flags.safeMode ? RefusingAudioRunner() : LiveAudioRunner(),
+            permissions: flags.safeMode ? NonPromptingPermissions() : LivePermissions(),
+            trash: SystemTrash(),
+            loginItem: LoginItemController(allowRegistration: flags.allowLoginItemRegistration && !flags.safeMode),
+            urlOpener: WorkspaceURLOpener(),
+            autoEqTransport: URLSessionAutoEqTransport())
+    }
+}

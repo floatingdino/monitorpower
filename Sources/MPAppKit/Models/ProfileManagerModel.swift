@@ -1,0 +1,319 @@
+import Foundation
+import MPCore
+import MPCurves
+import MPProfile
+import Observation
+
+/// State of the "More" window: profiles (list, rename, duplicate, delete, manual PEQ editing with
+/// live audition), assignments, import/export, targets, mic calibrations, settings and diagnostics.
+@MainActor
+@Observable
+public final class ProfileManagerModel {
+    @ObservationIgnored public let app: AppModel
+    @ObservationIgnored private var auditionTask: Task<Void, Never>?
+
+    public var selectedProfileID: UUID? { didSet { if selectedProfileID != oldValue { loadDraft() } } }
+    /// Editable copy of the selected profile.
+    public private(set) var draft: Profile?
+    public private(set) var isDirty = false
+    public private(set) var auditioning = false
+    public var error: UserFacingError?
+    public private(set) var notice: String?
+    public private(set) var loginItemMessage: String?
+
+    public init(app: AppModel) {
+        self.app = app
+        selectedProfileID = app.activeProfile?.profile?.id ?? app.profiles.first?.id
+        loadDraft()
+    }
+
+    // MARK: Profiles
+
+    private func loadDraft() {
+        endAudition()
+        draft = app.profile(id: selectedProfileID)
+        isDirty = false
+    }
+
+    public func rename(_ id: UUID, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        perform("Couldn't rename") {
+            try app.store.rename(id: id, to: n)
+            app.reloadStoreState()
+            if id == selectedProfileID { draft?.name = n }
+        }
+    }
+
+    @discardableResult
+    public func duplicate(_ id: UUID) -> Profile? {
+        var copy: Profile?
+        perform("Couldn't duplicate") {
+            copy = try app.store.duplicate(id: id)
+            app.reloadStoreState()
+            selectedProfileID = copy?.id
+        }
+        return copy
+    }
+
+    /// Moves the profile to the Trash (recoverable) and removes its assignments.
+    public func delete(_ id: UUID) {
+        perform("Couldn't delete") {
+            try app.deleteProfile(id: id)
+            if selectedProfileID == id { selectedProfileID = app.profiles.first?.id }
+            notice = "Moved to the Trash."
+        }
+    }
+
+    public func newEmptyProfile() {
+        perform("Couldn't create a profile") {
+            let p = try app.save(Profile(name: "New profile", kind: .other, source: .manual))
+            selectedProfileID = p.id
+        }
+    }
+
+    // MARK: PEQ editing
+
+    public func updateDraft(_ body: (inout Profile) -> Void) {
+        guard var d = draft else { return }
+        body(&d)
+        guard d != draft else { return }
+        draft = d
+        isDirty = true
+        scheduleAudition()
+    }
+
+    public func setFilter(_ index: Int, _ filter: PEQFilter) {
+        updateDraft { p in
+            guard p.filters.indices.contains(index) else { return }
+            p.filters[index] = Self.sanitized(filter)
+        }
+    }
+
+    public func addFilter() {
+        updateDraft { $0.filters.append(PEQFilter(kind: .peaking, frequency: 1000, gainDB: 0, q: 1)) }
+    }
+
+    public func removeFilter(_ index: Int) {
+        updateDraft { p in if p.filters.indices.contains(index) { p.filters.remove(at: index) } }
+    }
+
+    public func setPreamp(_ db: Double) { updateDraft { $0.preampDB = max(-30, min(6, db)) } }
+
+    static func sanitized(_ f: PEQFilter) -> PEQFilter {
+        var f = f
+        f.frequency = max(10, min(23_000, f.frequency.isFinite ? f.frequency : 1000))
+        f.gainDB = max(-30, min(20, f.gainDB.isFinite ? f.gainDB : 0))
+        f.q = max(0.1, min(30, f.q.isFinite ? f.q : 1))
+        return f
+    }
+
+    public func saveDraft() {
+        guard var d = draft else { return }
+        if !d.isStereoLinked { d.channelOverrides = nil }
+        perform("Couldn't save") {
+            draft = try app.save(d)
+            isDirty = false
+            endAudition()
+        }
+    }
+
+    public func revertDraft() { loadDraft() }
+
+    /// Max gain of the draft's cascade + preamp: positive values can clip (the engine's limiter catches it).
+    public var draftHeadroomDB: Double? {
+        guard let d = draft else { return nil }
+        let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
+        return d.response(on: grid).magnitudeDB.max()
+    }
+
+    public var draftPlot: PlotModel? {
+        guard let d = draft else { return nil }
+        return AppModel.plot(for: d)
+    }
+
+    public var draftCorrectionPlot: PlotModel? {
+        guard let d = draft else { return nil }
+        let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
+        return .correctionOnly(d.response(on: grid))
+    }
+
+    // MARK: Audition
+
+    public var canAudition: Bool { app.engineStatus.isRunning }
+
+    public func setAudition(_ on: Bool) {
+        if on {
+            guard canAudition else {
+                error = UserFacingError(title: "Turn correction on first", message: "Live audition plays your edits through the running correction.")
+                return
+            }
+            auditioning = true
+            pushAudition()
+        } else {
+            endAudition()
+        }
+    }
+
+    private func scheduleAudition() {
+        guard auditioning else { return }
+        auditionTask?.cancel()
+        auditionTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled else { return }
+            self?.pushAudition()
+        }
+    }
+
+    private func pushAudition() {
+        guard auditioning, let d = draft else { return }
+        do { try app.environment.engine.audition(d.stereoEQ, profileID: d.id) } catch {
+            self.error = ErrorMapper.map(error, context: "Audition")
+        }
+    }
+
+    private func endAudition() {
+        auditionTask?.cancel()
+        if auditioning {
+            auditioning = false
+            app.environment.engine.endAudition()
+        }
+    }
+
+    // MARK: Import / export
+
+    @discardableResult
+    public func importProfile(from url: URL) -> Profile? {
+        var saved: Profile?
+        perform("Couldn't import \(url.lastPathComponent)") {
+            let imported = try ProfileIO.importProfile(from: url)
+            saved = try app.save(imported.profile)
+            selectedProfileID = saved?.id
+            notice = imported.warnings.isEmpty ? "Imported “\(imported.profile.name)”."
+                : "Imported with notes: " + imported.warnings.prefix(3).joined(separator: "; ")
+        }
+        return saved
+    }
+
+    public func export(_ id: UUID, as format: ExportFormat, to url: URL) {
+        guard let p = app.profile(id: id) else { return }
+        perform("Couldn't export") {
+            try ProfileIO.export(p, as: format, to: url, sampleRate: app.engineStatus.sampleRate > 0 ? app.engineStatus.sampleRate : 48_000)
+            notice = "Exported to \(url.lastPathComponent)."
+        }
+    }
+
+    // MARK: Assignments
+
+    public func setDefaultProfile(_ id: UUID?) { app.updateAssignments { $0.defaultProfileID = id } }
+    public func setGlobalBypass(_ on: Bool) { app.updateAssignments { $0.globalBypass = on } }
+    public func setProfile(_ id: UUID?, for match: DeviceMatch) { app.updateAssignments { $0.assign(id, to: match) } }
+    public func setBypass(_ on: Bool, for match: DeviceMatch) { app.updateAssignments { $0.setBypassed(on, for: match) } }
+    public func removeAssignment(_ match: DeviceMatch) { app.updateAssignments { $0.removeAssignment(for: match) } }
+
+    /// Adds a rule for an output (no profile yet, i.e. "no correction" until one is picked).
+    public func addAssignment(for output: OutputIdentity, dataSourceOnly: Bool) {
+        let m = output.match(dataSourceOnly: dataSourceOnly && output.dataSource != nil)
+        app.updateAssignments { t in
+            if !t.assignments.contains(where: { $0.match == m }) { t.assign(nil, to: m) }
+        }
+    }
+
+    // MARK: Targets & mic calibrations
+
+    public func importTarget(from url: URL) {
+        perform("Couldn't import the target") {
+            let t = try app.targets.importTarget(from: url)
+            notice = "Imported target “\(t.displayName)”."
+            app.reloadStoreState()
+        }
+    }
+
+    public func removeTarget(_ id: String) {
+        perform("Couldn't remove the target") { try app.targets.remove(id: id, trash: app.environment.trash); app.reloadStoreState() }
+    }
+
+    public func importMicCal(from url: URL) {
+        perform("Couldn't read the calibration file") {
+            let e = try app.micCals.importFile(url)
+            notice = "Imported calibration “\(e.displayName)”."
+            app.reloadStoreState()
+        }
+    }
+
+    public func removeMicCal(_ id: String) {
+        perform("Couldn't remove the calibration") {
+            try app.micCals.remove(id: id, trash: app.environment.trash)
+            app.settings.update { s in s.micCalibrationByInputUID = s.micCalibrationByInputUID.filter { $0.value != id } }
+            app.reloadStoreState()
+        }
+    }
+
+    /// Input device names that use a calibration file.
+    public func inputs(using calID: String) -> [String] {
+        let names = Dictionary(app.environment.devices.devices().map { ($0.uid, $0.name) }, uniquingKeysWith: { a, _ in a })
+        return app.settings.settings.micCalibrationByInputUID.filter { $0.value == calID }.map { names[$0.key] ?? $0.key }.sorted()
+    }
+
+    // MARK: Settings
+
+    public var launchAtLogin: Bool { app.settings.settings.launchAtLogin }
+
+    public func setLaunchAtLogin(_ on: Bool) {
+        do {
+            let outcome = try app.environment.loginItem.setEnabled(on)
+            app.settings.update { $0.launchAtLogin = on }
+            switch outcome {
+            case .registered: loginItemMessage = "MonitorPower opens at login."
+            case .unregistered: loginItemMessage = on ? "Couldn't register the login item." : "Won't open at login."
+            case .requiresApproval: loginItemMessage = "Approve MonitorPower in System Settings → General → Login Items."
+            case .deferred(let reason): loginItemMessage = reason
+            }
+        } catch {
+            self.error = ErrorMapper.map(error, context: "Launch at login")
+        }
+    }
+
+    /// JSON diagnostics: versions, engine status, devices, permissions, counts. No profile contents,
+    /// no file paths outside the app's own folder names.
+    public func diagnosticsReport() -> Data {
+        let s = app.engineStatus
+        var d: [String: Any] = [:]
+        d["app"] = ["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev",
+                    "os": ProcessInfo.processInfo.operatingSystemVersionString,
+                    "safeMode": app.safeMode]
+        d["engine"] = ["phase": "\(s.phase)", "output": s.output?.displayName ?? "none", "sampleRate": s.sampleRate,
+                       "bufferFrames": s.bufferFrames ?? -1, "addedLatencyFrames": s.addedLatencyFrames ?? -1,
+                       "callbackLoad": s.callbackLoad, "limitedFrames": s.limitedFrames, "restarts": s.restarts,
+                       "cycles": s.cycles, "bypassed": s.bypassed, "lastRebuildReason": s.lastRebuildReason ?? "",
+                       "enabledByUser": app.engineEnabled]
+        d["permissions"] = ["microphone": app.environment.permissions.microphone().rawValue,
+                            "systemAudioRecording(diagnostic)": app.environment.permissions.systemAudioRecording().rawValue]
+        d["devices"] = app.environment.devices.devices().map {
+            ["name": $0.name, "uid": $0.uid, "transport": $0.transport, "in": $0.inputChannels, "out": $0.outputChannels,
+             "rate": $0.sampleRate, "dataSource": $0.outputDataSource ?? "", "defaultOutput": $0.isDefaultOutput] as [String: Any]
+        }
+        d["profiles"] = ["count": app.profiles.count, "assignments": app.assignments.assignments.count,
+                         "hasDefault": app.assignments.defaultProfileID != nil, "globalBypass": app.assignments.globalBypass]
+        d["targets"] = ["builtIn": app.targets.builtInIDs.count, "custom": app.targets.custom.count]
+        d["micCalibrations"] = app.micCals.entries.count
+        d["issues"] = app.profileIssues
+        d["active"] = ["output": app.currentOutput?.displayName ?? "none", "profile": app.activeProfile?.profile?.name ?? "none",
+                       "reason": app.activeProfile?.reason ?? ""]
+        return (try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8)
+    }
+
+    public func exportDiagnostics(to url: URL) {
+        perform("Couldn't write diagnostics") {
+            try diagnosticsReport().write(to: url, options: .atomic)
+            notice = "Diagnostics saved."
+        }
+    }
+
+    // MARK: Helpers
+
+    private func perform(_ context: String, _ body: () throws -> Void) {
+        do { try body(); error = nil } catch { self.error = ErrorMapper.map(error, context: context) }
+    }
+}

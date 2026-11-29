@@ -78,7 +78,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 |---|---|---|---|---|
 | T12 | done (offline); live path unverified until System Audio Recording is allowed | T01,T05,T09 | `Sources/MPEngine`, `Tests/MPEngineTests` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
 | T13 | folded into T14 (ProfileResolver + follow-default already implement it) | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
-| T14 | doing | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
+| T14 | done (logic tested; UI never seen by anyone — needs the user's eyes) | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
 | T15 | done | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
 | T16 | todo | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
 | T17 | todo | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
@@ -189,7 +189,7 @@ See the coordinator's first report. Track answers here:
 - T11: `mpcal` complete incl. `profile autoeq search|import`; exit codes 0/1/3 (audio safety)/4 (verify fail)/64.
 - T18: driver = two loopback pairs (visible "MonitorPower Mic" input + hidden feed; visible "MonitorPower Output" + hidden return), UIDs `com.monitorpower.device.{mic,mic.feed,output,output.return}`, libASPL v3.1.2 vendored (MIT). Ad-hoc signing believed sufficient locally (existing ad-hoc HAL plug-ins load on this Mac). App must restore previous default input on quit/crash and mirror Output volume/mute.
 
-### T20 — library friction cleanup (doing; owner: one agent, touches MPCore/MPMeasure/MPCurves/MPFit/MPProfile/MPAudio/mpcal/mpprobe sequentially)
+### T20 — library friction cleanup (done; owner: one agent, touches MPCore/MPMeasure/MPCurves/MPFit/MPProfile/MPAudio/mpcal/mpprobe sequentially)
 
 - MPFit: merge near-duplicate filters pinned at transition limits (three −3 dB Q0.5 at ~14 kHz on the real recording).
 - MPProfile: `delete` → trashItem; first-class attribution field; REW export per channel; AutoEq single-call name→entry helper, `fetchProfile` should keep warnings.
@@ -217,5 +217,12 @@ See the coordinator's first report. Track answers here:
 
 - MPHost: AU catalogue, slots/chains (state in `Profile.pluginChain` key `au.chain.<role>`), `AudioInsert` seam, `PassthroughEngine`, `Sidetone` with loudspeaker policy and auto-mute. 42 tests, verified on Wing/X32 simulators with Apple AUs only. Passthrough 5.3 ms at 128 frames on the virtual loop.
 - Unverified: real hardware/headphones, AUv3, third-party plugin editors, Mic Feed as aggregate sub-device (driver not installed), real unplug/rate changes. Ducking is a stub.
-- T22 (todo, after T20/T14 report): integration — MPEngine `RenderInsert` + `CorrectionEngine.setInserts(pre:post:)` + latency field (spec in docs/host.md); MPAudio public aggregate/duplex helper so `HostHAL.swift` can go, `VirtualDevice` constants replace `MonitorPowerDeviceUID`; drop MPEngine `DescribedTapBackend`; app UI for effects chain, sidetone, processed-mic toggle.
+- T22 (doing): integration — MPEngine `RenderInsert` + `CorrectionEngine.setInserts(pre:post:)` + latency field (spec in docs/host.md); MPAudio public aggregate/duplex helper so `HostHAL.swift` can go, `VirtualDevice` constants replace `MonitorPowerDeviceUID`; drop MPEngine `DescribedTapBackend`; app UI for effects chain, sidetone, processed-mic toggle.
 - Safety note: on the Scarlett, monitors and headphones share outputs 1–2, so sidetone there can only be made safe by the user (policy asks for confirmation).
+
+## T14 / T20 outcomes (docs/app.md)
+
+- App: `dist/MonitorPower.app` via `scripts/bundle.sh [--release] [--sign <identity>]` (ad-hoc default). Safe mode `MP_APP_SAFE_MODE=1` (inert engine, no playback, no prompts); `MP_APP_SUPPORT_DIR` relocates data. 59 view-model tests. Nothing visual has been verified.
+- Ad-hoc signature changes on every rebuild → TCC grants (mic, system audio) may reset per build; Developer ID signing would stabilise this (user decision pending).
+- T20: WAV "truncation" was AVAudioFile.read stopping on 1024-frame boundaries; now native RIFF I/O. New default gate lowers reported effective SNR ~2 dB; real mic recording still warn, usable from 70 Hz.
+- T22 scope (integration, one agent): MPCurves resource accessor that works inside a signed .app; MPEngine `RenderInsert`/`setInserts`, output level in `Status`, public `Status` init, drop `DescribedTapBackend` for the new `SystemAudioTap` options, rely on first-cycle watchdog (release builds report permission unknown); MPAudio input level metering + public aggregate/duplex helper; MPHost adopt `MonitorPowerVirtualDevice`, delete `HostHAL.swift` duplicate; MPAppKit adopt T20 APIs (store trash, attribution, Codable report), Effects section (chain editor pre/post EQ), Sidetone toggle, processed-mic toggle (only when driver installed), continuous input meter in the wizard.

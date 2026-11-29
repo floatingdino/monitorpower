@@ -63,6 +63,19 @@ public struct ResponseFileParseError: Error, Equatable, Sendable, LocalizedError
     public var errorDescription: String? { description }
 }
 
+/// Why a parsed file cannot be used as a measurement.
+public enum MeasurementImportError: Error, Equatable, Sendable, LocalizedError {
+    /// The file is a microphone calibration file (load it with `MicCalibration` instead).
+    case calibrationFile(ResponseFileFormat)
+
+    public var errorDescription: String? {
+        switch self {
+        case .calibrationFile(let f):
+            "this is a \(f.rawValue) microphone calibration file, not a measurement; use it as mic calibration"
+        }
+    }
+}
+
 /// Result of parsing a response table file.
 public struct ParsedResponseTable: Equatable, Sendable {
     /// Parsed data, sorted by ascending frequency. Phase is present only if every row had it.
@@ -185,6 +198,39 @@ public enum ResponseFileParser {
     /// Reads and parses a file (UTF-8, falling back to UTF-16 with BOM, then Latin-1).
     public static func parse(contentsOf url: URL) throws -> ParsedResponseTable {
         try parse(readText(url))
+    }
+
+    // MARK: - Measurements
+
+    /// Parses a response file (REW text export, AutoEq CSV, generic table) straight into a
+    /// `FrequencyResponse` to use as a *measurement* (e.g. for fitting or verification).
+    ///
+    /// AutoEq CSVs use their `raw` column; REW exports their SPL column and, when every row has
+    /// one, the phase column. Mic calibration files (miniDSP / Dayton headers) are rejected with
+    /// `MeasurementImportError.calibrationFile`: they describe a microphone, not a speaker.
+    /// - Parameter includePhase: keep the phase column when present (default true).
+    /// - Throws: ``ResponseFileParseError`` (with line numbers) for malformed input,
+    ///   ``MeasurementImportError`` for calibration files.
+    public static func measurement(_ text: String, includePhase: Bool = true) throws -> FrequencyResponse {
+        try importedMeasurement(text, includePhase: includePhase).response
+    }
+
+    /// File variant of ``measurement(_:includePhase:)`` (UTF-8 / UTF-16 / Latin-1).
+    public static func measurement(contentsOf url: URL, includePhase: Bool = true) throws -> FrequencyResponse {
+        try measurement(readText(url), includePhase: includePhase)
+    }
+
+    /// Like ``measurement(_:includePhase:)`` but also returns the detected format and header.
+    public static func importedMeasurement(_ text: String, includePhase: Bool = true) throws -> ParsedResponseTable {
+        var table = try parse(text)
+        if table.format == .miniDSP || table.format == .dayton {
+            throw MeasurementImportError.calibrationFile(table.format)
+        }
+        if !includePhase, table.response.phaseDeg != nil {
+            table.response = FrequencyResponse(frequencies: table.response.frequencies,
+                                               magnitudeDB: table.response.magnitudeDB)
+        }
+        return table
     }
 
     // MARK: - Internals

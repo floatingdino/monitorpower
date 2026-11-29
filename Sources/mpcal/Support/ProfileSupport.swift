@@ -57,6 +57,17 @@ enum ProfileSupport {
         throw CLIError.notFound("No profile named or with id \"\(ref)\" (see `mpcal profile list`)")
     }
 
+    /// A stored profile (name / id / id prefix) or, when `ref` is an existing file, a `.mpprofile` file.
+    static func resolveOrLoad(_ ref: String, in store: ProfileStore) throws -> Profile {
+        let path = (ref as NSString).expandingTildeInPath
+        if FileManager.default.fileExists(atPath: path) {
+            do { return try NativeProfileCodec.read(from: URL(fileURLWithPath: path)) } catch {
+                throw CLIError.failure("Cannot read profile file \(ref): \(error.localizedDescription)", code: "parse-error")
+            }
+        }
+        return try resolve(ref, in: store)
+    }
+
     /// Writes `profile` in `format` to `url`. Returns warnings (e.g. channels a format cannot hold).
     @discardableResult
     static func export(_ profile: Profile, format: ExportFormat, to url: URL, sampleRate: Double = 48_000,
@@ -67,9 +78,12 @@ enum ProfileSupport {
             case .eqapo:
                 try EqualizerAPOCodec.export(profile, includeHeader: true).write(to: url, atomically: true, encoding: .utf8)
             case .rew:
-                if !profile.isStereoLinked { warnings.append("REW filter text holds one channel; wrote the left channel only") }
-                try REWFilterCodec.export(profile.eq(for: .left), title: profile.name, notes: profile.notes)
-                    .write(to: url, atomically: true, encoding: .utf8)
+                // REW text has no channel concept: per-channel profiles get one file per channel.
+                let urls = try REWFilterCodec.writePerChannel(profile, to: url)
+                if urls.count > 1 {
+                    warnings.append("REW filter text holds one channel; wrote "
+                                    + urls.map(\.lastPathComponent).joined(separator: " and ") + " (left, right)")
+                }
             case .camilladsp:
                 try CamillaDSPCodec.export(profile).write(to: url, atomically: true, encoding: .utf8)
             case .mpprofile:

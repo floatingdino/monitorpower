@@ -8,7 +8,7 @@ final class ProfileStoreTests: XCTestCase {
 
     override func setUpWithError() throws {
         dir = try makeTempDir()
-        store = ProfileStore(directory: dir)
+        store = ProfileStore(directory: dir, trash: testTrash)
     }
 
     override func tearDownWithError() throws {
@@ -30,7 +30,7 @@ final class ProfileStoreTests: XCTestCase {
 
     func testSaveLoadListDelete() throws {
         let fixed = Date(timeIntervalSince1970: 1_800_000_000)
-        store = ProfileStore(directory: dir, now: { fixed })
+        store = ProfileStore(directory: dir, now: { fixed }, trash: testTrash)
         let a = try store.save(sampleProfile(name: "B speakers"))
         XCTAssertEqual(a.modifiedAt, fixed)
         let b = try store.save(sampleProfile(name: "a phones"))
@@ -86,7 +86,7 @@ final class ProfileStoreTests: XCTestCase {
             t.assign(p.id, to: .uid("BuiltIn", dataSource: "Headphones"))
             t.defaultProfileID = p.id
         }
-        let fresh = ProfileStore(directory: dir)
+        let fresh = ProfileStore(directory: dir, trash: testTrash)
         XCTAssertEqual(fresh.loadAssignments().table.resolveProfileID(uid: "BuiltIn", name: nil, dataSource: "Headphones"), p.id)
         XCTAssertEqual(fresh.resolveProfile(uid: "BuiltIn", name: nil, dataSource: "Headphones")?.id, p.id)
         try store.delete(id: p.id)
@@ -123,7 +123,7 @@ final class ProfileStoreTests: XCTestCase {
             }
         }
         // A second store instance (separate lock, like another process) writing at the same time.
-        let other = ProfileStore(directory: dir)
+        let other = ProfileStore(directory: dir, trash: testTrash)
         DispatchQueue.concurrentPerform(iterations: 40) { i in
             var p = shared; p.notes = "other \(i)"
             _ = try? (i % 2 == 0 ? s : other).save(p)

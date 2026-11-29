@@ -58,13 +58,27 @@ public final class ProfileStore: @unchecked Sendable {
     private let observerLock = NSLock()
     private var observers: [UUID: @Sendable (ProfileStoreChange) -> Void] = [:]
     private let now: @Sendable () -> Date
+    private let trash: TrashHandler
+
+    /// Moves a file somewhere recoverable (the user's Trash by default).
+    public typealias TrashHandler = @Sendable (URL) throws -> Void
+
+    /// `FileManager.trashItem` — the default for `delete`. Tests must inject their own handler so
+    /// they never touch the user's Trash.
+    public static let systemTrash: TrashHandler = { url in
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
 
     /// - Parameters:
     ///   - directory: root directory (default `defaultDirectory`). Tests must pass a temp directory.
     ///   - now: clock used for `modifiedAt`/`createdAt` stamps (injectable for tests).
-    public init(directory: URL = ProfileStore.defaultDirectory, now: @escaping @Sendable () -> Date = { Date() }) {
+    ///   - trash: how `delete` disposes of a profile file unless `permanently` is set (default:
+    ///     the user's Trash via `FileManager.trashItem`). Tests must inject a closure.
+    public init(directory: URL = ProfileStore.defaultDirectory, now: @escaping @Sendable () -> Date = { Date() },
+                trash: @escaping TrashHandler = ProfileStore.systemTrash) {
         self.directory = directory
         self.now = now
+        self.trash = trash
     }
 
     // MARK: Observation
@@ -158,14 +172,18 @@ public final class ProfileStore: @unchecked Sendable {
         return p
     }
 
-    /// Deletes a profile's file (permanently). When `removeAssignments` is true, references to it in
-    /// the assignments file are removed too. Throws `profileNotFound` if absent.
-    public func delete(id: UUID, removeAssignments: Bool = true) throws {
+    /// Deletes a profile's file: moved to the Trash (recoverable) via the store's trash handler,
+    /// or removed for good when `permanently` is true. When `removeAssignments` is true, references
+    /// to it in the assignments file are removed too. Throws `profileNotFound` if absent, or the
+    /// handler's error (nothing else changes then).
+    ///
+    /// Changed in T20: this used to remove the file permanently.
+    public func delete(id: UUID, removeAssignments: Bool = true, permanently: Bool = false) throws {
         var assignmentsChanged = false
         try locked {
             let u = url(for: id)
             guard FileManager.default.fileExists(atPath: u.path) else { throw ProfileStoreError.profileNotFound(id) }
-            try FileManager.default.removeItem(at: u)
+            if permanently { try FileManager.default.removeItem(at: u) } else { try trash(u) }
             if removeAssignments {
                 let (table, _) = loadAssignments()
                 var t = table

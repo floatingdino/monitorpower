@@ -241,6 +241,23 @@ public struct PlayRecordResult: Sendable {
     public var reportedRoundTripFrames: Int { outputLatency.total + inputLatency.total }
     /// True if the run had no overloads and no discontinuities.
     public var isClean: Bool { overloadCount == 0 && discontinuityCount == 0 }
+
+    /// Memberwise initialiser (T20), e.g. for fakes in hardware-free tests.
+    public init(recording: [[Float]], sampleRate: Double, signalFrames: Int, appliedGainDB: Double = 0,
+                outputLatency: AudioDevice.Latency = AudioDevice.Latency(device: 0, safetyOffset: 0, stream: 0, bufferFrames: 0),
+                inputLatency: AudioDevice.Latency = AudioDevice.Latency(device: 0, safetyOffset: 0, stream: 0, bufferFrames: 0),
+                usedPrivateAggregate: Bool = false, overloadCount: Int = 0, discontinuityCount: Int = 0, ioCycles: Int = 0) {
+        self.recording = recording
+        self.sampleRate = sampleRate
+        self.signalFrames = signalFrames
+        self.appliedGainDB = appliedGainDB
+        self.outputLatency = outputLatency
+        self.inputLatency = inputLatency
+        self.usedPrivateAggregate = usedPrivateAggregate
+        self.overloadCount = overloadCount
+        self.discontinuityCount = discontinuityCount
+        self.ioCycles = ioCycles
+    }
 }
 
 // MARK: - Realtime state

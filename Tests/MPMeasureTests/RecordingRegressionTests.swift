@@ -117,4 +117,56 @@ final class RecordingRegressionTests: XCTestCase {
         XCTAssertNil(q.mainsHum, q.reasons.joined(separator: "; "))
         XCTAssertEqual(try XCTUnwrap(q.tonalNoise?.seriesFundamental), 27.06, accuracy: 0.3)
     }
+
+    /// T20: the loopback channel as timing reference gives the acoustic delay directly (≈ 60
+    /// samples ≈ 0.43 m on the first capture), independent of the 67 unreported samples of device
+    /// latency, and leaves the mic response unchanged.
+    func testLoopbackTimingReferenceOnRealCapture() throws {
+        for c in try captures() {
+            let audio = try WAV.read(url: c.recording)
+            guard audio.channels.count > 1 else { continue }
+            let s = LogSweep(config: c.config)
+            let plain = try MeasurementAnalyzer.analyze(recording: audio.channels[1], sweep: s)
+            let r = try MeasurementAnalyzer.analyze(recording: audio.channels[1], timingReference: audio.channels[0], sweep: s)
+            let t = try XCTUnwrap(r.timingReference)
+            let ctx = c.recording.lastPathComponent
+            XCTAssertEqual(t.acousticDelaySamples, plain.fractionalLatencySamples - t.latencySamples, accuracy: 1e-9, ctx)
+            XCTAssertGreaterThan(t.acousticDelaySamples, 20, ctx)
+            XCTAssertLessThan(t.acousticDelaySamples, 150, ctx)
+            XCTAssertGreaterThan(t.distanceMeters(), 0.1, ctx)
+            XCTAssertLessThan(t.distanceMeters(), 1.1, ctx)
+            XCTAssertGreaterThan(try XCTUnwrap(t.peakToNoiseDB), 40, ctx)
+            XCTAssertFalse(r.quality.issues.contains { $0.code == .timingReferenceNotFound }, ctx)
+            XCTAssertEqual(r.quality.verdict, plain.quality.verdict, ctx)
+            if ctx.contains("1795954494") { XCTAssertEqual(t.acousticDelaySamples, 60.1, accuracy: 1, ctx) }
+        }
+    }
+
+    /// T20 changed the default gate to the Tukey(0.5) right side. On the real mic capture this
+    /// lowers the effective SNR by the extra window energy (≈ 2.2 dB) and moves the usable range
+    /// edge by about 1 Hz (69.2 → 70.3 Hz); inside the usable range the 1/3-octave response moves by
+    /// < 0.25 dB (below it, in the noise-dominated 31/63 Hz bands, by up to 0.6 dB). The verdict
+    /// stays `warn`; the 500 Hz, 1 kHz and 16 kHz bands become marginal (34–35 dB vs the 35 dB warn
+    /// threshold). (Numbers recorded when the default changed; the legacy gate is still available.)
+    func testDefaultGateChangeOnRealCaptureIsSmall() throws {
+        for c in try captures() {
+            let old = try OfflineAnalysis.analyze(recordingURL: c.recording, sweep: c.config,
+                                                  config: AnalysisConfig(windowing: .gate(.legacyHalfHann)))
+            let new = try OfflineAnalysis.analyze(recordingURL: c.recording, sweep: c.config)
+            for (o, n) in zip(old, new) {
+                let ctx = "\(c.recording.lastPathComponent) ch\(o.channel)"
+                XCTAssertEqual(o.result.quality.verdict, n.result.quality.verdict, ctx)
+                let fo = o.result.response.smoothed(octaveFraction: 3), fn = n.result.response.smoothed(octaveFraction: 3)
+                for (i, f) in fo.frequencies.enumerated() where f >= 70 && f <= 16_000 {
+                    XCTAssertEqual(fo.magnitudeDB[i], fn.magnitudeDB[i], accuracy: 0.25, "\(ctx) at \(f) Hz")
+                }
+                for (bo, bn) in zip(o.result.quality.bandSNR, n.result.quality.bandSNR) where bo.effectiveSNRDB >= 20 {
+                    XCTAssertEqual(bo.effectiveSNRDB - bn.effectiveSNRDB, 2.2, accuracy: 1.0, "\(ctx) band \(bo.centerFrequency)")
+                }
+                if let ro = o.result.quality.usableRange, let rn = n.result.quality.usableRange {
+                    XCTAssertEqual(ro.lowerBound, rn.lowerBound, accuracy: ro.lowerBound * 0.05, ctx)
+                }
+            }
+        }
+    }
 }

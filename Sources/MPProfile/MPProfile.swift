@@ -148,12 +148,19 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     public var pluginChain: [PluginChainEntry]
     /// Top-level fields this build does not understand, preserved for re-saving.
     public var unknownFields: [String: JSONValue]
+    /// Provenance of imported data (currently AutoEq results), JSON key `attribution` (T20).
+    ///
+    /// Files written before T20 kept it in `unknownFields["autoEqAttribution"]`; decoding moves it
+    /// here (and out of `unknownFields`), and encoding writes only the `attribution` key.
+    public var attribution: AutoEqAttribution?
 
     public init(id: UUID = UUID(), name: String, kind: Kind = .speakers, filters: [PEQFilter] = [],
                 preampDB: Double = 0, channelOverrides: ChannelOverrides? = nil, targetID: String? = nil,
                 targetCurve: FrequencyResponse? = nil, measurements: [MeasurementSnapshot] = [],
                 notes: String = "", createdAt: Date = Date(), modifiedAt: Date? = nil,
-                source: Source = .manual, pluginChain: [PluginChainEntry] = []) {
+                source: Source = .manual, pluginChain: [PluginChainEntry] = [],
+                attribution: AutoEqAttribution? = nil) {
+        self.attribution = attribution
         self.schemaVersion = Profile.currentSchemaVersion
         self.id = id; self.name = name; self.kind = kind; self.filters = filters; self.preampDB = preampDB
         self.channelOverrides = channelOverrides; self.targetID = targetID; self.targetCurve = targetCurve
@@ -202,6 +209,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     private static let knownKeys: [String] = [
         "schemaVersion", "id", "name", "kind", "filters", "preampDB", "channelOverrides", "targetID",
         "targetCurve", "measurements", "notes", "createdAt", "modifiedAt", "source", "pluginChain",
+        "attribution",
     ]
 
     public init(from decoder: Decoder) throws {
@@ -226,6 +234,13 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         var unknown = [String: JSONValue]()
         for key in c.allKeys where !Profile.knownKeys.contains(key.stringValue) {
             unknown[key.stringValue] = try c.decode(JSONValue.self, forKey: key)
+        }
+        attribution = try c.decodeIfPresent(AutoEqAttribution.self, forKey: k("attribution"))
+        if let legacy = unknown.removeValue(forKey: AutoEqAttribution.profileFieldKey), attribution == nil {
+            // Pre-T20 location. An undecodable legacy value is kept verbatim rather than lost.
+            if let a = try? legacy.decode(as: AutoEqAttribution.self) { attribution = a } else {
+                unknown[AutoEqAttribution.profileFieldKey] = legacy
+            }
         }
         unknownFields = unknown
         try validateResponses(codingPath: c.codingPath)
@@ -252,6 +267,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         try c.encode(modifiedAt, forKey: k("modifiedAt"))
         try c.encode(source, forKey: k("source"))
         try c.encode(pluginChain, forKey: k("pluginChain"))
+        try c.encodeIfPresent(attribution, forKey: k("attribution"))
     }
 
     /// Synthesized `FrequencyResponse` decoding bypasses its count preconditions; check here so a

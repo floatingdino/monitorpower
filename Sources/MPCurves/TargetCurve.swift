@@ -139,7 +139,7 @@ public struct TargetCurve: Identifiable, Codable, Equatable, Sendable {
         switch shape {
         case .flat: return 0
         case .parametric(let p): return p.level(at: frequency)
-        case .tabulated(let r): return LogInterpolator(r).magnitude(at: frequency)
+        case .tabulated(let r): return LogInterpolation.magnitude(of: r, at: frequency)
         }
     }
 
@@ -153,8 +153,7 @@ public struct TargetCurve: Identifiable, Codable, Equatable, Sendable {
         case .parametric(let p):
             mags = frequencies.map { p.level(at: $0) }
         case .tabulated(let r):
-            let interp = LogInterpolator(r)
-            mags = frequencies.map { interp.magnitude(at: $0) }
+            mags = LogInterpolation.magnitudes(of: r, on: frequencies)
         }
         return FrequencyResponse(frequencies: frequencies, magnitudeDB: mags)
     }

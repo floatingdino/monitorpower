@@ -33,7 +33,7 @@ struct CalContext {
         }
     }
 
-    var profileStore: ProfileStore { ProfileStore(directory: storeDirectory) }
+    var profileStore: ProfileStore { ProfileStore(directory: storeDirectory, trash: MPCalEnvironment.trash) }
     var targets: TargetLibrary { TargetLibrary(directory: storeDirectory.appendingPathComponent("Targets", isDirectory: true)) }
 }
 

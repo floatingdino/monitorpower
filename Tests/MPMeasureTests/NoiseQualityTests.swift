@@ -89,7 +89,14 @@ final class NoiseQualityTests: XCTestCase {
         for b in q.bandSNR {
             XCTAssertGreaterThanOrEqual(b.snrDB, BandSNR.floorDB)
             XCTAssertGreaterThanOrEqual(b.effectiveSNRDB, BandSNR.floorDB)
-            if b.snrDB > 0 { XCTAssertGreaterThan(b.effectiveSNRDB, b.snrDB, "processing gain at \(b.centerFrequency)") }
+            // Processing gain (effective > raw) only for octaves entirely inside the sweep band.
+            // T20: the default gate's right side became Tukey(0.5) (more window energy, so the
+            // gain fell from ~9.3 to ~7.1 dB for this 2 s sweep); in the 16 kHz octave, which
+            // extends past the sweep end, the remaining margin is eaten by the band-edge roll-off
+            // (75.2 vs 77.1 dB). The old assertion only held there with the half-Hann gate.
+            if b.snrDB > 0, b.centerFrequency * 2.0.squareRoot() <= quiet.config.endFrequency {
+                XCTAssertGreaterThan(b.effectiveSNRDB, b.snrDB, "processing gain at \(b.centerFrequency)")
+            }
         }
 
         // The recommendation is quantitatively right: re-measuring with the suggested sweep

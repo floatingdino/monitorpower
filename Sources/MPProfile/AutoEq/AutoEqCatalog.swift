@@ -91,12 +91,70 @@ public struct AutoEqIndex: Sendable {
     /// All models (entries grouped by normalised name), alphabetical.
     public var models: [AutoEqModel] { engine.models }
 
+    /// Resolves a model name to one entry in a single call (T20).
+    ///
+    /// The name matches when exactly one model matches it exactly (ignoring case, accents, spacing
+    /// and punctuation) → `.exact`, or when the search has a single hit → `.unique`. Several
+    /// candidates → `.ambiguous` (best first); none → `.notFound`. `source` picks the measurer
+    /// (case-insensitive; default: the model's preferred entry); a model without it gives
+    /// `.sourceUnavailable`. `formFactor` filters as in `search`.
+    public func resolve(modelName: String, source: String? = nil, formFactor: AutoEqFormFactor? = nil,
+                        candidateLimit: Int = 10) -> AutoEqResolution {
+        let hits = search(modelName, formFactor: formFactor, limit: max(2, candidateLimit))
+        guard !hits.isEmpty else { return .notFound }
+        let exact = hits.filter { $0.match == .exact }
+        let chosen: AutoEqModel, isExact: Bool
+        if exact.count == 1 { chosen = exact[0].model; isExact = true }
+        else if hits.count == 1 { chosen = hits[0].model; isExact = false }
+        else { return .ambiguous((exact.count > 1 ? exact : hits).map(\.model)) }
+        var entry = chosen.preferred
+        if let source {
+            guard let e = chosen.entries.first(where: { $0.source.compare(source, options: .caseInsensitive) == .orderedSame }) else {
+                return .sourceUnavailable(model: chosen, requested: source)
+            }
+            entry = e
+        }
+        return isExact ? .exact(entry, model: chosen) : .unique(entry, model: chosen)
+    }
+
     /// Fuzzy search by model name. Case, accents, spacing and punctuation are ignored; results are
     /// ranked exact > prefix > word-prefix > substring > fuzzy, then shorter names, then models with
     /// more measurements. `formFactor` keeps only matching measurements. Empty query → `[]`.
     public func search(_ query: String, formFactor: AutoEqFormFactor? = nil, limit: Int = 50) -> [AutoEqSearchResult] {
         engine.search(query, formFactor: formFactor, limit: limit)
     }
+}
+
+/// Outcome of `AutoEqIndex.resolve(modelName:source:formFactor:candidateLimit:)`.
+public enum AutoEqResolution: Sendable, Equatable {
+    /// Exactly one model has this exact name; `entry` is its preferred (or requested-source) entry.
+    case exact(AutoEqEntry, model: AutoEqModel)
+    /// Not an exact name, but the only search hit.
+    case unique(AutoEqEntry, model: AutoEqModel)
+    /// Several models match; the candidates, best first.
+    case ambiguous([AutoEqModel])
+    /// No model matches.
+    case notFound
+    /// The model was found but has no measurement by the requested source.
+    case sourceUnavailable(model: AutoEqModel, requested: String)
+
+    /// The resolved entry for `.exact` / `.unique`, else nil.
+    public var entry: AutoEqEntry? {
+        switch self {
+        case .exact(let e, _), .unique(let e, _): e
+        default: nil
+        }
+    }
+}
+
+/// A fetched AutoEq profile with the warnings `fetchProfile` drops.
+public struct AutoEqProfileFetch: Sendable {
+    /// The profile (`AutoEqResult.makeProfile`).
+    public var profile: Profile
+    /// Non-fatal notes: codec warnings, missing/unreadable measurement CSV.
+    public var warnings: [String]
+    /// The full result (texts, curves, attribution).
+    public var result: AutoEqResult
 }
 
 /// Fetches, caches and searches AutoEq's published headphone results and turns one into a `Profile`.
@@ -275,9 +333,20 @@ public actor AutoEqCatalog {
                             imported: imported, curves: curves, attribution: attribution, warnings: warnings)
     }
 
-    /// `fetchResult` + `AutoEqResult.makeProfile()` using the index's commit.
+    /// `fetchResult` + `AutoEqResult.makeProfile()` using the index's commit. Discards the
+    /// result's warnings; use ``fetchProfileWithWarnings(for:in:includeMeasurement:name:)`` to keep them.
     public func fetchProfile(for entry: AutoEqEntry, in index: AutoEqIndex, includeMeasurement: Bool = true) async throws -> Profile {
         try await fetchResult(for: entry, commit: index.commit, includeMeasurement: includeMeasurement).makeProfile(now: now())
+    }
+
+    /// Like ``fetchProfile(for:in:includeMeasurement:)`` but also returns the non-fatal warnings
+    /// (codec notes, missing measurement CSV) and the full result.
+    public func fetchProfileWithWarnings(for entry: AutoEqEntry, in index: AutoEqIndex,
+                                         includeMeasurement: Bool = true,
+                                         name: String? = nil) async throws -> AutoEqProfileFetch {
+        let result = try await fetchResult(for: entry, commit: index.commit, includeMeasurement: includeMeasurement)
+        return AutoEqProfileFetch(profile: result.makeProfile(name: name, now: now()), warnings: result.warnings,
+                                  result: result)
     }
 
     /// Cached-or-downloaded file, parsed by `parse`. Only content that parses is cached; a cached

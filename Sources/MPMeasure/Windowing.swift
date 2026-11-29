@@ -25,6 +25,8 @@ public enum WindowShape: Sendable, Equatable, Codable {
 }
 
 /// Fixed time gate around the IR reference: `leftWidth` before and `rightWidth` after.
+///
+/// `FixedGate()` is the recommended gate for room measurements that feed the fitter (see `init`).
 public struct FixedGate: Sendable, Equatable, Codable {
     /// Seconds before the reference.
     public var leftWidth: Double
@@ -35,15 +37,29 @@ public struct FixedGate: Sendable, Equatable, Codable {
     /// Shape of the right side.
     public var rightShape: WindowShape
 
-    /// Defaults follow common room-measurement practice: 125 ms left, 500 ms right, half-Hann.
+    /// Defaults are the recommended room-measurement gate (T10 windowing study, see
+    /// `docs/conformance.md`): 125 ms half-Hann left side, 500 ms right side that stays flat for
+    /// the first 250 ms and tapers over the last 250 ms (`.tukey(taper: 0.5)`).
+    ///
+    /// Changed in T20: the right side used to be a full half-Hann, which attenuates the room's
+    /// decay from the first sample and smooths high-Q low-frequency modes (up to 2.6 dB error
+    /// below 300 Hz in a boomy room). The Tukey tail keeps modal decay intact while still
+    /// rejecting late noise. Pass `rightShape: .halfHann` for the old gate.
     /// A short right side (e.g. 3–5 ms) gives a quasi-anechoic response.
     public init(leftWidth: Double = 0.125, rightWidth: Double = 0.5,
-                leftShape: WindowShape = .halfHann, rightShape: WindowShape = .halfHann) {
+                leftShape: WindowShape = .halfHann, rightShape: WindowShape = .tukey(taper: 0.5)) {
         self.leftWidth = leftWidth
         self.rightWidth = rightWidth
         self.leftShape = leftShape
         self.rightShape = rightShape
     }
+
+    /// The recommended room-measurement gate (same as `FixedGate()`): 125 ms half-Hann left,
+    /// 500 ms Tukey(0.5) right.
+    public static let room = FixedGate()
+
+    /// The pre-T20 default: 125 ms left, 500 ms right, half-Hann on both sides.
+    public static let legacyHalfHann = FixedGate(rightShape: .halfHann)
 
     /// Window weight for sample offset `d` (samples relative to the reference) at `sampleRate`.
     public func weight(offset d: Double, sampleRate: Double) -> Double {

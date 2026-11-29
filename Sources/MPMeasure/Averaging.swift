@@ -11,7 +11,11 @@ public enum AveragingMethod: Sendable, Equatable, Codable {
 }
 
 /// Optional per-measurement level alignment before averaging.
-public enum LevelAlignment: Sendable, Equatable, Codable {
+///
+/// Named `ResponseLevelAlignment` since T20 (it used to be `LevelAlignment`, which clashed with
+/// `MPFit.LevelAlignment` in files importing both modules). The old name remains as a deprecated
+/// typealias.
+public enum ResponseLevelAlignment: Sendable, Equatable, Codable {
     /// No alignment.
     case none
     /// Shift each response so that its mean dB level in [lower, upper] Hz equals the mean of
@@ -19,11 +23,16 @@ public enum LevelAlignment: Sendable, Equatable, Codable {
     case band(lower: Double, upper: Double)
 }
 
+/// Pre-T20 name of `ResponseLevelAlignment`.
+@available(*, deprecated, renamed: "ResponseLevelAlignment",
+           message: "Clashes with MPFit.LevelAlignment; use ResponseLevelAlignment.")
+public typealias LevelAlignment = ResponseLevelAlignment
+
 /// Averages frequency responses that share one frequency grid.
 public enum ResponseAverager {
     /// Per-response dB offsets that `alignment` would apply (zeros for `.none`).
     public static func alignmentOffsets(_ responses: [FrequencyResponse],
-                                        alignment: LevelAlignment) -> [Double] {
+                                        alignment: ResponseLevelAlignment) -> [Double] {
         guard case let .band(lo, hi) = alignment, !responses.isEmpty else {
             return [Double](repeating: 0, count: responses.count)
         }
@@ -40,7 +49,7 @@ public enum ResponseAverager {
     /// - Throws: `MeasurementError.emptyInput`, `.incompatibleResponses` (grids differ),
     ///   `.missingPhase` (vector method without phase).
     public static func average(_ responses: [FrequencyResponse], method: AveragingMethod = .power,
-                               alignment: LevelAlignment = .none) throws -> FrequencyResponse {
+                               alignment: ResponseLevelAlignment = .none) throws -> FrequencyResponse {
         guard let first = responses.first else { throw MeasurementError.emptyInput }
         for r in responses {
             guard r.count == first.count else { throw MeasurementError.incompatibleResponses }
@@ -72,7 +81,7 @@ public enum ResponseAverager {
                 }
                 re /= n; im /= n
                 mag[i] = DSP.dB20(hypot(re, im))
-                ph[i] = DSP.wrapDegrees(atan2(im, re) * 180 / .pi)
+                ph[i] = FrequencyResponse.wrapPhase(atan2(im, re) * 180 / .pi)
             }
             return FrequencyResponse(frequencies: first.frequencies, magnitudeDB: mag, phaseDeg: ph)
         }

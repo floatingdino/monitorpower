@@ -50,3 +50,11 @@ func sampleProfile(name: String = "Living room") -> Profile {
     p.pluginChain = [PluginChainEntry(key: "au.chain.output", payload: .object(["count": .number(0)]))]
     return p
 }
+
+/// Trash handler for tests (T20): moves the file into `<store dir>/TestTrash/` instead of the user's
+/// Trash. Every test store that may delete must use it (`ProfileStore(directory:trash:)`).
+let testTrash: ProfileStore.TrashHandler = { url in
+    let trash = url.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestTrash")
+    try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
+}

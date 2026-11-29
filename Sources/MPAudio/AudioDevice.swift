@@ -192,6 +192,34 @@ public struct AudioDevice: Sendable, Hashable, Identifiable, CustomStringConvert
         return s as String
     }
 
+    /// `kAudioDevicePropertyPreferredChannelsForStereo` for `scope` as 0-based channel indices, read live
+    /// from the HAL (T20). Falls back to `[0, 1]` when the device does not publish it (or `[0]` for a
+    /// mono scope).
+    public func preferredStereoChannels(scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeOutput) -> [Int] {
+        let count = scope == kAudioObjectPropertyScopeInput ? inputChannels : outputChannels
+        let fallback = count >= 2 ? [0, 1] : [0]
+        var addr = HAL.address(kAudioDevicePropertyPreferredChannelsForStereo, scope)
+        var pair: (UInt32, UInt32) = (0, 0)
+        var size = UInt32(MemoryLayout<(UInt32, UInt32)>.size)
+        guard AudioObjectHasProperty(id, &addr),
+              AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &pair) == noErr,
+              pair.0 >= 1, pair.1 >= 1 else { return fallback }
+        return [Int(pair.0) - 1, Int(pair.1) - 1]
+    }
+
+    /// Preferred stereo output channels (0-based), read live. See `preferredStereoChannels(scope:)`.
+    public var preferredStereoChannels: [Int] { preferredStereoChannels(scope: kAudioObjectPropertyScopeOutput) }
+
+    /// PID of the process holding this device in hog (exclusive) mode, read live from
+    /// `kAudioDevicePropertyHogMode`; nil when nobody hogs it (T20). Hogged devices can't be tapped
+    /// or shared, so the engine should report this rather than fail silently.
+    public var hogModeOwnerPID: pid_t? {
+        guard let pid = try? HAL.get(id, HAL.address(kAudioDevicePropertyHogMode), initial: pid_t(-1)), pid > 0 else {
+            return nil
+        }
+        return pid
+    }
+
     /// Reported latencies for one direction of this device, in frames at the nominal rate.
     public struct Latency: Sendable, Hashable, Codable {
         /// `kAudioDevicePropertyLatency` (converter/driver latency).

@@ -75,5 +75,5 @@ enum Synth {
     static func dB(_ z: (re: Double, im: Double)) -> Double { 20 * log10(hypot(z.re, z.im)) }
     static func deg(_ z: (re: Double, im: Double)) -> Double { atan2(z.im, z.re) * 180 / .pi }
 
-    static func phaseDiff(_ a: Double, _ b: Double) -> Double { DSP.wrapDegrees(a - b) }
+    static func phaseDiff(_ a: Double, _ b: Double) -> Double { FrequencyResponse.wrapPhase(a - b) }
 }

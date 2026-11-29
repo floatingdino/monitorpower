@@ -3,7 +3,10 @@ import Foundation
 import MPCore
 
 /// Overall measurement verdict, ordered pass < warn < fail.
-public enum QualityVerdict: Int, Sendable, Comparable, Codable {
+///
+/// Encoded as the string `"pass"`, `"warn"` or `"fail"` (since T20; `name`). Decoding also accepts
+/// the old integer form (0/1/2) written before T20.
+public enum QualityVerdict: Int, Sendable, Comparable, Codable, CaseIterable {
     /// Measurement is usable as is.
     case pass = 0
     /// Usable, but something is marginal (see issues).
@@ -12,6 +15,40 @@ public enum QualityVerdict: Int, Sendable, Comparable, Codable {
     case fail = 2
     /// Orders by severity.
     public static func < (a: QualityVerdict, b: QualityVerdict) -> Bool { a.rawValue < b.rawValue }
+
+    /// Stable lowercase name used in JSON: "pass", "warn" or "fail".
+    public var name: String {
+        switch self { case .pass: "pass"; case .warn: "warn"; case .fail: "fail" }
+    }
+
+    /// The verdict named `name` (case-insensitive), or nil.
+    public init?(name: String) {
+        guard let v = Self.allCases.first(where: { $0.name == name.lowercased() }) else { return nil }
+        self = v
+    }
+
+    /// Decodes `"pass"`/`"warn"`/`"fail"`, or the pre-T20 integers 0/1/2.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) {
+            guard let v = QualityVerdict(name: s) else {
+                throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unknown verdict \"\(s)\"")
+            }
+            self = v
+        } else {
+            let i = try c.decode(Int.self)
+            guard let v = QualityVerdict(rawValue: i) else {
+                throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unknown verdict \(i)")
+            }
+            self = v
+        }
+    }
+
+    /// Encodes the stable string name.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(name)
+    }
 }
 
 /// Machine-readable kind of a quality issue.
@@ -22,9 +59,11 @@ public enum QualityIssueCode: String, Sendable, Codable {
     /// dcOffset: DC offset / infrasonic drift in the silence (excluded from the noise floor);
     /// mainsHum: 50/60 Hz hum lines in the background noise;
     /// tonalNoise: other narrow lines in the background noise (fans, pumps, compressors…);
-    /// lowFrequencyNoise: background noise concentrated below `QualityThresholds.lowBandLimitHz`.
+    /// lowFrequencyNoise: background noise concentrated below `QualityThresholds.lowBandLimitHz`;
+    /// timingReferenceNotFound: the loopback timing-reference channel has no clear IR (T20).
     case clipping, nearClipping, lowLevel, lowSNR, noNoiseEstimate, sweepNotFound
     case dcOffset, mainsHum, tonalNoise, lowFrequencyNoise
+    case timingReferenceNotFound
 }
 
 /// One quality finding with a human-readable message.
@@ -38,6 +77,13 @@ public struct QualityIssue: Sendable, Equatable, Codable {
     public var code: QualityIssueCode
     /// Human-readable explanation with a suggested fix.
     public var message: String
+
+    /// Memberwise initialiser.
+    public init(severity: QualityVerdict, code: QualityIssueCode, message: String) {
+        self.severity = severity
+        self.code = code
+        self.message = message
+    }
 }
 
 /// Signal-to-noise ratios in one octave band.
@@ -72,6 +118,16 @@ public struct BandSNR: Sendable, Equatable, Codable {
     /// Factor by which the sweep energy (duration × repeats, or level²) must grow for this band to
     /// reach `QualityThresholds.effectiveSNRWarnDB` (1 when already reached).
     public var sweepScaleForTarget: Double
+
+    /// Memberwise initialiser.
+    public init(centerFrequency: Double, snrDB: Double, effectiveSNRDB: Double, noiseDBFS: Double?,
+                sweepScaleForTarget: Double) {
+        self.centerFrequency = centerFrequency
+        self.snrDB = snrDB
+        self.effectiveSNRDB = effectiveSNRDB
+        self.noiseDBFS = noiseDBFS
+        self.sweepScaleForTarget = sweepScaleForTarget
+    }
 }
 
 /// Mains hum found in the background noise: tonal lines within ±max(½ bin, 0.5 %) of k·50 Hz or
@@ -180,17 +236,24 @@ public struct QualityThresholds: Sendable, Equatable, Codable {
     /// Time skipped after the (last) sweep plus latency before the trailing silence is used as a
     /// noise sample, seconds (covers the high-frequency reverberant tail).
     public var trailingNoiseGuard: Double
+    /// A harmonic distortion estimate counts only where the harmonic stands at least this far above
+    /// the noise expected in its (windowed, deconvolved) IR segment, dB. Weaker points are flagged
+    /// `HarmonicResponse.noiseLimited` and left out of THD (since T20). A value ≤ −100 disables
+    /// the gate (every point counts, as before T20).
+    public var harmonicMinSNRDB: Double
 
     /// Defaults: clip 0.999, near-clip −1 dBFS, low level −40/−60 dBFS, raw SNR 30/10 dB, IR 25 dB,
     /// effective SNR warn 35 dB / fail 20 dB, low-band limit 100 Hz, DC note 1e-4 / warn 1e-2,
-    /// hum prominence 10 dB, max recommended sweep 60 s, trailing guard 0.3 s.
+    /// hum prominence 10 dB, max recommended sweep 60 s, trailing guard 0.3 s, harmonic SNR 10 dB.
     public init(clipLevel: Double = 0.999, nearClipDBFS: Double = -1, lowLevelWarnDBFS: Double = -40,
                 lowLevelFailDBFS: Double = -60, snrWarnDB: Double = 30, snrFailDB: Double = 10,
                 minIRPeakToNoiseDB: Double = 25,
                 effectiveSNRWarnDB: Double = 35, effectiveSNRFailDB: Double = 20,
                 lowBandLimitHz: Double = 100, dcOffsetNoteLevel: Double = 1e-4,
                 dcOffsetWarnLevel: Double = 1e-2, humProminenceDB: Double = 10,
-                maxRecommendedSweepDuration: Double = 60, trailingNoiseGuard: Double = 0.3) {
+                maxRecommendedSweepDuration: Double = 60, trailingNoiseGuard: Double = 0.3,
+                harmonicMinSNRDB: Double = 10) {
+        self.harmonicMinSNRDB = harmonicMinSNRDB
         self.clipLevel = clipLevel
         self.nearClipDBFS = nearClipDBFS
         self.lowLevelWarnDBFS = lowLevelWarnDBFS
@@ -212,7 +275,7 @@ public struct QualityThresholds: Sendable, Equatable, Codable {
         case clipLevel, nearClipDBFS, lowLevelWarnDBFS, lowLevelFailDBFS, snrWarnDB, snrFailDB
         case minIRPeakToNoiseDB, effectiveSNRWarnDB, effectiveSNRFailDB, lowBandLimitHz
         case dcOffsetNoteLevel, dcOffsetWarnLevel, humProminenceDB, maxRecommendedSweepDuration
-        case trailingNoiseGuard
+        case trailingNoiseGuard, harmonicMinSNRDB
     }
 
     /// Decodes; keys missing from older JSON take their defaults.
@@ -232,12 +295,23 @@ public struct QualityThresholds: Sendable, Equatable, Codable {
                   dcOffsetWarnLevel: try v(.dcOffsetWarnLevel, d.dcOffsetWarnLevel),
                   humProminenceDB: try v(.humProminenceDB, d.humProminenceDB),
                   maxRecommendedSweepDuration: try v(.maxRecommendedSweepDuration, d.maxRecommendedSweepDuration),
-                  trailingNoiseGuard: try v(.trailingNoiseGuard, d.trailingNoiseGuard))
+                  trailingNoiseGuard: try v(.trailingNoiseGuard, d.trailingNoiseGuard),
+                  harmonicMinSNRDB: try v(.harmonicMinSNRDB, d.harmonicMinSNRDB))
     }
 }
 
 /// Quality checks returned with every measurement.
-public struct QualityReport: Sendable, Equatable {
+///
+/// Codable with a stable JSON schema (T20): keys are the property names below; `verdict` and
+/// issue severities are strings (`"pass"`/`"warn"`/`"fail"`, old integer form still decoded);
+/// `usableRange` is `{"lowerBound": Hz, "upperBound": Hz}`; optional values are omitted when nil;
+/// `schemaVersion` (currently 1) is written for readers and ignored on decode. Keys missing from
+/// older or partial documents decode as nil / empty / 0, so decoding never depends on fields
+/// added later.
+public struct QualityReport: Sendable, Equatable, Codable {
+    /// Version of the JSON layout written by `encode(to:)`.
+    public static let schemaVersion = 1
+
     /// Worst severity among `issues` (pass when empty or only informational notes).
     public var verdict: QualityVerdict
     /// All findings, worst first. Issues with severity `.pass` are informational.
@@ -294,6 +368,110 @@ public struct QualityReport: Sendable, Equatable {
 
     /// Human-readable reasons for the verdict (all issues, including informational notes).
     public var reasons: [String] { issues.map(\.message) }
+
+    /// Memberwise initialiser (every field after `rmsDBFS` defaults to "unknown"/empty).
+    public init(verdict: QualityVerdict, issues: [QualityIssue], clippedSampleCount: Int, peakDBFS: Double,
+                rmsDBFS: Double, noiseFloorDBFS: Double? = nil, bandSNR: [BandSNR] = [],
+                irPeakToNoiseDB: Double? = nil, rawNoiseFloorDBFS: Double? = nil, dcOffset: Double? = nil,
+                outOfBandNoiseDBFS: Double? = nil, noiseSampleSeconds: Double = 0,
+                lowFrequencyNoiseFraction: Double? = nil, noise90PercentFrequency: Double? = nil,
+                mainsHum: MainsHum? = nil, tonalNoise: TonalNoise? = nil, effectiveSNR: FrequencyResponse? = nil,
+                usableRange: ClosedRange<Double>? = nil, unreliableBands: [Double] = [],
+                marginalBands: [Double] = [], recommendation: SweepRecommendation? = nil) {
+        self.verdict = verdict
+        self.issues = issues
+        self.clippedSampleCount = clippedSampleCount
+        self.peakDBFS = peakDBFS
+        self.rmsDBFS = rmsDBFS
+        self.noiseFloorDBFS = noiseFloorDBFS
+        self.bandSNR = bandSNR
+        self.irPeakToNoiseDB = irPeakToNoiseDB
+        self.rawNoiseFloorDBFS = rawNoiseFloorDBFS
+        self.dcOffset = dcOffset
+        self.outOfBandNoiseDBFS = outOfBandNoiseDBFS
+        self.noiseSampleSeconds = noiseSampleSeconds
+        self.lowFrequencyNoiseFraction = lowFrequencyNoiseFraction
+        self.noise90PercentFrequency = noise90PercentFrequency
+        self.mainsHum = mainsHum
+        self.tonalNoise = tonalNoise
+        self.effectiveSNR = effectiveSNR
+        self.usableRange = usableRange
+        self.unreliableBands = unreliableBands
+        self.marginalBands = marginalBands
+        self.recommendation = recommendation
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, verdict, issues, clippedSampleCount, peakDBFS, rmsDBFS, noiseFloorDBFS, bandSNR
+        case irPeakToNoiseDB, rawNoiseFloorDBFS, dcOffset, outOfBandNoiseDBFS, noiseSampleSeconds
+        case lowFrequencyNoiseFraction, noise90PercentFrequency, mainsHum, tonalNoise, effectiveSNR
+        case usableRange, unreliableBands, marginalBands, recommendation
+    }
+
+    private struct Range: Codable, Equatable {
+        var lowerBound: Double
+        var upperBound: Double
+    }
+
+    /// Decodes the schema described on the type (tolerates missing keys).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let issues = try c.decodeIfPresent([QualityIssue].self, forKey: .issues) ?? []
+        let verdict = try c.decodeIfPresent(QualityVerdict.self, forKey: .verdict)
+            ?? issues.map(\.severity).max() ?? .pass
+        var usable: ClosedRange<Double>? = nil
+        if let r = try c.decodeIfPresent(Range.self, forKey: .usableRange), r.lowerBound <= r.upperBound {
+            usable = r.lowerBound...r.upperBound
+        }
+        self.init(verdict: verdict, issues: issues,
+                  clippedSampleCount: try c.decodeIfPresent(Int.self, forKey: .clippedSampleCount) ?? 0,
+                  peakDBFS: try c.decodeIfPresent(Double.self, forKey: .peakDBFS) ?? 0,
+                  rmsDBFS: try c.decodeIfPresent(Double.self, forKey: .rmsDBFS) ?? 0,
+                  noiseFloorDBFS: try c.decodeIfPresent(Double.self, forKey: .noiseFloorDBFS),
+                  bandSNR: try c.decodeIfPresent([BandSNR].self, forKey: .bandSNR) ?? [],
+                  irPeakToNoiseDB: try c.decodeIfPresent(Double.self, forKey: .irPeakToNoiseDB),
+                  rawNoiseFloorDBFS: try c.decodeIfPresent(Double.self, forKey: .rawNoiseFloorDBFS),
+                  dcOffset: try c.decodeIfPresent(Double.self, forKey: .dcOffset),
+                  outOfBandNoiseDBFS: try c.decodeIfPresent(Double.self, forKey: .outOfBandNoiseDBFS),
+                  noiseSampleSeconds: try c.decodeIfPresent(Double.self, forKey: .noiseSampleSeconds) ?? 0,
+                  lowFrequencyNoiseFraction: try c.decodeIfPresent(Double.self, forKey: .lowFrequencyNoiseFraction),
+                  noise90PercentFrequency: try c.decodeIfPresent(Double.self, forKey: .noise90PercentFrequency),
+                  mainsHum: try c.decodeIfPresent(MainsHum.self, forKey: .mainsHum),
+                  tonalNoise: try c.decodeIfPresent(TonalNoise.self, forKey: .tonalNoise),
+                  effectiveSNR: try c.decodeIfPresent(FrequencyResponse.self, forKey: .effectiveSNR),
+                  usableRange: usable,
+                  unreliableBands: try c.decodeIfPresent([Double].self, forKey: .unreliableBands) ?? [],
+                  marginalBands: try c.decodeIfPresent([Double].self, forKey: .marginalBands) ?? [],
+                  recommendation: try c.decodeIfPresent(SweepRecommendation.self, forKey: .recommendation))
+    }
+
+    /// Encodes the schema described on the type.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(Self.schemaVersion, forKey: .schemaVersion)
+        try c.encode(verdict, forKey: .verdict)
+        try c.encode(issues, forKey: .issues)
+        try c.encode(clippedSampleCount, forKey: .clippedSampleCount)
+        try c.encode(peakDBFS, forKey: .peakDBFS)
+        try c.encode(rmsDBFS, forKey: .rmsDBFS)
+        try c.encodeIfPresent(noiseFloorDBFS, forKey: .noiseFloorDBFS)
+        try c.encode(bandSNR, forKey: .bandSNR)
+        try c.encodeIfPresent(irPeakToNoiseDB, forKey: .irPeakToNoiseDB)
+        try c.encodeIfPresent(rawNoiseFloorDBFS, forKey: .rawNoiseFloorDBFS)
+        try c.encodeIfPresent(dcOffset, forKey: .dcOffset)
+        try c.encodeIfPresent(outOfBandNoiseDBFS, forKey: .outOfBandNoiseDBFS)
+        try c.encode(noiseSampleSeconds, forKey: .noiseSampleSeconds)
+        try c.encodeIfPresent(lowFrequencyNoiseFraction, forKey: .lowFrequencyNoiseFraction)
+        try c.encodeIfPresent(noise90PercentFrequency, forKey: .noise90PercentFrequency)
+        try c.encodeIfPresent(mainsHum, forKey: .mainsHum)
+        try c.encodeIfPresent(tonalNoise, forKey: .tonalNoise)
+        try c.encodeIfPresent(effectiveSNR, forKey: .effectiveSNR)
+        try c.encodeIfPresent(usableRange.map { Range(lowerBound: $0.lowerBound, upperBound: $0.upperBound) },
+                              forKey: .usableRange)
+        try c.encode(unreliableBands, forKey: .unreliableBands)
+        try c.encode(marginalBands, forKey: .marginalBands)
+        try c.encodeIfPresent(recommendation, forKey: .recommendation)
+    }
 }
 
 /// Per-frequency inputs for the effective-SNR estimate.
@@ -327,9 +505,40 @@ enum QualityAnalysis {
 
     static func fmtDuration(_ s: Double) -> String { s < 10 ? String(format: "%.1f s", s) : String(format: "%.0f s", s) }
 
+    /// The silent parts of a recording and the background-noise estimate made from them.
+    struct SilenceNoise {
+        var lead: Int
+        var leadSeg: ArraySlice<Double>
+        var trailSeg: ArraySlice<Double>
+        var segments: [ArraySlice<Double>]
+        var noiseSeconds: Double
+        var noise: NoiseEstimate?
+    }
+
+    /// Leading silence (minus a few ms of interface start-up) and the trailing silence after the
+    /// last sweep + latency + guard, and the noise estimate from them.
+    static func silenceNoise(raw: [Double], sweep: LogSweep, latency: Int, thresholds t: QualityThresholds) -> SilenceNoise {
+        let fs = sweep.sampleRate
+        let reps = sweep.config.repeats
+        let lead = min(sweep.leadingSamples, raw.count)
+        let skip = min(lead / 8, Int(0.005 * fs))
+        let leadSeg = raw[skip..<lead]
+        let trailStart = sweep.leadingSamples + (reps - 1) * sweep.periodSamples + sweep.sweepSamples
+            + max(0, latency) + Int(t.trailingNoiseGuard * fs)
+        let trailSeg: ArraySlice<Double> = raw.count - trailStart >= 1024 ? raw[trailStart...] : []
+        let segments = [leadSeg, trailSeg].filter { !$0.isEmpty }
+        let noiseSeconds = Double(segments.reduce(0) { $0 + $1.count }) / fs
+        let noise = NoiseEstimate.estimate(segments: segments, sampleRate: fs,
+                                           leadSeconds: Double(leadSeg.count) / fs,
+                                           trailSeconds: Double(trailSeg.count) / fs)
+        return SilenceNoise(lead: lead, leadSeg: leadSeg, trailSeg: trailSeg, segments: segments,
+                            noiseSeconds: noiseSeconds, noise: noise)
+    }
+
     static func evaluate(raw: [Double], averaged: [Double], sweep: LogSweep, latency: Int,
                          irPeakToNoiseDB: Double?, band: (Double, Double), gated: GatedResponseInfo,
-                         deconvolution: DeconvolutionConfig, thresholds t: QualityThresholds) -> QualityReport {
+                         deconvolution: DeconvolutionConfig, thresholds t: QualityThresholds,
+                         silence: SilenceNoise? = nil) -> QualityReport {
         let transitionOctaves = deconvolution.transitionOctaves
         let fs = sweep.sampleRate
         let reps = sweep.config.repeats
@@ -356,19 +565,9 @@ enum QualityAnalysis {
                 message: String(format: "Input level low (peak %.1f dBFS). Increase gain for better SNR.", peakDB)))
         }
 
-        // Silent segments: leading silence (minus a few ms of interface start-up) and the trailing
-        // silence after the last sweep + latency + guard.
-        let lead = min(sweep.leadingSamples, raw.count)
-        let skip = min(lead / 8, Int(0.005 * fs))
-        let leadSeg = raw[skip..<lead]
-        let trailStart = sweep.leadingSamples + (reps - 1) * sweep.periodSamples + sweep.sweepSamples
-            + max(0, latency) + Int(t.trailingNoiseGuard * fs)
-        let trailSeg: ArraySlice<Double> = raw.count - trailStart >= 1024 ? raw[trailStart...] : []
-        let segments = [leadSeg, trailSeg].filter { !$0.isEmpty }
-        let noiseSeconds = Double(segments.reduce(0) { $0 + $1.count }) / fs
-        let noise = NoiseEstimate.estimate(segments: segments, sampleRate: fs,
-                                           leadSeconds: Double(leadSeg.count) / fs,
-                                           trailSeconds: Double(trailSeg.count) / fs)
+        // Silent segments and the noise estimate from them.
+        let sn = silence ?? silenceNoise(raw: raw, sweep: sweep, latency: latency, thresholds: t)
+        let lead = sn.lead, segments = sn.segments, noiseSeconds = sn.noiseSeconds, noise = sn.noise
 
         let f1 = sweep.config.startFrequency
         let nfHi = min(fs / 2, sweep.config.endFrequency * pow(2, max(0, transitionOctaves)))

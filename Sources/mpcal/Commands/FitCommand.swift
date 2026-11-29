@@ -33,6 +33,10 @@ struct FitCommand: CalCommand {
         --save-profile stores a profile (with snapshots of the target and the measurement) in the \
         store; --export fmt:path (repeatable; eqapo, rew, camilladsp, mpprofile, fir-wav) writes \
         files directly. The measurement may also be a REW/AutoEq/CSV response table.
+
+        The correction band is clamped to the measurement's usable range (where its effective SNR \
+        is high enough, from the quality report; a note is printed when this narrows --fmin/--fmax) \
+        so noise is never "corrected". --ignore-usable-range fits the full band anyway.
         """)
 
     enum Preset: String, ExpressibleByArgument, CaseIterable { case room, headphone, generic }
@@ -58,6 +62,8 @@ struct FitCommand: CalCommand {
     @Option(help: "Write the result as <format>:<path> (eqapo, rew, camilladsp, mpprofile, fir-wav). Repeatable.")
     var export: [ExportSpec] = []
     @Option(help: "FIR length in taps for fir-wav exports.") var firLength: Int = 32_768
+    @Flag(help: "Fit the full band even where the measurement's quality report says the SNR is too low.")
+    var ignoreUsableRange = false
 
     func validate() throws {
         if let m = maxFilters, !(1...64).contains(m) { throw ValidationError("--max-filters must be 1…64") }
@@ -109,10 +115,39 @@ struct FitCommand: CalCommand {
         return c
     }
 
+    /// How the fit band was narrowed to the measurement's usable range.
+    struct BandClamp: Encodable, Equatable {
+        var requestedMin: Double
+        var requestedMax: Double
+        var usableMin: Double
+        var usableMax: Double
+        var fittedMin: Double
+        var fittedMax: Double
+    }
+
+    /// Narrows `config.fmin/fmax` to `usable` (existing FitConfig fields only). Returns the clamp
+    /// when the band changed, nil otherwise. Throws when the two do not overlap.
+    static func clamp(_ config: inout FitConfig, to usable: ClosedRange<Double>) throws -> BandClamp? {
+        let lo = max(config.fmin, usable.lowerBound), hi = min(config.fmax, usable.upperBound)
+        guard hi > lo * 1.05 else {
+            throw CLIError.failure("The measurement's usable range \(Fmt.hz(usable.lowerBound))–\(Fmt.hz(usable.upperBound)) Hz "
+                                   + "does not overlap the fit band \(Fmt.hz(config.fmin))–\(Fmt.hz(config.fmax)) Hz; "
+                                   + "re-measure (longer sweep, less noise) or pass --ignore-usable-range",
+                                   code: "unusable-measurement")
+        }
+        guard lo != config.fmin || hi != config.fmax else { return nil }
+        let c = BandClamp(requestedMin: config.fmin, requestedMax: config.fmax, usableMin: usable.lowerBound,
+                          usableMax: usable.upperBound, fittedMin: lo, fittedMax: hi)
+        config.fmin = lo
+        config.fmax = hi
+        return c
+    }
+
     struct Output: Encodable {
         var target: String
         var preset: String
         var config: FitConfig
+        var usableRangeClamp: BandClamp?
         var filters: [PEQFilter]
         var preampDB: Double
         var maxCascadeGainDB: Double
@@ -147,7 +182,19 @@ struct FitCommand: CalCommand {
         let doc = try MeasurementDocument.load(measurement)
         let curve = try ctx.targets.resolve(target)
         let p = effectivePreset(for: curve)
-        let cfg = fitConfig(preset: p)
+        var cfg = fitConfig(preset: p)
+        var clamp: BandClamp?
+        if !ignoreUsableRange, let usable = doc.quality?.usableClosedRange {
+            clamp = try Self.clamp(&cfg, to: usable)
+            if let c = clamp {
+                io.note("Fit band clamped to the measurement's usable range: \(Fmt.hz(c.requestedMin))–\(Fmt.hz(c.requestedMax)) Hz → "
+                        + "\(Fmt.hz(c.fittedMin))–\(Fmt.hz(c.fittedMax)) Hz (usable \(Fmt.hz(c.usableMin))–\(Fmt.hz(c.usableMax)) Hz; "
+                        + "--ignore-usable-range to fit the full band)")
+            }
+        } else if ignoreUsableRange, let usable = doc.quality?.usableClosedRange,
+                  usable.lowerBound > cfg.fmin || usable.upperBound < cfg.fmax {
+            io.warn("fitting \(Fmt.hz(cfg.fmin))–\(Fmt.hz(cfg.fmax)) Hz although only \(Fmt.hz(usable.lowerBound))–\(Fmt.hz(usable.upperBound)) Hz is usable")
+        }
         let defaultKind: Profile.Kind = p == .headphone ? .headphones : (p == .room ? .speakers : .other)
         let fitted = Self.fit(measurement: doc, target: curve, config: cfg,
                               profileName: name ?? "\(curve.displayName) fit", kind: kind ?? defaultKind)
@@ -167,13 +214,14 @@ struct FitCommand: CalCommand {
             w.forEach { io.warn($0) }
             exported.append("\(spec.format.rawValue):\(spec.path)")
         }
-        let out = Output(target: curve.id, preset: p.rawValue, config: cfg, filters: result.filters,
+        let out = Output(target: curve.id, preset: p.rawValue, config: cfg, usableRangeClamp: clamp, filters: result.filters,
                          preampDB: result.preampDB, maxCascadeGainDB: result.maxCascadeGainDB,
                          bandMin: result.bandMin, bandMax: result.bandMax, targetOffsetDB: result.targetOffsetDB,
                          before: result.before, after: result.after, warnings: result.warnings,
                          profileID: savedID, exports: exported)
         try io.emit(out) {
-            var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), band \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz",
+            var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), band \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz"
+                            + (clamp != nil ? " (clamped to the usable range)" : ""),
                          ProfileSupport.filterRows(result.filters),
                          "Preamp: \(Fmt.db(result.preampDB, 2)) dB (cascade peak \(Fmt.db(result.maxCascadeGainDB, 2)) dB at \(Fmt.hz(result.maxCascadeGainFrequency)) Hz)",
                          "Error vs target: RMS \(Fmt.num(result.before.rmsDB)) → \(Fmt.num(result.after.rmsDB)) dB, "

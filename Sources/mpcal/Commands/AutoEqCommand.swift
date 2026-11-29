@@ -142,19 +142,20 @@ struct AutoEqCommand: ParsableCommand {
         }
 
         /// Chooses the index entry for `model`/`source`.
+        /// Maps MPProfile's single-call name resolution to an entry or a CLI error.
         static func choose(_ model: String, source: String?, formFactor: AutoEqFormFactor?,
                            in index: AutoEqIndex) throws -> AutoEqEntry {
-            let hits = index.search(model, formFactor: formFactor, limit: 10)
-            guard let top = hits.first else { throw CLIError.notFound("No AutoEq model matches \"\(model)\"") }
-            let exact = hits.filter { $0.match == .exact }
-            let chosen: AutoEqModel
-            if exact.count == 1 { chosen = exact[0].model } else if hits.count == 1 { chosen = top.model } else {
+            switch index.resolve(modelName: model, source: source, formFactor: formFactor) {
+            case .exact(let e, _), .unique(let e, _):
+                return e
+            case .ambiguous(let models):
                 throw CLIError.usage("\"\(model)\" matches several models; use the exact name: "
-                                     + hits.map { $0.model.name }.joined(separator: "; "))
+                                     + models.map(\.name).joined(separator: "; "))
+            case .notFound:
+                throw CLIError.notFound("No AutoEq model matches \"\(model)\"")
+            case .sourceUnavailable(let m, let requested):
+                throw CLIError.notFound("\(m.name) has no measurement by \"\(requested)\"; available: \(m.sources.joined(separator: ", "))")
             }
-            guard let source else { return chosen.preferred }
-            if let e = chosen.entries.first(where: { $0.source.compare(source, options: .caseInsensitive) == .orderedSame }) { return e }
-            throw CLIError.notFound("\(chosen.name) has no measurement by \"\(source)\"; available: \(chosen.sources.joined(separator: ", "))")
         }
 
         func execute(_ io: CommandIO) throws {
@@ -167,14 +168,17 @@ struct AutoEqCommand: ParsableCommand {
             let index = try AutoEqSupport.loadIndex(catalog)
             if case .staleCache(let reason) = index.origin { io.warn("offline (\(reason)); using a cached index at \(index.commit)") }
             let entry = try Self.choose(model, source: source, formFactor: formFactor, in: index)
-            let commit = index.commit
-            let result: AutoEqResult
-            do { result = try runBlocking { try await catalog.fetchResult(for: entry, commit: commit) } } catch {
+            let fetched: AutoEqProfileFetch
+            let profileName = name
+            do {
+                fetched = try runBlocking { try await catalog.fetchProfileWithWarnings(for: entry, in: index, name: profileName) }
+            } catch {
                 throw CLIError.failure("Cannot fetch \(entry.name) (\(entry.sourceDescription)): \(error.localizedDescription)",
                                        code: "autoeq-error")
             }
+            let result = fetched.result
             let saved: Profile
-            do { saved = try store.save(result.makeProfile(name: name)) } catch {
+            do { saved = try store.save(fetched.profile) } catch {
                 throw CLIError.failure("Cannot save profile: \(error.localizedDescription)", code: "io-error")
             }
             var assigned: String?
@@ -182,10 +186,10 @@ struct AutoEqCommand: ParsableCommand {
                 try store.updateAssignments { $0.assign(saved.id, to: DeviceMatch(deviceUID: d.uid, deviceName: d.name, dataSource: dataSource)) }
                 assigned = "\(d.name) [\(d.uid)]" + (dataSource.map { " / \($0)" } ?? "")
             }
-            result.warnings.forEach { io.warn($0) }
+            fetched.warnings.forEach { io.warn($0) }
             let summary = ProfileCommand.summary(saved, table: store.loadAssignments().table)
             try io.emit(Output(profile: summary, entry: .init(entry), attribution: result.attribution,
-                               notice: AutoEqAttribution.notice, warnings: result.warnings, assignedTo: assigned)) {
+                               notice: AutoEqAttribution.notice, warnings: fetched.warnings, assignedTo: assigned)) {
                 var lines = ["Imported \"\(saved.name)\" (\(saved.id.uuidString)): \(saved.filters.count) filters, "
                              + "preamp \(Fmt.db(saved.preampDB, 2)) dB",
                              ProfileSupport.filterRows(saved.filters),

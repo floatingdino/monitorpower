@@ -1,51 +1,34 @@
 import Foundation
 import MPCore
 
-// NOTE: Duplicate of functionality being added to MPCore by T01 (log-grid interpolation).
-// Kept internal here so MPCurves does not depend on in-flight MPCore API; consolidate later.
-
-/// Linear interpolation in log-frequency of a tabulated response, held flat (at the first/last
-/// value) outside the tabulated range.
-struct LogInterpolator {
-    let logF: [Double]
-    let mag: [Double]
-    let phase: [Double]?
-
-    init(_ response: FrequencyResponse) {
-        precondition(response.count >= 1, "cannot interpolate an empty response")
-        logF = response.frequencies.map { log2($0) }
-        mag = response.magnitudeDB
-        phase = response.phaseDeg
+/// Log-frequency interpolation of tabulated curves, held flat outside the table — a thin wrapper
+/// over MPCore's `FrequencyResponse.magnitude(at:extrapolation:)` / `resampled(to:extrapolation:)`
+/// with `.hold`.
+///
+/// T20: replaces MPCurves' private `LogInterpolator` (a duplicate of MPCore resampling). Results
+/// are the same up to floating-point rounding (the old code interpolated over log2 f, MPCore over
+/// ln f; `MPCurvesTests.InterpolationConsolidationTests` checks agreement to 1e-9 dB). Phase tables
+/// (mic calibration) are interpolated as plain values, without unwrapping, exactly as before:
+/// they are passed through the magnitude path.
+enum LogInterpolation {
+    /// Value at `frequency`; frequencies ≤ 0 take the first value (as before), an empty table 0.
+    static func magnitude(of r: FrequencyResponse, at frequency: Double) -> Double {
+        guard let first = r.magnitudeDB.first else { return 0 }
+        guard frequency > 0 else { return first }
+        return magnitudeOnly(r).magnitude(at: frequency, extrapolation: .hold) ?? first
     }
 
-    /// Fractional position of `frequency` (lower index and weight of the upper neighbour).
-    private func locate(_ frequency: Double) -> (Int, Double) {
-        let n = logF.count
-        guard frequency > 0 else { return (0, 0) }
-        let x = log2(frequency)
-        if n == 1 || x <= logF[0] { return (0, 0) }
-        if x >= logF[n - 1] { return (n - 1, 0) }
-        var lo = 0, hi = n - 1
-        while hi - lo > 1 {
-            let mid = (lo + hi) / 2
-            if logF[mid] <= x { lo = mid } else { hi = mid }
+    /// Values on `frequencies` (any order; non-positive entries take the first value).
+    static func magnitudes(of r: FrequencyResponse, on frequencies: [Double]) -> [Double] {
+        guard let first = r.magnitudeDB.first else { return frequencies.map { _ in 0 } }
+        let m = magnitudeOnly(r)
+        if frequencies.allSatisfy({ $0 > 0 }), let out = m.resampled(to: frequencies, extrapolation: .hold) {
+            return out.magnitudeDB
         }
-        let t = (x - logF[lo]) / (logF[hi] - logF[lo])
-        return (lo, t)
+        return frequencies.map { $0 > 0 ? (m.magnitude(at: $0, extrapolation: .hold) ?? first) : first }
     }
 
-    private func value(_ ys: [Double], _ pos: (Int, Double)) -> Double {
-        let (i, t) = pos
-        if t == 0 { return ys[i] }
-        return ys[i] + (ys[i + 1] - ys[i]) * t
-    }
-
-    func magnitude(at frequency: Double) -> Double {
-        value(mag, locate(frequency))
-    }
-
-    func phase(at frequency: Double) -> Double? {
-        guard let phase else { return nil }
-        return value(phase, locate(frequency))
+    private static func magnitudeOnly(_ r: FrequencyResponse) -> FrequencyResponse {
+        r.phaseDeg == nil ? r : FrequencyResponse(frequencies: r.frequencies, magnitudeDB: r.magnitudeDB)
     }
 }

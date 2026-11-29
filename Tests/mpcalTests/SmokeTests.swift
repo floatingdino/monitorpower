@@ -60,10 +60,12 @@ final class FakeAudioRunner: AudioRunner {
         let length = signal.count + Int(c.tailSeconds * c.sampleRate)
         var rec = [Float](repeating: 0, count: length)
         for i in 0..<played.count where i + delay < length { rec[i + delay] = played[i] }
-        return CapturedAudio(recording: c.inputChannels.map { _ in rec }, sampleRate: c.sampleRate,
-                             appliedGainDB: Double(20 * log10(scale)), reportedRoundTripFrames: delay,
-                             usedPrivateAggregate: c.outputDeviceUID != c.inputDeviceUID, overloadCount: 0,
-                             discontinuityCount: 0)
+        // A real `PlayRecordResult` through its public initialiser (T20).
+        return CapturedAudio(PlayRecordResult(
+            recording: c.inputChannels.map { _ in rec }, sampleRate: c.sampleRate, signalFrames: signal.count,
+            appliedGainDB: Double(20 * log10(scale)),
+            outputLatency: .init(device: delay, safetyOffset: 0, stream: 0, bufferFrames: 0),
+            usedPrivateAggregate: c.outputDeviceUID != c.inputDeviceUID))
     }
 }
 
@@ -81,11 +83,18 @@ class MPCalTestCase: XCTestCase {
         MPCalEnvironment.audioRunner = audio
         // No test may reach the network: AutoEq requests fail unless a test installs its own fake.
         MPCalEnvironment.autoEqTransportFactory = { FakeAutoEqTransport.offline() }
+        // Never the user's Trash: "trashed" profiles go to <temp store>/TestTrash.
+        let trashDir = store.appendingPathComponent("TestTrash", isDirectory: true)
+        MPCalEnvironment.trash = { url in
+            try FileManager.default.createDirectory(at: trashDir, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: trashDir.appendingPathComponent(url.lastPathComponent))
+        }
     }
 
     override func tearDownWithError() throws {
         MPCalEnvironment.deviceProvider = SystemDeviceProvider()
         MPCalEnvironment.audioRunner = SystemAudioRunner()
+        MPCalEnvironment.trash = { _ in throw CocoaError(.fileWriteNoPermission) } // tests outside MPCalTestCase may not trash
         try? FileManager.default.removeItem(at: store)
     }
 

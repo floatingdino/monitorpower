@@ -68,8 +68,13 @@ struct MeasureCommand: CalCommand {
         rates are never changed: both devices must already run at the same nominal rate.
 
         Channels are 0-based. --loopback-channel records an extra input channel carrying a cable \
-        loopback of the output; the delay between it and the measurement channel is reported \
-        (acoustic path length).
+        loopback of the output; it is analysed as a timing reference and the acoustic delay \
+        (measurement − loopback, sub-sample, immune to unreported device latency) is reported.
+
+        --compensate-preamp <profile> is for re-measuring with that profile live (correction \
+        engine running): its preamp attenuates the sweep, so the sweep is played |preamp| dB louder \
+        (never above the −6 dBFS limit) to keep the SNR, and −preamp dB is added to the response so \
+        levels compare with the uncorrected measurement.
 
         The saved JSON (--save) contains the frequency response (mic calibration applied), the \
         uncalibrated response, the quality report, device info, sweep configuration and the \
@@ -90,6 +95,8 @@ struct MeasureCommand: CalCommand {
     @Option(help: "Mic calibration file (miniDSP, REW .cal/.txt, Dayton, CSV).") var micCal: String?
     @Option(help: "0-based input channel carrying a loopback of the output, used as timing reference.")
     var loopbackChannel: Int?
+    @Option(help: "Profile (name/id/.mpprofile) live during this measurement: play |preamp| dB louder and add it back to the response.")
+    var compensatePreamp: String?
     @Option(help: "Save the measurement JSON here.") var save: String?
     @Option(help: "Save the raw recording (measurement channel, then loopback) as a WAV here.") var saveWav: String?
     @Option(help: "Free-form label stored in the measurement.") var label: String?
@@ -118,10 +125,21 @@ struct MeasureCommand: CalCommand {
         var levelDBFS: Double
         var playbackSeconds: Double
         var allowPhysicalOutput: Bool
+        var preampCompensation: PreampCompensation?
+    }
+
+    /// Sweep level and compensation for a profile preamp `preampDB` (≤ 0) on top of `level`: boost by
+    /// −preamp but never above `MeasureSafety.maxLevelDBFS`; the response always gets −preamp back.
+    static func compensated(level: Double, preampDB: Double, profile: String) -> (level: Double, PreampCompensation) {
+        let want = max(0, -preampDB)
+        let effective = min(level + want, MeasureSafety.maxLevelDBFS)
+        let boost = max(0, effective - level)
+        return (level + boost, PreampCompensation(profile: profile, preampDB: preampDB, responseOffsetDB: -preampDB,
+                                                  sweepBoostDB: boost))
     }
 
     /// Resolves devices and applies every safety and consistency check. Performs no audio I/O.
-    func plan(devices: [DeviceInfo]) throws -> Plan {
+    func plan(devices: [DeviceInfo], compensation: (preampDB: Double, profile: String)? = nil) throws -> Plan {
         try MeasureSafety.checkLevel(level)
         let out = try DeviceResolver.resolve(output, among: devices, direction: .output)
         try MeasureSafety.checkOutput(out, allowPhysical: allowPhysicalOutput)
@@ -138,11 +156,18 @@ struct MeasureCommand: CalCommand {
             throw CLIError.usage("\(out.name) runs at \(Int(fs)) Hz but \(inp.name) at \(Int(inp.sampleRate)) Hz; "
                                  + "set both to the same rate in Audio MIDI Setup (mpcal never changes rates)")
         }
-        let cfg = try sweep.config(sampleRate: fs, levelDBFS: level)
+        var effectiveLevel = level
+        var comp: PreampCompensation?
+        if let c = compensation {
+            (effectiveLevel, comp) = Self.compensated(level: level, preampDB: c.preampDB, profile: c.profile)
+        }
+        try MeasureSafety.checkLevel(effectiveLevel)
+        let cfg = try sweep.config(sampleRate: fs, levelDBFS: effectiveLevel)
         let s = LogSweep(config: cfg)
         return Plan(output: out, outputChannel: outChannel, input: inp, inputChannel: inChannel,
-                    loopbackChannel: loopbackChannel, sampleRate: fs, sweep: cfg, levelDBFS: level,
-                    playbackSeconds: Double(s.playback.count) / fs, allowPhysicalOutput: allowPhysicalOutput)
+                    loopbackChannel: loopbackChannel, sampleRate: fs, sweep: cfg, levelDBFS: effectiveLevel,
+                    playbackSeconds: Double(s.playback.count) / fs, allowPhysicalOutput: allowPhysicalOutput,
+                    preampCompensation: comp)
     }
 
     static func announcement(_ p: Plan) -> String {
@@ -153,12 +178,25 @@ struct MeasureCommand: CalCommand {
         s += "recording \"\(p.input.name)\" input channel \(p.inputChannel)"
         if let l = p.loopbackChannel { s += " (+ loopback channel \(l))" }
         s += String(format: ". Total %.1f s at %d Hz.", p.playbackSeconds, Int(p.sampleRate))
+        if let c = p.preampCompensation {
+            s += String(format: " Preamp compensation for %@: sweep +%.1f dB, response %+.1f dB.", c.profile,
+                        c.sweepBoostDB ?? 0, c.responseOffsetDB)
+        }
         return s
     }
 
     func execute(_ io: CommandIO) throws {
         let devices = try MPCalEnvironment.deviceProvider.devices()
-        let p = try plan(devices: devices)
+        var compensation: (preampDB: Double, profile: String)?
+        if let ref = compensatePreamp {
+            let prof = try ProfileSupport.resolveOrLoad(ref, in: context.profileStore)
+            compensation = (prof.preampDB, "\(prof.name) (\(prof.id.uuidString))")
+        }
+        let p = try plan(devices: devices, compensation: compensation)
+        if let c = p.preampCompensation, let boost = c.sweepBoostDB, boost < c.responseOffsetDB - 1e-9 {
+            io.warn(String(format: "the %.1f dB sweep boost for the preamp is capped at %.1f dB by the %.0f dBFS limit; SNR will be %.1f dB lower than uncorrected",
+                           c.responseOffsetDB, boost, MeasureSafety.maxLevelDBFS, c.responseOffsetDB - boost))
+        }
         let micCal = try MeasurementPipeline.loadMicCal(micCal)
         io.note(Self.announcement(p))
         if dryRun {
@@ -191,7 +229,9 @@ struct MeasureCommand: CalCommand {
         }
         var outcome = try MeasurementPipeline.analyze(
             recording: captured.recording[0], loopback: p.loopbackChannel == nil ? nil : captured.recording[1],
-            sweep: sweepSignal, micCal: micCal, source: "measure", label: label)
+            sweep: sweepSignal, micCal: micCal, source: "measure", label: label,
+            responseOffsetDB: p.preampCompensation?.responseOffsetDB ?? 0)
+        outcome.document.preampCompensation = p.preampCompensation
         outcome.document.capture = CaptureInfo(
             output: p.output, outputChannel: p.outputChannel, input: p.input, inputChannel: p.inputChannel,
             loopbackChannel: p.loopbackChannel, sampleRate: captured.sampleRate, appliedGainDB: captured.appliedGainDB,

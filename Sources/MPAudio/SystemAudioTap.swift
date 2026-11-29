@@ -46,14 +46,56 @@ public final class SystemAudioTap {
         public var muteBehavior: MuteBehavior = .unmuted
         /// Name shown in HAL diagnostics.
         public var name: String = "MonitorPower System Tap"
+        /// Tap only these processes (an include-list) instead of all-but-excluded (T20). PIDs without
+        /// a HAL audio-process object are skipped; `excludeCurrentProcess`/`excludedPIDs` are ignored.
+        public var includedPIDs: [pid_t]? = nil
+        /// Tap only audio destined for this output device (T20). With `stream` the tap follows that
+        /// device stream's format; without, it is a stereo/mono mixdown restricted to the device.
+        public var deviceUID: String? = nil
+        /// Device stream index for `deviceUID` (0 = first output stream). Ignored without `deviceUID`.
+        public var stream: Int? = nil
 
         public init(mono: Bool = false, excludeCurrentProcess: Bool = true, excludedPIDs: [pid_t] = [],
-                    muteBehavior: MuteBehavior = .unmuted, name: String = "MonitorPower System Tap") {
+                    muteBehavior: MuteBehavior = .unmuted, name: String = "MonitorPower System Tap",
+                    includedPIDs: [pid_t]? = nil, deviceUID: String? = nil, stream: Int? = nil) {
             self.mono = mono
             self.excludeCurrentProcess = excludeCurrentProcess
             self.excludedPIDs = excludedPIDs
             self.muteBehavior = muteBehavior
             self.name = name
+            self.includedPIDs = includedPIDs
+            self.deviceUID = deviceUID
+            self.stream = stream
+        }
+
+        /// The `CATapDescription` these options describe (public CoreAudio API only).
+        public func makeDescription() -> CATapDescription {
+            let desc: CATapDescription
+            if let pids = includedPIDs {
+                let objs = pids.compactMap { SystemAudioTap.processObject(pid: $0) }
+                if let uid = deviceUID, let stream {
+                    desc = CATapDescription(processes: objs, deviceUID: uid, stream: UInt(max(0, stream)))
+                } else {
+                    desc = mono ? CATapDescription(monoMixdownOfProcesses: objs)
+                                : CATapDescription(stereoMixdownOfProcesses: objs)
+                    if let uid = deviceUID { desc.deviceUID = uid }
+                }
+            } else {
+                var excluded: [AudioObjectID] = []
+                if excludeCurrentProcess, let me = SystemAudioTap.processObject(pid: getpid()) { excluded.append(me) }
+                excluded += excludedPIDs.compactMap { SystemAudioTap.processObject(pid: $0) }
+                if let uid = deviceUID, let stream {
+                    desc = CATapDescription(excludingProcesses: excluded, deviceUID: uid, stream: UInt(max(0, stream)))
+                } else {
+                    desc = mono ? CATapDescription(monoGlobalTapButExcludeProcesses: excluded)
+                                : CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
+                    if let uid = deviceUID { desc.deviceUID = uid }
+                }
+            }
+            desc.name = name
+            desc.isPrivate = true
+            desc.muteBehavior = muteBehavior.ca
+            return desc
         }
     }
 
@@ -73,6 +115,20 @@ public final class SystemAudioTap {
         /// HAL timestamps for the cycle.
         public let inputTime: AudioTimeStamp
         public let outputTime: AudioTimeStamp
+
+        /// Memberwise initialiser (T20): lets tests drive render blocks with their own buffer lists,
+        /// without Core Audio. The pointers must stay valid for the duration of the call.
+        public init(input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>,
+                    frameCount: Int, tapFirstChannel: Int, tapChannelCount: Int,
+                    inputTime: AudioTimeStamp = AudioTimeStamp(), outputTime: AudioTimeStamp = AudioTimeStamp()) {
+            self.input = input
+            self.output = output
+            self.frameCount = frameCount
+            self.tapFirstChannel = tapFirstChannel
+            self.tapChannelCount = tapChannelCount
+            self.inputTime = inputTime
+            self.outputTime = outputTime
+        }
 
         /// Pointer + stride to read tap channel `c` (0-based within the tap), or nil if absent.
         public func tapChannel(_ c: Int) -> (UnsafePointer<Float>, stride: Int)? {
@@ -128,18 +184,17 @@ public final class SystemAudioTap {
         let p = UnsafeMutablePointer<Int>.allocate(capacity: 1); p.initialize(to: 0); return p
     }()
 
-    /// Create the tap (no I/O yet, no prompt observed at this stage on macOS 26).
-    public init(options: Options = Options()) throws {
+    /// Create the tap (no I/O yet, no prompt observed at this stage on macOS 26). The tap is built
+    /// from `options.makeDescription()` (global, process include-list and/or device-scoped).
+    public convenience init(options: Options = Options()) throws {
+        try self.init(description: options.makeDescription(), options: options)
+    }
+
+    /// Create a tap from a prepared `CATapDescription` (T20), e.g. one MPEngine built itself.
+    /// `options` is kept for `name` (aggregate naming) and reference; its tap fields are not
+    /// applied. The description is used as is (set `isPrivate` yourself if wanted).
+    public init(description desc: CATapDescription, options: Options = Options()) throws {
         self.options = options
-        var excluded: [AudioObjectID] = []
-        if options.excludeCurrentProcess, let me = SystemAudioTap.processObject(pid: getpid()) { excluded.append(me) }
-        excluded += options.excludedPIDs.compactMap { SystemAudioTap.processObject(pid: $0) }
-        let desc = options.mono
-            ? CATapDescription(monoGlobalTapButExcludeProcesses: excluded)
-            : CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
-        desc.name = options.name
-        desc.isPrivate = true
-        desc.muteBehavior = options.muteBehavior.ca
         var id = AudioObjectID(kAudioObjectUnknown)
         try check(AudioHardwareCreateProcessTap(desc, &id), "AudioHardwareCreateProcessTap")
         tapID = id
@@ -187,8 +242,11 @@ public final class SystemAudioTap {
     ///     aggregate whose output list is empty (a "null sink").
     ///   - startTimeout: how long to wait for the aggregate to publish the tap's input channels.
     ///   - render: realtime block (see ``RenderBlock``).
+    ///   - bufferFrameSize: optional IO buffer size (frames) requested on the aggregate *before*
+    ///     `AudioDeviceStart` (clamped to `kAudioDevicePropertyBufferFrameSizeRange`), so the IOProc
+    ///     starts at that size without a reconfiguration. Nil keeps the HAL default.
     public func start(outputDeviceUID: String? = nil, startTimeout: TimeInterval = 2,
-                      render: @escaping RenderBlock) throws {
+                      bufferFrameSize: Int? = nil, render: @escaping RenderBlock) throws {
         precondition(!destroyed, "tap invalidated")
         guard aggregate == nil else { return }
         var subInputs = 0, subOutputs = 0
@@ -223,6 +281,7 @@ public final class SystemAudioTap {
             agg.destroy()
             throw MPAudioError.coreAudio(status: status, operation: "AudioDeviceCreateIOProcIDWithBlock(tap)")
         }
+        if let bufferFrameSize { Self.setBufferFrameSize(agg.id, bufferFrameSize) }
         let startStatus = AudioDeviceStart(agg.id, proc)
         guard startStatus == noErr else {
             AudioDeviceDestroyIOProcID(agg.id, proc)
@@ -250,6 +309,25 @@ public final class SystemAudioTap {
         guard !destroyed else { return }
         destroyed = true
         AudioHardwareDestroyProcessTap(tapID)
+    }
+
+    /// Requests `frames` as this process's IO buffer size on `device`, clamped to the device's
+    /// `kAudioDevicePropertyBufferFrameSizeRange`. Returns the size the device reports afterwards.
+    @discardableResult
+    static func setBufferFrameSize(_ device: AudioObjectID, _ frames: Int) -> Int? {
+        var target = UInt32(max(1, frames))
+        if let range = try? HAL.get(device, HAL.address(kAudioDevicePropertyBufferFrameSizeRange),
+                                    initial: AudioValueRange(mMinimum: 0, mMaximum: 0)), range.mMaximum > 0 {
+            target = UInt32(min(max(Double(target), range.mMinimum), range.mMaximum))
+        }
+        try? HAL.set(device, HAL.address(kAudioDevicePropertyBufferFrameSize), target)
+        return (try? HAL.get(device, HAL.address(kAudioDevicePropertyBufferFrameSize), initial: UInt32(0))).map(Int.init)
+    }
+
+    /// IO buffer size of the running aggregate in frames (nil when stopped).
+    public var bufferFrameSize: Int? {
+        aggregate.flatMap { try? HAL.get($0.id, HAL.address(kAudioDevicePropertyBufferFrameSize), initial: UInt32(0)) }
+            .map(Int.init)
     }
 
     // MARK: Process objects

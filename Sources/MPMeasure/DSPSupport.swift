@@ -2,9 +2,13 @@ import Accelerate
 import Foundation
 import MPCore
 
-/// Internal DSP helpers. Some of these duplicate functionality that MPCore is gaining
-/// (dB conversion, log-grid generation, FFT convolution); they are kept internal so they
-/// can be swapped for the MPCore versions later without touching the public API.
+/// Internal DSP helpers that MPCore has no public equivalent for.
+///
+/// T20 consolidation: phase wrapping now uses `FrequencyResponse.wrapPhase` (identical rule,
+/// (−180°, 180°]). `logGrid` stays because its end-point
+/// rule differs from `FrequencyGrid.logSpaced` (it appends `fmax` whenever the last whole step falls
+/// short; `logSpaced` snaps the last point onto `fmax` when within 1 % of a step), and switching
+/// would move analysis grid points. MPCore has no public dB helpers.
 enum DSP {
     static func dB20(_ x: Double) -> Double { 20 * log10(max(x, 1e-300)) }
     static func dB10(_ x: Double) -> Double { 10 * log10(max(x, 1e-300)) }
@@ -27,7 +31,7 @@ enum DSP {
         return 0.5 - 0.5 * cos(Double.pi * x)
     }
 
-    /// Linear convolution via FFT.
+    /// Linear convolution via FFT (used by tests).
     static func fftConvolve(_ a: [Double], _ b: [Double]) -> [Double] {
         guard !a.isEmpty, !b.isEmpty else { return [] }
         let outCount = a.count + b.count - 1
@@ -69,13 +73,6 @@ enum DSP {
         return out
     }
 
-    /// Wrap degrees into (-180, 180].
-    static func wrapDegrees(_ d: Double) -> Double {
-        var x = d.truncatingRemainder(dividingBy: 360)
-        if x <= -180 { x += 360 }
-        if x > 180 { x -= 360 }
-        return x
-    }
 }
 
 /// Evaluates the DTFT of a (windowed) segment at arbitrary frequencies using vDSP.

@@ -2,10 +2,9 @@ import Foundation
 import MPCore
 
 /// Where an AutoEq-derived profile came from. Stored in the profile's notes (human-readable) and,
-/// machine-readably, in `Profile.unknownFields[AutoEqAttribution.profileFieldKey]` (preserved by
-/// `ProfileStore` across saves); read it back with `Profile.autoEqAttribution`.
+/// machine-readably, in `Profile.attribution` (since T20; JSON key `attribution`).
 public struct AutoEqAttribution: Codable, Equatable, Sendable {
-    /// Key under which the attribution is stored in `Profile.unknownFields`.
+    /// Key under which pre-T20 files stored the attribution in `Profile.unknownFields` (still read).
     public static let profileFieldKey = "autoEqAttribution"
 
     /// Shown with every AutoEq profile: the data is not ours and is not redistributed.
@@ -137,7 +136,7 @@ public struct AutoEqResult: Sendable {
     }
 
     /// A `.headphones` profile with source `.importedAutoEq`, the imported filters/preamp,
-    /// attribution in `notes` and in `unknownFields`, and, when curves were fetched, one
+    /// attribution in `notes` and in `attribution`, and, when curves were fetched, one
     /// measurement snapshot (raw, with `raw + parametric_eq` as the predicted correction) and the
     /// AutoEq target as `targetCurve`.
     public func makeProfile(name: String? = nil, now: Date = Date()) -> Profile {
@@ -158,8 +157,10 @@ public struct AutoEqResult: Sendable {
 
 extension Profile {
     /// AutoEq provenance stored by `AutoEqResult.makeProfile`, if any. Setting nil removes it.
+    ///
+    /// Since T20 this is an alias of the first-class `attribution` property.
     public var autoEqAttribution: AutoEqAttribution? {
-        get { try? unknownFields[AutoEqAttribution.profileFieldKey]?.decode(as: AutoEqAttribution.self) }
-        set { unknownFields[AutoEqAttribution.profileFieldKey] = try? newValue.map { try JSONValue(encoding: $0) } }
+        get { attribution }
+        set { attribution = newValue }
     }
 }

@@ -149,10 +149,59 @@ public enum REWFilterCodec {
     }
 
     /// REW-style text for a profile. REW's format has no channel concept: per-channel profiles
-    /// export the requested channel (default left).
+    /// export the requested channel (default left); use ``exportPerChannel(_:date:slotCount:)`` or
+    /// ``writePerChannel(_:to:date:slotCount:)`` to get every channel.
     public static func export(_ profile: Profile, channel: AudioChannel = .left, date: Date? = nil,
                               slotCount: Int? = nil) -> String {
         export(profile.eq(for: channel), title: profile.name, notes: profile.notes, date: date, slotCount: slotCount)
+    }
+
+    /// One channel's REW text, as produced by ``exportPerChannel(_:date:slotCount:)``.
+    public struct ChannelText: Equatable, Sendable {
+        /// The channel this text applies to; nil when the profile is stereo-linked (one text for both).
+        public var channel: AudioChannel?
+        /// REW-style filter text.
+        public var text: String
+        /// File-name suffix to tell the files apart: `""` (linked), `"-L"` or `"-R"`.
+        public var fileSuffix: String {
+            switch channel { case nil: ""; case .left?: "-L"; case .right?: "-R" }
+        }
+    }
+
+    /// REW-style text per channel. REW's format has no channel concept, so a per-channel profile
+    /// becomes one block per channel (left, right), each titled `<name> — Left/Right`; a
+    /// stereo-linked profile gives a single block with `channel == nil`.
+    public static func exportPerChannel(_ profile: Profile, date: Date? = nil, slotCount: Int? = nil) -> [ChannelText] {
+        if profile.isStereoLinked || profile.eq(for: .left) == profile.eq(for: .right) {
+            return [ChannelText(channel: nil, text: export(profile, channel: .left, date: date, slotCount: slotCount))]
+        }
+        return AudioChannel.allCases.map { ch in
+            let title = "\(profile.name) — \(ch == .left ? "Left" : "Right")"
+            return ChannelText(channel: ch, text: export(profile.eq(for: ch), title: title, notes: profile.notes,
+                                                         date: date, slotCount: slotCount))
+        }
+    }
+
+    /// Writes ``exportPerChannel(_:date:slotCount:)`` to disk: `url` itself for a linked profile,
+    /// otherwise one file per channel named by inserting `-L` / `-R` before the extension
+    /// (`room.txt` → `room-L.txt`, `room-R.txt`). Returns the written URLs (left first).
+    @discardableResult
+    public static func writePerChannel(_ profile: Profile, to url: URL, date: Date? = nil,
+                                       slotCount: Int? = nil) throws -> [URL] {
+        try exportPerChannel(profile, date: date, slotCount: slotCount).map { part in
+            let target = fileURL(url, suffix: part.fileSuffix)
+            try Data(part.text.utf8).write(to: target, options: .atomic)
+            return target
+        }
+    }
+
+    /// `url` with `suffix` inserted before the extension.
+    public static func fileURL(_ url: URL, suffix: String) -> URL {
+        guard !suffix.isEmpty else { return url }
+        let ext = url.pathExtension
+        let stem = url.deletingPathExtension().lastPathComponent + suffix
+        let dir = url.deletingLastPathComponent()
+        return ext.isEmpty ? dir.appendingPathComponent(stem) : dir.appendingPathComponent(stem).appendingPathExtension(ext)
     }
 
     static func line(_ n: Int, _ f: PEQFilter) -> String {

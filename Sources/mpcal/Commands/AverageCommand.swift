@@ -41,7 +41,7 @@ struct AverageCommand: CalCommand {
         let avg: FrequencyResponse
         do {
             avg = try ResponseAverager.average(responses, method: method == .power ? .power : .vector,
-                                               alignment: align.map { .band(lower: $0.low, upper: $0.high) } ?? MPMeasure.LevelAlignment.none)
+                                               alignment: align.map { .band(lower: $0.low, upper: $0.high) } ?? ResponseLevelAlignment.none)
         } catch MeasurementError.missingPhase {
             throw CLIError.usage("Vector averaging needs phase in every measurement; use --method power")
         } catch {

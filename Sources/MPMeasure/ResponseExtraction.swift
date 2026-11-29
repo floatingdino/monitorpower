@@ -41,6 +41,11 @@ public enum PhaseReference: Sendable, Equatable, Codable {
     case reference
     /// Relative to sample 0 of the IR buffer.
     case bufferStart
+    /// Relative to the arrival of a loopback timing reference (T20): the acoustic delay stays in
+    /// the phase, so measurements share the playback time base. Needs a timing reference
+    /// (`MeasurementAnalyzer.analyze(recording:timingReference:sweep:config:)` or the
+    /// `timingReferenceOffsetSamples` argument); without one it behaves like `.reference`.
+    case timingReference
 }
 
 /// Converts impulse responses to `FrequencyResponse`s on a log grid.
@@ -55,17 +60,29 @@ public enum ResponseExtractor {
     public static func complexResponse(of ir: ImpulseResponse, windowing: IRWindowing,
                                        frequencies: [Double],
                                        phaseReference: PhaseReference = .reference) -> [(re: Double, im: Double)] {
+        complexResponse(of: ir, windowing: windowing, frequencies: frequencies, phaseReference: phaseReference,
+                        timingReferenceOffsetSamples: nil)
+    }
+
+    /// Complex response with an explicit timing reference: for `.timingReference` the phase is
+    /// referenced to `ir.referenceIndex − timingReferenceOffsetSamples` (the reference arrival when
+    /// the offset is the acoustic delay). A nil offset makes `.timingReference` act like `.reference`.
+    public static func complexResponse(of ir: ImpulseResponse, windowing: IRWindowing,
+                                       frequencies: [Double], phaseReference: PhaseReference,
+                                       timingReferenceOffsetSamples: Double?) -> [(re: Double, im: Double)] {
         let fs = ir.sampleRate
         let dtft = DTFTEvaluator()
+        // Reference position relative to the IR peak (0 = peak).
+        let shift: Double = phaseReference == .timingReference ? -(timingReferenceOffsetSamples ?? 0) : 0
         func segment(_ gate: FixedGate) -> (seg: [Double], ref: Double) {
             let g = gate.apply(to: ir)
             let lo = ir.referenceIndex - g.referenceIndex
-            let ref = phaseReference == .reference ? Double(g.referenceIndex) : Double(-lo)
+            let ref = phaseReference == .bufferStart ? Double(-lo) : Double(g.referenceIndex) + shift
             return (g.samples, ref)
         }
         switch windowing {
         case .none:
-            let ref = phaseReference == .reference ? Double(ir.referenceIndex) : 0
+            let ref = phaseReference == .bufferStart ? 0 : Double(ir.referenceIndex) + shift
             return frequencies.map { dtft.evaluate(ir.samples, ref: ref, omega: 2 * .pi * $0 / fs) }
         case .gate(let gate):
             let s = segment(gate)
@@ -85,10 +102,20 @@ public enum ResponseExtractor {
                                          frequencies: [Double],
                                          phaseReference: PhaseReference = .reference,
                                          levelOffsetDB: Double = 0) -> FrequencyResponse {
+        frequencyResponse(of: ir, windowing: windowing, frequencies: frequencies, phaseReference: phaseReference,
+                          timingReferenceOffsetSamples: nil, levelOffsetDB: levelOffsetDB)
+    }
+
+    /// As `frequencyResponse(of:windowing:frequencies:phaseReference:levelOffsetDB:)` with an
+    /// explicit timing-reference offset (see `complexResponse(…timingReferenceOffsetSamples:)`).
+    public static func frequencyResponse(of ir: ImpulseResponse, windowing: IRWindowing,
+                                         frequencies: [Double], phaseReference: PhaseReference,
+                                         timingReferenceOffsetSamples: Double?,
+                                         levelOffsetDB: Double = 0) -> FrequencyResponse {
         let c = complexResponse(of: ir, windowing: windowing, frequencies: frequencies,
-                                phaseReference: phaseReference)
+                                phaseReference: phaseReference, timingReferenceOffsetSamples: timingReferenceOffsetSamples)
         let mag = c.map { DSP.dB20(hypot($0.re, $0.im)) + levelOffsetDB }
-        let ph = c.map { DSP.wrapDegrees(atan2($0.im, $0.re) * 180 / .pi) }
+        let ph = c.map { FrequencyResponse.wrapPhase(atan2($0.im, $0.re) * 180 / .pi) }
         return FrequencyResponse(frequencies: frequencies, magnitudeDB: mag, phaseDeg: ph)
     }
 

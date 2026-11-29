@@ -172,14 +172,7 @@ struct ProfileCommand: ParsableCommand {
         func execute(_ io: CommandIO) throws {
             let store = context.profileStore
             let p = try ProfileSupport.resolve(profile, in: store)
-            do {
-                if permanent {
-                    try store.delete(id: p.id)
-                } else {
-                    try FileManager.default.trashItem(at: store.url(for: p.id), resultingItemURL: nil)
-                    try store.updateAssignments { $0.removeReferences(to: p.id) }
-                }
-            } catch {
+            do { try store.delete(id: p.id, removeAssignments: true, permanently: permanent) } catch {
                 throw CLIError.failure("Cannot delete \(p.name): \(error.localizedDescription)", code: "io-error")
             }
             try io.emit(Output(deleted: p.id, name: p.name, permanent: permanent)) {

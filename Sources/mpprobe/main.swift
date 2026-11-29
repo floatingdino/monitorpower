@@ -39,7 +39,14 @@ for (i, rec) in r.recording.enumerated() {
     print(String(format: "input ch %d: peak %.1f dBFS, rms %.1f dBFS, noise floor %.1f dBFS, latency %d samples, IR peak/noise %.1f dB, verdict %@",
                  ins[i], q.peakDBFS, q.rmsDBFS, q.noiseFloorDBFS ?? .nan, res.latencySamples, q.irPeakToNoiseDB ?? .nan, "\(q.verdict)"))
     for m in q.reasons { print("   - \(m)") }
-    print("   band SNR: " + q.bandSNR.map { String(format: "%.0fHz:%.0f", $0.centerFrequency, $0.snrDB) }.joined(separator: " "))
+    print("   band SNR (raw/effective): " + q.bandSNR.map {
+        String(format: "%.0fHz:%.0f/%.0f", $0.centerFrequency, $0.snrDB, $0.effectiveSNRDB) }.joined(separator: " "))
+    print("   usable range: " + (q.usableRange.map { String(format: "%.0f–%.0f Hz", $0.lowerBound, $0.upperBound) } ?? "none"))
+    if let rec = q.recommendation {
+        print(String(format: "   recommendation: x%.1f sweep energy (%.1f s sweep or %d repeats) for %@", rec.energyScale,
+                     rec.suggestedDuration, rec.suggestedRepeats, rec.bands.map { String(format: "%.0f", $0) }.joined(separator: ",") + " Hz")
+              + (rec.unreachableBands.isEmpty ? "" : "; unreachable " + rec.unreachableBands.map { String(format: "%.0f", $0) }.joined(separator: ",") + " Hz"))
+    }
     var fr = res.response.smoothed(octaveFraction: 3)
     if i == r.recording.count - 1, let cal { fr = cal.apply(to: fr) }
     let pts: [Double] = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]

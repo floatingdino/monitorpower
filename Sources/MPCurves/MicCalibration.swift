@@ -109,7 +109,7 @@ public struct MicCalibration: Codable, Equatable, Sendable {
     /// The mic's deviation in dB at `frequency`, log-frequency interpolated and held flat at the
     /// first/last calibrated value outside the calibrated range.
     public func deviation(at frequency: Double) -> Double {
-        LogInterpolator(response).magnitude(at: frequency)
+        LogInterpolation.magnitude(of: response, at: frequency)
     }
 
     /// Removes the microphone's colouration from a measurement.
@@ -119,13 +119,13 @@ public struct MicCalibration: Codable, Equatable, Sendable {
     /// calibration and the measurement carry phase, the calibration phase is subtracted too;
     /// otherwise the measurement's phase is passed through unchanged.
     public func apply(to measurement: FrequencyResponse) -> FrequencyResponse {
-        let interp = LogInterpolator(response)
-        let mags = zip(measurement.frequencies, measurement.magnitudeDB).map { f, m in
-            m - interp.magnitude(at: f)
-        }
+        let dev = LogInterpolation.magnitudes(of: response, on: measurement.frequencies)
+        let mags = zip(measurement.magnitudeDB, dev).map { $0 - $1 }
         var phase = measurement.phaseDeg
-        if let mp = measurement.phaseDeg, response.phaseDeg != nil {
-            phase = zip(measurement.frequencies, mp).map { f, p in p - (interp.phase(at: f) ?? 0) }
+        if let mp = measurement.phaseDeg, let cp = response.phaseDeg {
+            let calPhase = LogInterpolation.magnitudes(
+                of: FrequencyResponse(frequencies: response.frequencies, magnitudeDB: cp), on: measurement.frequencies)
+            phase = zip(mp, calPhase).map { $0 - $1 }
         }
         return FrequencyResponse(frequencies: measurement.frequencies, magnitudeDB: mags, phaseDeg: phase)
     }

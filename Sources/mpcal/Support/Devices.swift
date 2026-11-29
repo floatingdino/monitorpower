@@ -90,16 +90,33 @@ struct SystemDeviceProvider: DeviceProvider {
     func devices() throws -> [DeviceInfo] { try AudioDevice.all().map(DeviceInfo.init) }
 }
 
-/// What a play+record run returned (our own type: `PlayRecordResult` has no public initialiser).
+/// What a play+record run returned: a thin wrapper over `MPAudio.PlayRecordResult` (which has a
+/// public initialiser since T20, so fakes build real results), kept as the test seam.
 struct CapturedAudio {
-    var recording: [[Float]]
-    var sampleRate: Double
-    var appliedGainDB: Double
-    var reportedRoundTripFrames: Int
-    var usedPrivateAggregate: Bool
-    var overloadCount: Int
-    var discontinuityCount: Int
-    var isClean: Bool { overloadCount == 0 && discontinuityCount == 0 }
+    var result: PlayRecordResult
+
+    init(_ result: PlayRecordResult) { self.result = result }
+
+    /// Convenience for fakes: a result whose reported round trip is `reportedRoundTripFrames`
+    /// (attributed to the output side).
+    init(recording: [[Float]], sampleRate: Double, appliedGainDB: Double, reportedRoundTripFrames: Int,
+         usedPrivateAggregate: Bool, overloadCount: Int, discontinuityCount: Int) {
+        result = PlayRecordResult(
+            recording: recording, sampleRate: sampleRate, signalFrames: recording.first?.count ?? 0,
+            appliedGainDB: appliedGainDB,
+            outputLatency: AudioDevice.Latency(device: reportedRoundTripFrames, safetyOffset: 0, stream: 0, bufferFrames: 0),
+            usedPrivateAggregate: usedPrivateAggregate, overloadCount: overloadCount,
+            discontinuityCount: discontinuityCount)
+    }
+
+    var recording: [[Float]] { result.recording }
+    var sampleRate: Double { result.sampleRate }
+    var appliedGainDB: Double { result.appliedGainDB }
+    var reportedRoundTripFrames: Int { result.reportedRoundTripFrames }
+    var usedPrivateAggregate: Bool { result.usedPrivateAggregate }
+    var overloadCount: Int { result.overloadCount }
+    var discontinuityCount: Int { result.discontinuityCount }
+    var isClean: Bool { result.isClean }
 }
 
 /// Performs play+record (swappable in tests so the measurement path runs without audio I/O).
@@ -111,11 +128,7 @@ protocol AudioRunner {
 /// unless `allowPhysicalOutput` is set, and caps the peak at `maxOutputGainDB`).
 struct SystemAudioRunner: AudioRunner {
     func playRecord(_ configuration: PlayRecordSession.Configuration, signal: [Float]) throws -> CapturedAudio {
-        let r = try PlayRecordSession(configuration).run(signal: signal)
-        return CapturedAudio(recording: r.recording, sampleRate: r.sampleRate, appliedGainDB: r.appliedGainDB,
-                             reportedRoundTripFrames: r.reportedRoundTripFrames,
-                             usedPrivateAggregate: r.usedPrivateAggregate, overloadCount: r.overloadCount,
-                             discontinuityCount: r.discontinuityCount)
+        CapturedAudio(try PlayRecordSession(configuration).run(signal: signal))
     }
 }
 
@@ -125,6 +138,9 @@ enum MPCalEnvironment {
     static var audioRunner: AudioRunner = SystemAudioRunner()
     /// Network access for the AutoEq catalog (tests inject a fake; never the network).
     static var autoEqTransportFactory: () -> AutoEqTransport = { URLSessionAutoEqTransport() }
+    /// How `profile delete` disposes of a profile file without `--permanent` (the user's Trash;
+    /// tests inject a closure so they never touch it).
+    static var trash: ProfileStore.TrashHandler = ProfileStore.systemTrash
 }
 
 /// Name/UID lookup over a device list.

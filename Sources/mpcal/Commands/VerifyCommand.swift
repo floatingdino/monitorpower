@@ -15,6 +15,11 @@ struct VerifyCommand: CalCommand {
         the measurement is smoothed (--smoothing, default 1/6 octave), and each octave band passes \
         when its maximum deviation is within --tolerance (and its RMS within --rms-tolerance when \
         given). Exit status 4 when any band fails.
+
+        --compensate-preamp <profile> is for measurements taken with that profile live (e.g. \
+        re-measured through the correction engine): its preamp lowered the measured level, so \
+        −preamp dB is added back before levels are checked (reported as targetOffsetDB). It does \
+        not apply the profile's filters (that is --profile).
         """)
 
     @OptionGroup var global: GlobalOptions
@@ -27,6 +32,8 @@ struct VerifyCommand: CalCommand {
     @Option(help: "Level-alignment band, lo:hi (default 200:2000, clipped to the checked band).") var align: FrequencyBand?
     @Option(help: "Apply this stored profile (name/id) or .mpprofile file to the measurement first.") var profile: String?
     @Option(help: "Which profile channel to apply: left | right.") var channel: AudioChannel = .left
+    @Option(help: "The measurement was taken with this profile (name/id/.mpprofile) live: add back its preamp before checking levels.")
+    var compensatePreamp: String?
 
     func validate() throws {
         guard tolerance > 0 else { throw ValidationError("--tolerance must be > 0 dB") }
@@ -54,6 +61,7 @@ struct VerifyCommand: CalCommand {
         var maxAbsFrequency: Double
         var bands: [Band]
         var appliedProfile: String?
+        var preampCompensation: PreampCompensation?
     }
 
     /// Pure comparison used by the command (and tests).
@@ -78,7 +86,7 @@ struct VerifyCommand: CalCommand {
         let out = Output(pass: !bands.isEmpty && bands.allSatisfy(\.pass), target: "", bandMin: lo, bandMax: hi,
                          toleranceDB: tolerance, rmsToleranceDB: rmsTolerance, targetOffsetDB: offset,
                          rmsDB: stats.rmsDB, maxAbsDB: stats.maxAbsDB, maxAbsFrequency: stats.maxAbsFrequency,
-                         bands: bands, appliedProfile: nil)
+                         bands: bands, appliedProfile: nil, preampCompensation: nil)
         return (out, aligned)
     }
 
@@ -88,16 +96,19 @@ struct VerifyCommand: CalCommand {
         let curve = try ctx.targets.resolve(target)
         var response = doc.response
         var applied: String?
-        if let profile {
-            let p: Profile
-            let path = (profile as NSString).expandingTildeInPath
-            if FileManager.default.fileExists(atPath: path) {
-                do { p = try NativeProfileCodec.read(from: URL(fileURLWithPath: path)) } catch {
-                    throw CLIError.failure("Cannot read profile file \(profile): \(error.localizedDescription)", code: "parse-error")
-                }
-            } else {
-                p = try ProfileSupport.resolve(profile, in: ctx.profileStore)
+        var compensation: PreampCompensation?
+        if let ref = compensatePreamp {
+            let p = try ProfileSupport.resolveOrLoad(ref, in: ctx.profileStore)
+            let pre = p.eq(for: channel).preampDB
+            compensation = PreampCompensation(profile: "\(p.name) (\(p.id.uuidString))", preampDB: pre,
+                                              responseOffsetDB: -pre, sweepBoostDB: nil)
+            if doc.preampCompensation != nil {
+                io.warn("the measurement already has preamp compensation applied (\(doc.preampCompensation!.profile)); compensating again")
             }
+            response = response.offset(by: -pre)
+        }
+        if let profile {
+            let p = try ProfileSupport.resolveOrLoad(profile, in: ctx.profileStore)
             let eq = p.eq(for: channel)
             let corr = FilterCascade.response(filters: eq.filters, frequencies: response.frequencies, sampleRate: 48_000)
             response = FrequencyResponse(frequencies: response.frequencies,
@@ -109,10 +120,15 @@ struct VerifyCommand: CalCommand {
                                         tolerance: tolerance, rmsTolerance: rmsTolerance)
         out.target = curve.id
         out.appliedProfile = applied
+        out.preampCompensation = compensation
         try io.emit(out) {
             var lines = ["Verify against \(curve.displayName) [\(curve.id)], \(Fmt.hz(out.bandMin))–\(Fmt.hz(out.bandMax)) Hz, "
                          + "tolerance ±\(Fmt.num(tolerance, 1)) dB" + (rmsTolerance.map { ", RMS ≤ \(Fmt.num($0, 1)) dB" } ?? "")]
             if let applied { lines.append("Applied profile: \(applied)") }
+            if let c = compensation {
+                lines.append("Preamp compensated: \(Fmt.db(c.preampDB, 2)) dB of \(c.profile) (response +\(Fmt.num(c.responseOffsetDB, 2)) dB); "
+                             + "level vs target \(Fmt.db(out.targetOffsetDB, 2)) dB")
+            }
             lines.append(Fmt.table(["OCTAVE", "RMS dB", "MAX dB", "MEAN dB", "RESULT"], out.bands.map {
                 [Fmt.hz($0.centerFrequency), Fmt.num($0.rmsDB), Fmt.num($0.maxAbsDB), Fmt.db($0.meanDB, 2), $0.pass ? "pass" : "FAIL"]
             }))

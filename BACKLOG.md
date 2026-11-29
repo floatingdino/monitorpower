@@ -68,9 +68,9 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T08 | done | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
 | T09 | done | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
 | T10 | doing | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
-| T11 | doing | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
+| T11 | done | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
 
-| T19 | doing | T02 | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Hardware-driven fixes from the first real recordings (`measurements/*.wav`, gitignored): band-limit the noise-floor estimate to the measurement band (cable loopback "noise" is 98% <20 Hz DC/drift), clamp band SNR (−3000 dB sentinel), make the verdict per-band aware (mic noise is 97% <95 Hz rumble + 50 Hz hum while >105 Hz is clean), recommend sweep length/repeats needed for LF SNR, add offline analysis of a saved recording as a regression fixture. |
+| T19 | done | T02 | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Hardware-driven fixes from the first real recordings (`measurements/*.wav`, gitignored): band-limit the noise-floor estimate to the measurement band (cable loopback "noise" is 98% <20 Hz DC/drift), clamp band SNR (−3000 dB sentinel), make the verdict per-band aware (mic noise is 97% <95 Hz rumble + 50 Hz hum while >105 Hz is clean), recommend sweep length/repeats needed for LF SNR, add offline analysis of a saved recording as a regression fixture. |
 
 ### Wave 3 — live system
 
@@ -92,7 +92,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
 | S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
 | S05 | todo | T18,S02 | TBD | Input interception: route processed mic to other apps via the T18 virtual input device (T06 verdict: impossible without a driver; apps pinned to the physical mic still get the raw signal). |
-| T18 | doing (build only; install step is the user's, needs admin) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
+| T18 | review (built + offline-tested; awaiting user install via `Driver/install.sh`, then post-install checklist in docs/driver.md) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
 
 ## Host requirements (waiting on user)
 
@@ -179,3 +179,22 @@ See the coordinator's first report. Track answers here:
 
 - `AutoEqCatalog` (actor) fetches on demand at pinned commit 7ae0f56 (8,850 entries, 23 sources), caches under ~/Library/Caches/MonitorPower/AutoEq, no AutoEq data in the repo. Build the search index off the main thread (0.2 s debug).
 - Follow-ups: first-class attribution field on `Profile` (currently in `unknownFields["autoEqAttribution"]`); CLI `profile autoeq search|import` (asked of T11); app headphone search UI (T14); fetch the two bundled Harman target CSVs through this catalog instead of shipping them; `.latest` commit mode untested against the live API.
+
+## T11 / T18 / T19 outcomes
+
+- CORRECTION: the mic-channel noise is NOT 50 Hz mains hum. It is a harmonic series of 27.06 Hz (~1623 rpm rotating machinery: fan/HVAC/compressor) plus broadband rumble (90% of in-band noise below 59 Hz). Earlier "50 Hz hum" notes above are wrong.
+- T19: quality verdict is now per-band with effective (post-deconvolution) SNR; real mic recording = warn, usable 69 Hz–22 kHz; 62.5 Hz band needs ~15 s sweep or 5×3 s repeats; 31 Hz unreachable. `noiseFloorDBFS` now means in-band noise (`rawNoiseFloorDBFS` = old meaning).
+- Device latency: loopback 243 samples vs 176 reported (67 unreported) — use loopback timing reference for absolute delay.
+- Mic IR shows reflections at 0.35/1.04/1.54 ms (desk bounce likely) — relevant to windowing default (T10).
+- T11: `mpcal` complete incl. `profile autoeq search|import`; exit codes 0/1/3 (audio safety)/4 (verify fail)/64.
+- T18: driver = two loopback pairs (visible "MonitorPower Mic" input + hidden feed; visible "MonitorPower Output" + hidden return), UIDs `com.monitorpower.device.{mic,mic.feed,output,output.return}`, libASPL v3.1.2 vendored (MIT). Ad-hoc signing believed sufficient locally (existing ad-hoc HAL plug-ins load on this Mac). App must restore previous default input on quit/crash and mirror Output volume/mute.
+
+### T20 — library friction cleanup (todo, after T10 reports; owner: one agent, touches MPCore/MPMeasure/MPCurves/MPFit/MPProfile/MPAudio/mpcal/mpprobe sequentially)
+
+- MPFit: merge near-duplicate filters pinned at transition limits (three −3 dB Q0.5 at ~14 kHz on the real recording).
+- MPProfile: `delete` → trashItem; first-class attribution field; REW export per channel; AutoEq single-call name→entry helper, `fetchProfile` should keep warnings.
+- MPCore: `WAV.write` mono dropped 34 trailing frames (223232 vs 223266) — investigate.
+- MPMeasure: Codable/stable `QualityReport` (verdict as string), loopback timing-reference option in `MeasurementAnalyzer`, SNR-gate harmonic estimates; rename one of the two `LevelAlignment` types.
+- MPAudio: public init for `PlayRecordResult`; Swift constants for driver UIDs (`VirtualDevice.swift`, snippet in docs/driver.md); gate/remove private TCC preflight.
+- MPCurves/MPMeasure: replace duplicated interpolation/grid helpers with MPCore; public "parse response file → FrequencyResponse" helper.
+- mpcal/mpprobe: surface effectiveSNR, usableRange, recommendation, tonal noise.

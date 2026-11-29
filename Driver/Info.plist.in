@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>@MPDEV_EXECUTABLE@</string>
+	<key>CFBundleIdentifier</key>
+	<string>@MPDEV_BUNDLE_ID@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>@MPDEV_EXECUTABLE@</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@MPDEV_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@MPDEV_VERSION@</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>LSMinimumSystemVersion</key>
+	<string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) MonitorPower. Includes libASPL (MIT) and Apple sample code (MIT).</string>
+	<key>NSPrincipalClass</key>
+	<string></string>
+	<!-- CFPlugIn: factory UUID -> factory function; AudioServerPlugIn type -> factory. -->
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>@MPDEV_FACTORY_UUID@</key>
+		<string>@MPDEV_ENTRYPOINT@</string>
+	</dict>
+	<key>CFPlugInTypes</key>
+	<dict>
+		<!-- kAudioServerPlugInTypeUUID -->
+		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+		<array>
+			<string>@MPDEV_FACTORY_UUID@</string>
+		</array>
+	</dict>
+	<!-- No IPC: the app talks to the driver only through Core Audio IO. -->
+	<key>AudioServerPlugIn_MachServices</key>
+	<array/>
+	<!-- May be hosted in a sandboxed Core Audio driver process. -->
+	<key>sandboxSafe</key>
+	<true/>
+</dict>
+</plist>

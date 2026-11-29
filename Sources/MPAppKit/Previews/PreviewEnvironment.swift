@@ -229,7 +229,8 @@ extension AppEnvironment {
             now: { Date(timeIntervalSince1970: 1_900_000_000) },
             host: HostServices(effects: InertEffectsHost(catalogue: PreviewCatalogue.all), sidetone: PreviewSidetoneProvider(),
                                processedMic: PreviewProcessedMic(), defaultInput: PreviewDefaultInput(),
-                               inputMetering: PreviewMetering()))
+                               inputMetering: PreviewMetering(),
+                               inputFX: PreviewInputFXHost(outputTraits: InputFXPreviewScenario.outputTraits)))
         return (env, transport)
     }
 }

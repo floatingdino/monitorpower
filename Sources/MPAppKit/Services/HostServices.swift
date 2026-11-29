@@ -6,7 +6,7 @@ import MPHost
 import MPProfile
 
 // Seams for the MPHost / metering features (T22): output effects, sidetone, processed microphone, the default-input
-// switch and the wizard's live input meter. Live implementations talk to MPHost/MPAudio; safe mode and tests get
+// switch and the wizard's live input meter; per-input effects (T27) are in InputFXServices.swift. Live implementations talk to MPHost/MPAudio; safe mode and tests get
 // inert or fake ones, so no code path in safe mode can open audio I/O, instantiate plug-ins automatically or
 // change a system default.
 
@@ -348,17 +348,20 @@ public struct HostServices: @unchecked Sendable {
     public var processedMic: ProcessedMicHosting
     public var defaultInput: DefaultInputSwitching
     public var inputMetering: InputMetering
+    /// Per-input realtime effects (T27).
+    public var inputFX: InputFXHosting
 
     public init(effects: EffectsHosting, sidetone: SidetoneProviding, processedMic: ProcessedMicHosting,
-                defaultInput: DefaultInputSwitching, inputMetering: InputMetering) {
+                defaultInput: DefaultInputSwitching, inputMetering: InputMetering,
+                inputFX: InputFXHosting = InertInputFXHost()) {
         self.effects = effects; self.sidetone = sidetone; self.processedMic = processedMic
-        self.defaultInput = defaultInput; self.inputMetering = inputMetering
+        self.defaultInput = defaultInput; self.inputMetering = inputMetering; self.inputFX = inputFX
     }
 
     /// Production services.
     public static func live() -> HostServices {
         HostServices(effects: LiveEffectsHost(), sidetone: LiveSidetoneProvider(), processedMic: LiveProcessedMicHost(),
-                     defaultInput: LiveDefaultInputSwitcher(), inputMetering: LiveInputMetering())
+                     defaultInput: LiveDefaultInputSwitcher(), inputMetering: LiveInputMetering(), inputFX: LiveInputFXHost())
     }
 
     /// Safe mode (and the default for test environments): the plug-in catalogue is still listed (metadata only) but

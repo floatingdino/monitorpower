@@ -230,24 +230,35 @@ struct FitCommand: CalCommand {
     }
 
     /// Runs the fit and builds the (unsaved) profile.
+    /// The profile stores the raw measurement and the fit recipe (T28), so it can be retargeted without refitting by hand.
     static func fit(measurement doc: MeasurementDocument, target: TargetCurve, config: FitConfig,
-                    profileName: String, kind: Profile.Kind) -> (FitResult, Profile) {
+                    profileName: String, kind: Profile.Kind, preset: String? = nil,
+                    usableRange: ClosedRange<Double>? = nil) -> (FitResult, Profile) {
         let freqs = doc.response.frequencies
         let targetResponse = target.response(on: freqs)
-        let result = PEQFitter.fit(measurement: doc.response, target: targetResponse, config: config)
+        // The same function `profile retarget` runs, so a retarget of the saved measurement equals this fit.
+        let settings = CalibrationFit.Settings(mode: .single, config: config)
+        let result = (try? CalibrationFit.run(settings, left: doc.response, right: nil, target: { target.response(on: $0) }))?.left
+            ?? PEQFitter.fit(measurement: doc.response, target: targetResponse, config: config)
         let snapshot = MeasurementSnapshot(label: doc.label ?? doc.source, date: doc.createdAt,
                                            raw: doc.response, predictedCorrected: result.predicted)
         let profile = Profile(name: profileName, kind: kind, filters: result.filters, preampDB: result.preampDB,
                               targetID: target.id, targetCurve: targetResponse, measurements: [snapshot],
                               notes: "Fitted to \(target.displayName) over \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz; "
                                 + "RMS error \(Fmt.num(result.before.rmsDB, 2)) → \(Fmt.num(result.after.rmsDB, 2)) dB.",
-                              source: .measured)
-        return (result, profile)
+                              source: .measured,
+                              fitRecipe: RetargetSupport.recipe(settings: settings, preset: preset, usableRange: usableRange,
+                                                                measurementIDs: [snapshot.id]))
+        var p = profile
+        p.stashActiveFit(name: target.displayName, now: doc.createdAt)
+        return (result, p)
     }
 
     /// Builds the per-channel profile from a stereo fit.
     static func stereoProfile(left: MeasurementDocument, right: MeasurementDocument, target: TargetCurve,
-                              result r: StereoFit.Result, profileName: String, kind: Profile.Kind) -> Profile {
+                              result r: StereoFit.Result, profileName: String, kind: Profile.Kind,
+                              settings: CalibrationFit.Settings? = nil, preset: String? = nil,
+                              usableRange: ClosedRange<Double>? = nil) -> Profile {
         let targetResponse = target.response(on: left.response.frequencies)
         let snapL = MeasurementSnapshot(label: left.label ?? "Left speaker", date: left.createdAt, channel: .left,
                                         raw: left.response, predictedCorrected: r.left.predicted)
@@ -261,6 +272,11 @@ struct FitCommand: CalCommand {
                         source: .measured)
         p.stereoEQ = StereoEQ(left: EQSettings(preampDB: r.leftPreampDB, filters: r.left.filters),
                               right: EQSettings(preampDB: r.rightPreampDB, filters: r.right.filters))
+        if let settings {
+            p.fitRecipe = RetargetSupport.recipe(settings: settings, preset: preset, usableRange: usableRange,
+                                                 measurementIDs: [snapL.id, snapR.id])
+        }
+        p.stashActiveFit(name: target.displayName, now: left.createdAt)
         return p
     }
 
@@ -273,6 +289,7 @@ struct FitCommand: CalCommand {
         let p = effectivePreset(for: curve)
         var cfg = fitConfig(preset: p)
         var clamp: BandClamp?
+        var usableRange: ClosedRange<Double>?
         if !ignoreUsableRange {
             let ranges = [left.quality?.usableClosedRange, right.quality?.usableClosedRange].compactMap { $0 }
             if let first = ranges.first {
@@ -281,6 +298,7 @@ struct FitCommand: CalCommand {
                     throw CLIError.failure("The left and right usable ranges don't overlap; re-measure or pass --ignore-usable-range",
                                            code: "unusable-measurement")
                 }
+                usableRange = lo...hi
                 clamp = try Self.clamp(&cfg, to: lo...hi)
                 if let c = clamp {
                     io.note("Fit band clamped to both measurements' usable range: \(Fmt.hz(c.requestedMin))–\(Fmt.hz(c.requestedMax)) Hz → "
@@ -288,13 +306,19 @@ struct FitCommand: CalCommand {
                 }
             }
         }
-        let options = StereoFit.Options(mode: link ? .linked : .separate, levelMatch: !noLevelMatch,
-                                        levelMatchBand: levelMatchBand.range)
-        let r = StereoFit.fit(left: left.response, right: right.response, target: { curve.response(on: $0) },
-                              config: cfg, options: options)
+        let settings = CalibrationFit.Settings(mode: link ? .linked : .separate, config: cfg, levelMatch: !noLevelMatch,
+                                               levelMatchBand: levelMatchBand.range)
+        let options = settings.stereoOptions
+        // The same function `profile retarget` runs (T28).
+        guard let r = try CalibrationFit.run(settings, left: left.response, right: right.response,
+                                             target: { curve.response(on: $0) }).stereo else {
+            throw CLIError.failure("Left/right fit failed")
+        }
         let defaultKind: Profile.Kind = p == .headphone ? .headphones : (p == .room ? .speakers : .other)
         var profile = Self.stereoProfile(left: left, right: right, target: curve, result: r,
-                                         profileName: name ?? "\(curve.displayName) L/R fit", kind: kind ?? defaultKind)
+                                         profileName: name ?? "\(curve.displayName) L/R fit", kind: kind ?? defaultKind,
+                                         settings: settings, preset: p.rawValue,
+                                         usableRange: ignoreUsableRange ? nil : usableRange)
         var savedID: UUID?
         if saveProfile {
             do { profile = try ctx.profileStore.save(profile) } catch {
@@ -369,7 +393,8 @@ struct FitCommand: CalCommand {
         }
         let defaultKind: Profile.Kind = p == .headphone ? .headphones : (p == .room ? .speakers : .other)
         let fitted = Self.fit(measurement: doc, target: curve, config: cfg,
-                              profileName: name ?? "\(curve.displayName) fit", kind: kind ?? defaultKind)
+                              profileName: name ?? "\(curve.displayName) fit", kind: kind ?? defaultKind,
+                              preset: p.rawValue, usableRange: doc.quality?.usableClosedRange)
         let result = fitted.0
         var profile = fitted.1
         var savedID: UUID?

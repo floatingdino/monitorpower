@@ -260,7 +260,7 @@ mpcal fit [<options>] --measurement-left <file> --measurement-right <file> [--li
 | `--sample-rate <Hz>` | 48000 | Sample rate the filters are designed for. |
 | `--name <name>` | `"<target> fit"` | Profile name. |
 | `--kind speakers\|headphones\|other` | from preset | Profile kind. |
-| `--save-profile` | off | Save the result as a profile in the store (with snapshots of the target and measurement). |
+| `--save-profile` | off | Save the result as a profile in the store (with snapshots of the target and measurement, and the fit recipe, so `profile retarget` can switch its target later without a new sweep). |
 | `--export <format>:<path>` | — | Write the result directly. Formats: `eqapo`, `rew`, `camilladsp`, `mpprofile`, `fir-wav`. Repeatable. |
 | `--fir-length <taps>` | 32768 | FIR length for `fir-wav` exports. |
 | `--ignore-usable-range` | off | Fit the full band even where the quality report says the SNR is too low. |
@@ -450,7 +450,7 @@ mpcal profile resolve --device Scarlett --pair 2,3
 | Command | Usage | Notes |
 |---|---|---|
 | `list` (default) | `mpcal profile list` | Id prefix, name, kind, filter count, preamp, assignments. |
-| `show` | `mpcal profile show <profile>` | Filters and assignments. |
+| `show` | `mpcal profile show <profile>` | Filters and assignments; also the targets it can switch to instantly and what a retarget would refit. |
 | `delete` | `mpcal profile delete <profile> [--permanent]` | Moves the file to the **Trash** by default and removes its assignments. `--permanent` deletes it outright. |
 | `rename` | `mpcal profile rename <profile> <new-name>` | |
 | `duplicate` | `mpcal profile duplicate <profile> [--name <name>]` | Copy under a new id (default name "`<name>` copy"). |
@@ -461,6 +461,37 @@ mpcal profile resolve --device Scarlett --pair 2,3
 | `bypass` | `mpcal profile bypass on\|off [--device … \| --match-uid … \| --match-name …] [--data-source …] [--pair l,r]` | Global bypass, or for one output's (pair's) rule. |
 | `resolve` | `mpcal profile resolve (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Which profile would apply, and why (e.g. `via rule:name`, `no correction (no-match)`; for a pair without an enabled rule: `not rendered`). |
 | `default` | `mpcal profile default <profile>\|none` | Profile for outputs no rule matches. |
+| `retarget` | `mpcal profile retarget <profile> --target <id\|file> [--refit] [--dry-run]` | Switch the target curve without measuring again (T28); see below. |
+
+**Switching the target without recalibrating (`retarget`, T28).** A profile from `fit --save-profile` (or the app's
+Measure wizard) stores the raw measurement per channel (mic calibration applied, before any target) and its fit
+recipe: mode (single, separate left/right, linked left/right), the final fit configuration (preset, overrides and the
+usable-range clamp), sample rate and usable range. `retarget` refits that stored measurement to the new target — no
+sweep — with the same function and settings `fit` used, so the result equals a fresh `fit` of the same measurement
+to that target. Every target's fit is kept with the profile (most recent first, up to 8), so switching back to a
+target fitted before is instant and A/B between targets is cheap; `--refit` fits again anyway (it replaces that
+target's fit, including hand edits). `--dry-run` shows the result without saving. `--target` is a target id, a
+target file, or the id of a fit the profile already has (`original` = the filters an AutoEq import came with).
+
+What is refitted depends on the profile:
+
+| Profile | Refit basis (`basis` in JSON) |
+|---|---|
+| Measured with this version (`fit`, wizard) | The stored measurement with the calibration's own settings (`measurement`). |
+| Measured before T28 | The stored measurement with the preset implied by the kind (`room`, `headphone` for headphones) and the usable range from the stored quality report, if any (`measurement-defaults`). |
+| AutoEq import with the raw curve | AutoEq's raw measurement with the headphone preset — the same result as `autoeq import --refit-target` (`measurement-defaults`). |
+| No measurement, but the target its filters were made for | An estimate: that target − the filters, refitted with the preset defaults (`filter-response`). |
+| Imported EQ file / hand-made, neither of the above | Refused: exit 1, code `cannot-retarget`, with a message saying to measure it. |
+
+JSON output: `profile` (summary), `target`, `targetName`, `previousTarget`, `alreadyActive`, `fromCache`, `basis`,
+`saved`, `stereoLinked`, `left` / `right` (`filters`, `preampDB`), `instantTargets`, `warnings`. Exit codes: 0 success
+(also when the target was already active: nothing changes), 1 profile/target not found or not refittable, 64 usage.
+
+```sh
+mpcal profile retarget "Desk" --target room.bk-1974      # refit from the stored measurement (no sweep)
+mpcal profile retarget "Desk" --target room.harman-style  # back: instant (fitted before)
+mpcal profile retarget "HD 650 (oratory1990)" --target headphone.harman-oe-2018 --json
+```
 
 Format caveats: the codecs are checked against each format's documentation and source, never against the real
 applications. REW can't re-import its own filter-text export. `fir-wav` is export-only. See the

@@ -144,6 +144,52 @@ public final class ProfileManagerModel {
         return .correctionOnly(d.response(on: grid))
     }
 
+    // MARK: Target (T28)
+
+    /// Target being switched to (a refit can take a moment), nil when idle.
+    public private(set) var retargetingTargetID: String?
+
+    /// Target picker entries for the selected profile (from the stored copy, not the unsaved draft).
+    public var targetChoices: [TargetChoice] {
+        guard let p = app.profile(id: selectedProfileID) else { return [] }
+        return app.targetChoices(for: p)
+    }
+
+    /// How switching works for the selected profile: what a refit uses, or why it can't refit.
+    public var retargetNote: String? {
+        guard let p = app.profile(id: selectedProfileID) else { return nil }
+        do { return try p.refitPlan().summary } catch {
+            return ((error as? LocalizedError)?.errorDescription ?? "\(error)")
+                + (p.targetFits.count > 1 ? " Fits already made can still be switched." : "")
+        }
+    }
+
+    /// Switches the selected profile's target without recalibrating (cached fits are instant; `refit` forces a
+    /// new fit of the stored measurement). Refused while the draft has unsaved edits.
+    public func retargetSelected(to targetID: String, refit: Bool = false) async {
+        guard let id = selectedProfileID, retargetingTargetID == nil else { return }
+        guard !isDirty else {
+            error = UserFacingError(title: "Save or revert your edits first",
+                                    message: "Switching the target replaces the filters; your unsaved edits would be lost.")
+            return
+        }
+        retargetingTargetID = targetID
+        defer { retargetingTargetID = nil }
+        do {
+            let r = try await app.retargetProfile(id: id, to: targetID, refit: refit)
+            loadDraft()
+            error = nil
+            if !r.alreadyActive {
+                notice = r.fromCache ? "Switched to \(r.targetName) (instant, fitted before)."
+                    : "Refitted to \(r.targetName) from the stored measurement — no new sweep."
+                    + (r.warnings.isEmpty ? "" : " Notes: " + r.warnings.prefix(2).joined(separator: "; "))
+            }
+        } catch {
+            self.error = UserFacingError(title: "Couldn't switch the target",
+                                         message: (error as? LocalizedError)?.errorDescription ?? "\(error)")
+        }
+    }
+
     // MARK: Audition
 
     public var canAudition: Bool { app.engineStatus.isRunning }

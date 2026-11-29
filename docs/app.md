@@ -13,7 +13,7 @@ MonitorPowerApp (@main) ── AppLifecycleDelegate ── AppModel (main actor,
                                                     ├─ MicCalLibrary (MicCalibrations/*)
                                                     ├─ SettingsStore (app-settings.json)
                                                     ├─ AutoEqCatalog (actor; ~/Library/Caches/MonitorPower/AutoEq)
-                                                    ├─ SidetoneModel, ProcessedMicModel (MPHost via HostServices)
+                                                    ├─ SidetoneModel, ProcessedMicModel, InputFXModel (MPHost via HostServices)
                                                     └─ effects sync: active profile's AU chains → engine
    windows:  MenuBarView · WizardView(MeasurementWizardModel) · HeadphoneLibraryView(HeadphoneLibraryModel)
              · MoreWindowView(ProfileManagerModel, EffectsModel)
@@ -35,6 +35,7 @@ Every system dependency is behind a protocol in `Services/Protocols.swift`, bund
 | `HostServices.processedMic` | `PassthroughEngine` → Mic Feed | not installed, refuses | fake |
 | `HostServices.defaultInput` (`DefaultInputSwitching`) | sets `kAudioHardwarePropertyDefaultInputDevice` (explicit click only) | reads, never writes | in-memory fake |
 | `HostServices.inputMetering` | MPAudio `InputLevelMeter` (input-only IOProc) | refuses | fake meter |
+| `HostServices.inputFX` (`InputFXHosting`, T27) | `LiveInputFXHost`: one MPHost `InputFXSession` per input device | `InertInputFXHost` (refuses) | `InertInputFXHost(simulateRunning: true)` records applies |
 
 T13 (auto-switching) is the resolver attached to a follow-default engine: on every default-output or
 data-source change the engine asks the resolver before audio starts on the new output; every store
@@ -66,6 +67,8 @@ change (save, assignment) re-resolves the current output. The app only writes as
 **Menu bar** (MenuBarExtra, window style, `LSUIElement` — no Dock icon):
 on/off switch · status line · current output + data source · profile picker for this output (assigns;
 scoped to the data source when the device has one, e.g. built-in "Headphones" vs "Internal Speakers") ·
+**Target: …** submenu for the active profile (T28: "Instant" = targets fitted before, ✓ = active; "Refit from the
+measurement" = the other targets for the profile's kind; disabled with "Can't refit (no measurement)" for imports) ·
 "Bypass (compare)" · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
 RMS after correction and effects, read from the engine 10× a second while the menu is open) · limiter indicator,
 DSP load, added latency, "Effects" when plug-ins are in the path · **Hear yourself (sidetone)** toggle (with the
@@ -104,7 +107,9 @@ headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · 
    the intersection of both). Left/right adds separate vs linked (`MPFit.StereoFit`), the mid-band (300 Hz–3 kHz)
    level match and per-channel preamps sharing one headroom figure. Shows predicted plot, RMS error before → after,
    preamp, fitter warnings; name/kind/assignment.
-6. *Save*: profile with measurement + target snapshots, assigned to the measured output (optionally only
+6. *Save*: profile with measurement + target snapshots and the fit recipe (`Profile.fitRecipe`, T28: mode, the
+   exact `FitConfig` incl. the usable-range clamp, preset, sample rate, usable range, which snapshots), the fitted
+   target as the first cached target fit, assigned to the measured output (optionally only
    for its current data source); left/right profiles store `Profile.stereoEQ` (base = left, right override) and one
    snapshot per channel. A running engine applies it immediately via the resolver.
 7. *Verify* (optional, explicit click): the same sweep with the fitted filters applied offline (same biquad
@@ -119,7 +124,7 @@ AutoEq target, predicted), **Correction**: AutoEq's own filters or "Refit to <he
 `PEQFitter` `.headphone` on AutoEq's raw curve; the plot then shows raw / your target / refit prediction), attribution +
 licence notice (kept either way), import as profile, assign to an output/data source.
 
-**More** window: Profiles (list, rename, duplicate, move to Trash, manual PEQ table + preamp with live plot,
+**More** window: Profiles (list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
 .mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
 bypass, default profile, global bypass) · Targets (list, import, remove) · Microphones (calibration files,
@@ -129,7 +134,7 @@ parameter list, only on click), remove; "Add effect" menu from the catalogue gro
 others "runs isolated"; missing plug-ins keep their settings) · **Monitoring** (sidetone: toggle, level, low cut,
 mute, latency + guidance, confirmed outputs; processed microphone, shown only when the T18 driver is installed:
 microphone + channel, "Send to MonitorPower Mic", input effects, "Use for all apps" = make MonitorPower Mic the
-default input, restored on disable/quit/next launch) · Settings (launch at login, sample rate / buffer / latency /
+default input, restored on disable/quit/next launch; **input effects**, T27: per-input strips, below) · Settings (launch at login, sample rate / buffer / latency /
 effects latency / load, diagnostics export, load problems).
 
 Effects reach the engine through `AppModel.syncEffects` whenever the active profile (or its chain) changes while
@@ -137,6 +142,27 @@ correction is on: bypass/mix edits go to the live units; other edits re-load the
 (serialised; the newest wins). Sidetone safety: refused outputs (speakers) never start; any physical output needs the
 user's explicit "I'm using headphones on this output" once per device + data source (persisted), and only then is
 `allowPhysicalOutput` set for that start (never persisted as true).
+
+### Input effects (T27)
+
+More → Monitoring → **Input effects** (`InputFXModel`, `Views/InputFXViews.swift`, `more-monitoring-inputs.png`): pick
+an input device; group its inputs with **All mono** / **Stereo pairs** or add mono/stereo strips on free inputs (each
+strip's channel menu offers only free inputs); per strip: name, channels, live meter (post-effects, pre-mute; 10 Hz),
+**FX** on/off (whole-chain bypass), mute, trim, pan (mono) / balance (stereo), latency per destination ("6.0 ms →
+Headphones"), its own effect chain (same rows and plug-in editor as the Effects tab), and routes: **Monitor** (output
+device + pair or single channel, follows pan), **Sidetone** (no pan), **Processed mic** (only with the driver), each
+with level and on/off. "Not processed: In 5, …" lists inputs in no strip. **Run input effects** starts/stops the device.
+
+* Persistence: `input-strips.json` in the support directory (`AppPaths.inputStripsFile`, MPHost `InputStripStore`),
+  every edit saved at once; separate from profiles. Never started automatically (not at launch, never in safe mode).
+* While running, every edit goes to the host (serialised, newest wins); MPHost applies controls lock-free, edits
+  chains in place and swaps strip programs without restarting I/O. An invalid grouping (e.g. a channel in two
+  strips) is shown and not handed over; the last valid setup keeps running.
+* Safety, stricter than the policy (like the sidetone): routes to a physical output are left out of what the engine
+  gets until the user confirmed that output ("I'm using headphones on this output", per device + data source;
+  **shared with the sidetone's confirmations**); outputs the policy refuses (built-in speakers, speaker names) are
+  dropped with "Refused: …"; virtual outputs need nothing. The engine re-checks on data-source changes and auto-mutes.
+* Quit stops every input device (`AppModel.shutdown`).
 
 ## State diagram (engine intent)
 
@@ -213,6 +239,29 @@ a thin wrapper; the app's own CSV loader is gone).
 built-ins load from `Contents/Resources`), and with `--launch` a real safe-mode launch (scratch support dir) whose
 stderr must list the targets with "problems: none", then SIGTERM. Last run (T22, debug build): all checks pass.
 
+## Switching targets without recalibrating (T28)
+
+A measured profile keeps its raw (mic-corrected, pre-target, multi-position-averaged) response per channel
+(`Profile.measurements`) and its `fitRecipe`. The **Target** picker in More → Profiles and the menu's **Target**
+submenu switch the profile's target:
+
+- **Instant** (section "Instant — fitted before"): every target the profile was fitted to is cached in
+  `Profile.targetFits` (EQ per channel, target snapshot, predicted curves; most recent first, at most 8). Switching
+  applies the cached EQ at once — A/B between targets. Hand edits made in the editor are kept: the current EQ is
+  stashed under the current target before switching (shown as "(edited)").
+- **Refit from the measurement**: the other targets for the profile's kind (speakers: room / cinema / custom;
+  headphones: headphone / custom). `AppModel.retargetProfile` refits the stored measurement off the main thread
+  through `ProfileRetargeting.refit` → `MPFit.CalibrationFit.run`, the function the wizard's fit runs, with the
+  stored settings, so the result is identical to a fresh fit of that measurement to that target (tested for single,
+  separate and linked L/R). **Refit** fits the active target again (replaces its cached fit).
+- The result is saved through `AppModel.save`; the store observer makes the resolver re-resolve, and a running engine
+  swaps to the new EQ with its usual glitch-free profile swap.
+- Refused while the editor has unsaved edits. A note under the picker says what a refit uses: the calibration's
+  settings; preset defaults for profiles saved before T28 (kind → `room`/`headphone`, usable range from the stored
+  quality report) and AutoEq imports (headphone preset on AutoEq's raw curve = "Refit to my target"); an estimate
+  (original target − filters) when only the target is known; otherwise why it can't refit (imported EQ files, hand-made
+  profiles) — their cached fits (e.g. "AutoEq's own filters") still switch.
+
 ## Offscreen previews
 
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
@@ -221,9 +270,10 @@ permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, 
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
 `menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-lr-1-setup`, `wizard-lr-2-level`,
 `wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
-`more-devices.png`, `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
+`more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
-`more-settings.png`. `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
+`more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored
+measurement, Harman one click away). `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
 rendering shows controls in their inactive-window look (grey switches/accents).
 
 ## Manual test script (with the user present)
@@ -277,9 +327,15 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 - The processed-mic route does not restart itself at launch (it starts on the user's click); its input chain is
   edited as persisted state (no editor window for input plug-ins yet).
 - Verification applies the correction offline to the sweep (identical DSP), not through the system tap.
+- Input effects (T27) are tested with a fake host (view model) and MPHost on offline buffers + the Wing simulator;
+  never with a real interface, real headphones, the driver's Mic Feed or third-party plug-ins. The processed-mic
+  section and an input strip routed to the processed mic both feed MonitorPower Mic and are mixed there.
 - Per-channel (L/R) profiles: the wizard and `mpcal fit --measurement-left/-right` create them. The More → Profiles
   PEQ editor shows and edits only the left (base) channel; saving keeps the right channel's EQ unchanged (since T23;
   it used to make the profile linked). There is no editor for the right channel yet.
+- Retargeting (T28) is tested with the simulated room and synthetic measurements only. Profile notes keep the text
+  written at calibration ("Fitted to …"); the Target picker shows the active target. Refits of large room fits take
+  a moment (debug builds: seconds), shown as "Fitting…"; the menu shows no progress.
 - FIR WAV is export-only; REW text imports but REW can't read our export (format limitation).
 - System Settings deep links are undocumented anchors (best effort).
 - Launch at login is never registered by development builds.

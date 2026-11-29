@@ -115,6 +115,10 @@ public final class MeasurementWizardModel {
     /// The fit (the left channel's in left/right mode).
     public private(set) var fit: FitResult?
     public private(set) var fitTarget: TargetCurve?
+    /// The settings and usable range the last fit ran with, stored with the profile so it can be refitted
+    /// to another target without recalibrating (T28).
+    public private(set) var fitSettings: CalibrationFit.Settings?
+    private var fitUsableRange: ClosedRange<Double>?
     /// Left/right mode: one fit per channel, or one linked fit from their average.
     public var stereoFitMode: StereoFit.Mode = .separate
     /// Left/right mode: both channels' fits, level match and shared preamp.
@@ -599,21 +603,18 @@ public final class MeasurementWizardModel {
         busy = true; statusText = "Fitting…"
         defer { busy = false; statusText = nil }
         let measurement = o.response
-        if isLeftRight, let r = rightOutcome {
-            let right = r.response, mode = stereoFitMode
-            let result = await Task.detached(priority: .userInitiated) {
-                StereoFit.fit(left: measurement, right: right, target: { target.response(on: $0) }, config: cfg,
-                              options: StereoFit.Options(mode: mode))
-            }.value
-            stereoFit = result
-            fit = result.left
-        } else {
-            let targetResponse = target.response(on: measurement.frequencies)
-            fit = await Task.detached(priority: .userInitiated) {
-                PEQFitter.fit(measurement: measurement, target: targetResponse, config: cfg)
-            }.value
-            stereoFit = nil
-        }
+        let right = isLeftRight ? rightOutcome?.response : nil
+        let settings = CalibrationFit.Settings(mode: right == nil ? .single : (stereoFitMode == .linked ? .linked : .separate),
+                                               config: cfg)
+        // The same function a profile's retarget runs (T28), so a refit of the saved measurement equals this fit.
+        let outcome = await Task.detached(priority: .userInitiated) {
+            try? CalibrationFit.run(settings, left: measurement, right: right, target: { target.response(on: $0) })
+        }.value
+        guard let outcome else { return }
+        stereoFit = outcome.stereo
+        fit = outcome.left
+        fitSettings = settings
+        fitUsableRange = usableRangeForFit
         fitTarget = target
         savedProfile = nil; verification = nil; rightVerification = nil
         if profileName.isEmpty || profileName.hasSuffix(" (measured)") {
@@ -654,6 +655,10 @@ public final class MeasurementWizardModel {
                               notes: notes, source: .measured)
             profile.stereoEQ = StereoEQ(left: EQSettings(preampDB: st.leftPreampDB, filters: st.left.filters),
                                         right: EQSettings(preampDB: st.rightPreampDB, filters: st.right.filters))
+            if let s = fitSettings {
+                profile.fitRecipe = ProfileRetargeting.recipe(settings: s, preset: preset.rawValue, usableRange: fitUsableRange,
+                                                              measurementIDs: [snapL.id, snapR.id])
+            }
         } else {
             let snapshot = MeasurementSnapshot(label: positionsText, date: app.environment.now(), raw: o.response,
                                                predictedCorrected: fit.predicted)
@@ -661,7 +666,13 @@ public final class MeasurementWizardModel {
             profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
                               filters: fit.filters, preampDB: fit.preampDB, targetID: target.id,
                               targetCurve: targetResponse, measurements: [snapshot], notes: notes, source: .measured)
+            if let s = fitSettings {
+                profile.fitRecipe = ProfileRetargeting.recipe(settings: s, preset: preset.rawValue, usableRange: fitUsableRange,
+                                                              measurementIDs: [snapshot.id])
+            }
         }
+        // T28: the fitted target is the first cached fit, so switching away and back is instant.
+        profile.stashActiveFit(name: target.displayName, now: app.environment.now())
         if let mic = app.micCals.entry(id: micCalID) {
             profile.notes += " Mic calibration: \(mic.id)\(micCalInverted ? " (inverted)" : "")."
         }

@@ -229,6 +229,7 @@ struct MonitoringTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 SidetoneSection(model: app.sidetone, compact: false)
+                InputStripsSection(model: app.inputFX)
                 if app.processedMic.isAvailable {
                     ProcessedMicSection(model: app.processedMic)
                 } else {

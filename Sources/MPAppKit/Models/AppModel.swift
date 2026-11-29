@@ -71,6 +71,8 @@ public final class AppModel {
     @ObservationIgnored public private(set) lazy var sidetone = SidetoneModel(app: self)
     /// Processed microphone for other apps (driver installed only).
     @ObservationIgnored public private(set) lazy var processedMic = ProcessedMicModel(app: self)
+    /// Per-input realtime effects (T27).
+    @ObservationIgnored public private(set) lazy var inputFX = InputFXModel(app: self)
     @ObservationIgnored private var effectsTask: Task<Void, Never>?
     @ObservationIgnored private var effectsGeneration = 0
 
@@ -133,6 +135,7 @@ public final class AppModel {
     public func shutdown() {
         sidetone.stop()
         processedMic.shutdown()
+        environment.host.inputFX.stopAll()
         environment.engine.stop()
         for t in tasks { t.cancel() }
         tasks = []

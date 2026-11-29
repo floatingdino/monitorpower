@@ -17,6 +17,7 @@ public enum HeadphoneRefit {
     /// `profile` (an AutoEq import) with the refit's filters, preamp, target and predicted curve; notes say so.
     public static func apply(_ fit: FitResult, target: TargetCurve, to profile: Profile) -> Profile {
         var p = profile
+        p.stashActiveFit()   // T28: AutoEq's own filters stay one switch away (Target picker)
         p.filters = fit.filters
         p.preampDB = fit.preampDB
         p.channelOverrides = nil
@@ -29,6 +30,7 @@ public enum HeadphoneRefit {
         }
         p.notes += "\nRefitted by MonitorPower to \(target.displayName) [\(target.id)] from AutoEq's raw measurement "
             + "(\(fit.filters.count) filters, RMS error \(String(format: "%.2f", fit.before.rmsDB)) → \(String(format: "%.2f", fit.after.rmsDB)) dB); AutoEq's own filters are not used."
+        p.stashActiveFit(name: target.displayName)
         return p
     }
 }

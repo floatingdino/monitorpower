@@ -149,6 +149,8 @@ public struct AutoEqResult: Sendable {
                                                   date: attribution.retrievedAt, raw: curves.raw,
                                                   predictedCorrected: curves.parametricCorrected)]
             p.targetCurve = curves.target
+            // T28: the raw curve can be refitted to another target (headphone preset, as `--refit-target`).
+            p.fitRecipe = FitRecipe(origin: .autoEq, mode: .single, preset: "headphone", measurementIDs: [p.measurements[0].id])
         }
         p.autoEqAttribution = attribution
         return p

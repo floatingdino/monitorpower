@@ -1,6 +1,6 @@
 # MPHost — Audio Unit host, passthrough and sidetone (S01–S03)
 
-Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (46 tests). Background: [research §5](research.md#5-plugin-hosting),
+Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (56 tests). Background: [research §5](research.md#5-plugin-hosting),
 [engine.md](engine.md) (the correction path and its lock-free hand-off), [driver.md](driver.md) (the virtual mic).
 
 ## What is here
@@ -16,6 +16,9 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (46 tests). Background: [re
 | `EQRendererInsert`, `LevelMeters` | `EQRendererInsert.swift` | `EQRenderer` as an insert; lock-free meters. |
 | `PassthroughEngine` | `PassthroughEngine.swift` | Input device/channels → inserts → gain/mute → output device/channels (S02). |
 | `Sidetone` | `Sidetone.swift` | Mic → headphones monitor (S03). |
+| `InputStrip`, `InputDeviceStrips`, `InputStripsDocument`, `InputStripGrouping`, `InputStripStore` | `InputStrips.swift` | Per-input effects (T27): the persisted strip model, grouping validation/presets, `input-strips.json`. |
+| `InputStripProcessor`, `InputFXRenderer` | `InputFXRenderer.swift` | T27 realtime core: one chain instance per strip, all strips of a device in one IO cycle, mixed to destination buses. |
+| `InputFXEngine`, `InputFXSession` | `InputFXEngine.swift` | T27 Core Audio side (one engine per destination device) and the per-input-device coordinator (diffing, safety). |
 | `PhysicalOutputGuard`, `LoudspeakerPolicy`, `OutputDeviceTraits` | `OutputSafety.swift` | Testable safety rules. Driver UIDs come from MPAudio's `MonitorPowerVirtualDevice` (`MonitorPowerDeviceUID` remains as a deprecated alias). |
 | `makeRenderInsert()`, `OutputEffects` | `EngineInserts.swift` | Any `AudioInsert` as MPEngine's `RenderInsert`; the per-profile pre/post-EQ chains, persisted in `Profile.pluginChain`, installed with `CorrectionEngine.setInserts`. |
 | `DeviceEventSource` | `DeviceEvents.swift` | The injectable device-event seam. (`HostHAL.swift` was deleted in T22: the passthrough's device/aggregate/IOProc handling is MPAudio's public `DuplexIOSession`.) |
@@ -30,6 +33,8 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (46 tests). Background: [re
  Output path (MPEngine hook):  tap ──► [pre PluginChain] ──► EQRenderer ──► [post PluginChain] ──► output device
  PassthroughEngine:  input dev/ch ──► inserts… ──► gain/mute ramp ──► output dev/ch (k ← processed min(k, n−1))
  Sidetone:           mic ch ──► [input PluginChain] ──► EQRenderer(HPF, gain, limiter) ──► mute/duck ──► L+R
+ Input strips (T27): in ch(s) ──► trim ──► strip's own PluginChain ──► meter ──► mute ──► sends ──► buses ──► out dev
+                     (one InputFXRenderer per destination device; every strip of the input device in one IO cycle)
 ```
 
 ## Plugin hosting
@@ -246,6 +251,109 @@ Confirmations are keyed by device UID **and** data source and are `Codable` for 
 headphone whose name contains a speaker word (e.g. Bose "SoundLink" headphones) is refused and cannot be confirmed — a
 known false negative, preferred over a false positive.
 
+## Per-input effects (T27)
+
+A separate realtime effects path per input, independent of the output-correction path. The user groups an input
+device's channels into **input strips** — one mono channel or a stereo pair each (an 8-in interface as 8 monos, 4
+pairs, or a mix) — and every strip has its own ordered AU chain (`PluginChain`/`PluginSlot`, incl. `fullState`
+save/restore), input trim, mute, pan (mono) or balance (stereo), whole-chain bypass and routes.
+
+```
+input device ── InputFXSession (one per input device; diffs InputDeviceStrips) ─┬─ InputFXEngine → headphones dev
+                                                                                 ├─ InputFXEngine → other monitor dev
+                                                                                 └─ InputFXEngine → Mic Feed (driver)
+   each engine: DuplexIOSession(input, output) ── IOProc ── InputFXRenderer
+      per strip: gather ch(s) → trim ramp → own chain (bypass crossfade) → meter → mute ramp → sends (level × pan)
+      per bus (distinct output channel set): Σ sends → master-mute ramp → added to the output channels → meter
+```
+
+**Model and persistence** (`InputStrips.swift`). `InputStrip` = id, name, `layout` (`.mono(channel:)` /
+`.stereo(left:right:)`), `chain: PluginChainState?` (role `input.strip.<id>`), `gainDB` (−60…+24), `muted`, `pan`
+(−1…+1), `fxBypassed`, `routes: [InputStripRoute]` (destination, `levelDB` −60…+12, `enabled`). Destinations:
+`.monitor(deviceUID:channels:)` (1 channel or a pair; follows pan/balance), `.sidetone(deviceUID:channels:)`
+(no pan: mono → both ears at unity), `.processedMic` (= hidden Mic Feed `[0, 1]`, no pan; needs the T18 driver).
+`InputDeviceStrips` = device UID + last name/channel count + strips + `ioBufferFrames` (default 128) + `enabled`.
+Everything for all input devices is one `InputStripsDocument` (schema 1) in **`input-strips.json`** in the support
+directory (`InputStripStore`, atomic JSON) — next to but separate from the profile store; no profile entry is
+written. Decoding is tolerant (missing fields → defaults, unknown keys ignored).
+
+**Grouping rules** (`InputStripGrouping`): `validate(_:channelCount:)` reports channels out of range, a channel used
+by two strips, a stereo strip with the same channel twice, duplicate strip ids, and routes with 0, >2 or repeated
+output channels. Presets: `.allMono` (one strip per input) and `.stereoPairs` (1–2, 3–4, …; an odd last input is
+mono); `apply(_:to:channelCount:)` keeps existing strips whose layout survives (chain, levels, routes) and gives new
+strips copies of the first routed strip's routes. `nextFreeLayout(stereo:)` picks the lowest free input / adjacent pair.
+
+**Chain width rule — mono vs dual mono** (`InputStripProcessor.prepare`): a stereo strip runs its chain at 2
+channels. A mono strip runs it at **1 channel** (true mono AUs) when every available unit accepts a 1-in/1-out format;
+if any unit rejects it, the whole chain is re-prepared at **2 channels as dual mono**: the mono input feeds both chain
+inputs (PluginChain duplicates the last channel) and the left output is taken (`chainMode == .dualMono`). Verified
+with AUMatrixReverb, which refuses mono→mono: the mono strip falls back to dual mono and renders its tail. A
+mono-only unit in a stereo strip cannot be adapted and passes audio through (`PluginSlot.lastFormatError`). A chain
+edit that adds a mono-refusing unit to a mono strip gets a new processor (re-prepared as dual mono).
+
+**Renderer** (`InputFXRenderer`, one per destination device and IO session). Per strip and slice (≤ 1024 frames):
+gather (missing channel → silence) → trim (one-pole ramp, 99 % in 10 ms) → own chain in place; bypass = 10 ms linear
+crossfade to a dry copy, after which the chain is not rendered → strip meter (`LevelMeters`, **post-chain, pre-mute**)
+→ mute (one-pole ramp to exact zero; a fully muted strip sends nothing) → each send summed into its bus, gain linearly
+interpolated across the slice from the previous to the new (level × pan) coefficients. Pan law: mono → stereo monitor
+bus constant power `L = cos θ, R = sin θ, θ = (pan + 1)·π/4` (−3 dB each side in the centre); stereo → stereo monitor
+bus linear balance `L·min(1, 1 − pan), R·min(1, 1 + pan)`; any strip → a 1-channel bus: mono as is, stereo `(L+R)/2`;
+sidetone/processed-mic sends ignore pan. Buses (one per distinct output channel set) are **added** to the output
+channels through a master-mute ramp (overlapping sets sum); every other output channel of the device is silence.
+
+**Realtime hand-off.** Live controls (trim, mute, pan, FX bypass, send level/enable; per-slot bypass/mix) are word
+stores read every cycle. Structural changes (strips added/removed/regrouped, sends added/removed) build an immutable
+`InputFXProgram` on the control thread and post it through a try-locked mailbox exactly like `PluginChain` (the audio
+thread never blocks; retired programs are freed by the control thread once the audio thread has adopted a newer one).
+Processors outlive programs, so their ramps and control values carry over. Chain edits inside a strip are the
+chain's own lock-free `replaceAll` keeping unchanged units (their DSP state continues); new slots are loaded, a
+changed state blob is restored into the live unit.
+
+**Engine** (`InputFXEngine`): input device → output device via MPAudio's `DuplexIOSession` (same device = one IOProc,
+two devices = private aggregate, output = clock main), the renderer as IOProc body, device events like
+`PassthroughEngine` (device gone → `.waitingForDevice`, rate change → rebuild with processors re-prepared, output
+data-source change → policy re-check → **auto-mute**, never auto-unmute). `status`: rate, buffer, cycles, load, late
+cycles, `ioDeltaFrames`, HAL device latencies.
+
+**Session** (`InputFXSession`, one per input device): `apply(_ InputDeviceStrips) -> [Issue]` groups enabled routes by
+destination device, runs one engine per device and **one chain instance per (strip, device)** — each device is its own
+IO cycle/clock domain, so a strip routed to the headphones and to the processed mic runs two instances restored from
+the same state and receives the same edits. It diffs against what runs: controls → words; chain layout → in-place
+`replaceAll`; layout change → new processor; send set → new program; new device → safety check then start; unused
+device → stop. Readouts: `meters(stripID:)`, `latency(stripID:)` per destination (`insertFrames` = Σ AU latency of
+the strip's non-bypassed slots, 0 while FX-bypassed; `pathFrames` = ioDelta + input + output device latency),
+`liveSlot(stripID:slotID:)` for the editor.
+
+**Safety** (anything that could route a mic to speakers): before an engine opens a destination, the session applies
+`PhysicalOutputGuard` (physical outputs need `Options.allowPhysicalOutput`; MonitorPower Output/Mic never) and the
+`LoudspeakerPolicy` (loudspeakers refused; interfaces without a headphone data source need a confirmation in
+`Options.policy`); refusals come back as `Issue`s (`needsConfirmation(traits)`, `refused`, `missingDevice`, `failed`)
+and other destinations keep running. The engine re-checks the policy on data-source changes and auto-mutes. The app
+is stricter still (physical outputs only after an explicit confirmation, docs/app.md).
+
+**Verified** (`InputFXTests`, 10 tests):
+* Grouping validation (every error kind), presets for 1/2/5/8 inputs use every input exactly once, preset regroup
+  keeps matching strips and copies routes, next-free layout.
+* Persistence: document with a real AUNBandEQ `fullState`, every route kind, two devices → `input-strips.json` →
+  equal document; the restored chain renders bit-identically; minimal hand-written JSON decodes with defaults.
+* Offline render through the real IO body (`renderOffline`): 4 inputs, three strips — mono A (AUNBandEQ global
+  −12 dB, hard left + a second no-pan bus), stereo B (AUNBandEQ +6 dB), mono C muted — monitor L = A + B.L =
+  0.2246 (expected 0.2246), R 2 kHz = B.R only 0.1995 (0.1995), A absent on R, C absent, second bus = A only at
+  0.0251 on both; then centre pan (−3 dB), unmute, FX bypass (dry) and −6 dB send level; live regroup removes a strip;
+  master mute → exact zero; stereo → mono bus and balance.
+* Realtime probe: the renderer body ×2000 with two strips with AU chains while another thread changes pan, mute, FX
+  bypass, trim, send levels, slot bypass and swaps programs every 0.4 ms: **0 Swift allocations, 0 retains,
+  0 releases (release build)**; debug: 0 allocations, balanced retain/release (same convention as the passthrough probe).
+* Session with fake engines: grouping per device (two chain instances for a strip on two devices, separate units),
+  live controls keep processors, a chain edit keeps the unchanged unit object, regroup → new processor, removed
+  route → engine stopped, interface → `needsConfirmation` (nothing opened) then runs after confirmation, built-in
+  speakers refused, physical outputs refused without `allowPhysicalOutput`, missing device reported.
+* Live on the Wing simulator: in 0 → mono strip (AUNBandEQ −6 dB) → out 1: **−6.000 dB**, ioDelta 256, 0 late cycles;
+  a physical output is refused before anything opens.
+
+Unverified: real interfaces/headphones, aggregate (two-device) input-FX sessions, Mic Feed (driver not installed),
+third-party plug-ins in strips, device unplug/rate change during input FX, CPU with many strips.
+
 ## How the app presents this (MPAppKit, T22 — see docs/app.md)
 
 * **Effects** (More → Effects): per profile; rows from the persisted `PluginChainState` (no unit needed to list, reorder,
@@ -259,6 +367,8 @@ known false negative, preferred over a false positive.
   the policy, which would auto-allow recognised headphones.
 * **Processed microphone** (More → Monitoring, only with the driver installed): `PassthroughEngine` mic → input chain →
   Mic Feed; "make MonitorPower Mic the default input" only on an explicit click, restored on disable/quit/next launch.
+* **Input effects** (More → Monitoring, T27): `InputFXModel` edits `input-strips.json`; `LiveInputFXHost` runs one
+  `InputFXSession` per input device.
 
 ## VST3 (deferred, S04)
 
@@ -309,8 +419,8 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
 * **AUv2 vs v3 differences**: verified only with Apple's v2-bridged units in and out of process; no v3 effect is installed
   here (v3 rendering and `requestViewController` on v3 are unverified). Cocoa-view AUv2 editors: AUNBandEQ returned a
   custom `AUViewController` (Apple's bridge), third-party v2 views unverified.
-* **Mono-only or stereo-only units** in a chain of another width are passed through, not adapted (no mono→stereo
-  splitting yet).
+* **Mono-only or stereo-only units** in a chain of another width are passed through, not adapted. Exception: input
+  strips (T27) run a mono strip's chain as dual mono when a unit refuses mono.
 * **Block ABI trick**: relies on the stable, documented Clang block layout and `_NSConcreteGlobalBlock`; covered by every
   rendering test.
 * **Bypass shifts latency** for latent units (see above).

@@ -87,6 +87,7 @@ enum AutoEqSupport {
         let targetResponse = target.response(on: raw.frequencies)
         let fit = PEQFitter.fit(measurement: raw, target: targetResponse, config: config)
         var p = fetched.profile
+        p.stashActiveFit()   // T28: AutoEq's own filters stay switchable (`profile retarget --target original`)
         p.filters = fit.filters
         p.preampDB = fit.preampDB
         p.channelOverrides = nil
@@ -95,6 +96,7 @@ enum AutoEqSupport {
         if !p.measurements.isEmpty { p.measurements[0].predictedCorrected = fit.predicted }
         p.notes += "\nRefitted by MonitorPower to \(target.displayName) [\(target.id)] from AutoEq's raw measurement "
             + "(\(fit.filters.count) filters, RMS error \(Fmt.num(fit.before.rmsDB)) → \(Fmt.num(fit.after.rmsDB)) dB); AutoEq's own filters are not used."
+        p.stashActiveFit(name: target.displayName)
         return (p, fit)
     }
 

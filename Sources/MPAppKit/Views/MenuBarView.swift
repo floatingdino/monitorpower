@@ -110,6 +110,7 @@ public struct MenuBarView: View {
                     }
                 }
                 profilePicker(for: out)
+                if let p = model.activeProfile?.profile { ActiveProfileTargetMenu(model: model, profile: p) }
                 if let info = model.activeProfile {
                     Text(info.reason + (info.problem.map { " — \($0)" } ?? "")).font(.caption2).foregroundStyle(.secondary)
                 }

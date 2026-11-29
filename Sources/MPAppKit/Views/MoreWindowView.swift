@@ -111,6 +111,7 @@ private struct ProfilesTab: View {
                             .disabled(!manager.canAudition)
                             .help(manager.canAudition ? "Play your edits through the running correction" : "Turn correction on to audition")
                     }
+                    ProfileTargetSection(manager: manager)
                     if let plot = manager.draftPlot { ResponsePlotView(model: plot).frame(height: 200) }
                     if let c = manager.draftCorrectionPlot, !d.measurements.isEmpty {
                         ResponsePlotView(model: c, compact: true).frame(height: 110)

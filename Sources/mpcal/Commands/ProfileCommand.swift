@@ -72,7 +72,7 @@ struct ProfileCommand: ParsableCommand {
         (UID+data source > UID > name+data source > name), then the default profile.
         """,
         subcommands: [List.self, Show.self, Delete.self, Rename.self, Duplicate.self, Import.self, Export.self,
-                      Assign.self, Unassign.self, Bypass.self, Resolve.self, Default.self, AutoEqCommand.self],
+                      Assign.self, Unassign.self, Bypass.self, Resolve.self, Default.self, Retarget.self, AutoEqCommand.self],
         defaultSubcommand: List.self)
 
     struct Summary: Encodable {
@@ -166,6 +166,9 @@ struct ProfileCommand: ParsableCommand {
                     }
                 }
                 if !p.measurements.isEmpty { lines.append("Measurements: \(p.measurements.count)") }
+                let instant = p.instantTargetIDs
+                if !instant.isEmpty { lines.append("Instant targets (`profile retarget`): " + instant.joined(separator: ", ")) }
+                lines.append("Retarget: " + ((try? p.refitPlan().summary) ?? (p.refitUnavailableReason ?? "unavailable")))
                 if !p.notes.isEmpty { lines.append("Notes: \(p.notes)") }
                 lines.append("Assigned to: " + (s.assignedTo.isEmpty ? "-" : s.assignedTo.joined(separator: "; "))
                              + (s.isDefault ? " (default profile)" : ""))

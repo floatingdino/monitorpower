@@ -10,7 +10,7 @@ to be checked with you present, start with [first-run-checklist.md](first-run-ch
 Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
 `menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
 `wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
-`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-settings.png`, `sidetone-confirm.png`,
+`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`). That directory is git-ignored. Regenerate it with
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
 Offscreen renders show controls in their inactive-window (grey) look.
@@ -26,6 +26,8 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
 - **Status line**, plus the **current output** and its data source (e.g. "MacBook Pro Speakers — Headphones").
 - **Profile picker for this output.** Choosing a profile *assigns* it to this output. When the device has data
   sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one.
+- **Target: …** for the active profile: switch its target curve without measuring again
+  ([Switching targets](#switching-targets-without-measuring-again)).
 - **Bypass (compare)**: a ramped, click-free A/B against the uncorrected sound.
 - A small plot (measured / target / predicted, or the EQ curve), the output level meter, a limiter indicator, DSP
   load, added latency, and "Effects" when plug-ins are in the path.
@@ -215,6 +217,25 @@ Built-in targets (More → Targets; `mpcal targets list`):
 
 Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so only their *shape* matters.
 
+### Switching targets without measuring again
+
+Changed your mind about the target? You don't need to measure again. A measured profile keeps its measurement (per
+speaker for left/right calibrations, the average for several positions) and the fit settings, so MonitorPower can fit
+it to another target in a moment (`more-profiles-retarget.png`):
+
+- More → Profiles → **Target**, or the menu's **Target: …** submenu for the profile that is playing.
+- Targets under **Instant** were fitted before: switching is immediate, so you can flip between two targets to compare
+  them. Edits you made to the filters are kept with the target they were made for ("(edited)").
+- Other targets are fitted from the stored measurement — the same fit as measuring and fitting to that target would
+  give, with the same settings (number of filters, maximum boost, trusted range, left/right mode). **Refit** fits the
+  current target again.
+- The new filters play straight away if the profile is in use.
+- Profiles made before this version use the preset defaults for the refit (the note under the picker says so). AutoEq
+  imports are refitted from AutoEq's raw measurement with the headphone fitter, and "AutoEq's own filters" stay one
+  click away. Imported EQ files and hand-made profiles have no measurement, so they can't be refitted (the picker says
+  why): measure them, or import AutoEq's measurement in Headphones….
+- Command line: `mpcal profile retarget "<profile>" --target <id>` (see `docs/cli.md`).
+
 **Importing a target**: More → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
 2- or 3-column CSV/TSV/whitespace tables (frequency, dB[, phase]), REW text exports (`*` comment header), and AutoEq
 CSVs (`frequency,raw,…`). Imported targets are saved as JSON in `~/Library/Application Support/MonitorPower/Targets/`
@@ -301,13 +322,14 @@ trustworthy range); not yet tried with real microphones.
 
 ## Profiles and per-device assignment
 
-A **profile** is a set of PEQ filters plus a preamp, with optional snapshots of the measurement and target, notes,
-attribution, and effects chains. Profiles live in `~/Library/Application Support/MonitorPower/Profiles/` and are shared
+A **profile** is a set of PEQ filters plus a preamp, with optional snapshots of the measurement and target, the fit
+settings and the fits made for other targets, notes, attribution, and effects chains. Profiles live in `~/Library/Application Support/MonitorPower/Profiles/` and are shared
 with `mpcal`.
 
 More → **Profiles** (`more-profiles.png`): list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
-a live plot and a headroom warning. **Live audition** plays your edits through the running engine. Use Save or
-Revert. Import and export are below.
+a live plot and a headroom warning. **Target** switches the profile's target curve without measuring again
+([details](#switching-targets-without-measuring-again)). **Live audition** plays your edits through the running
+engine. Use Save or Revert. Import and export are below.
 
 More → **Devices** (`more-devices.png`) holds the **assignment rules**:
 
@@ -392,6 +414,43 @@ Safety rules:
 
 Unverified on real headphones. Tested on virtual devices and with fakes only. Ducking (lowering sidetone when system
 audio is loud) is not implemented.
+
+---
+
+## Input effects (a separate effect path per input)
+
+More → Monitoring → **Input effects** (`more-monitoring-inputs.png`) gives every input of an interface its own
+plug-ins, independent of the speaker correction. Typical uses: EQ and a compressor on a vocal mic you monitor in
+headphones, a stereo keyboard on inputs 1–2 with its own reverb, a cleaned-up mic sent to other apps.
+
+1. Pick the **input device**.
+2. Group its inputs into **strips**: **All mono** (one strip per input), **Stereo pairs** (1–2, 3–4, …), or add a
+   **Mono strip** / **Stereo strip** on free inputs. A strip's channel menu (e.g. "In 3 · mono") offers only inputs no
+   other strip uses; an input can be in one strip only. Inputs in no strip are listed as "Not processed".
+3. Per strip: a name, **Add effect** (Audio Units, same editor as the Effects tab; each strip has its own), **FX** on/off
+   (bypass the whole chain), **Mute**, **Trim** (input level before the effects), **Pan** for a mono strip or
+   **Balance** for a stereo one, and a live meter (after the effects, before mute — a muted strip still shows its input).
+4. **Add route** — where the strip is heard:
+   - **Monitor output**: an output device and a pair (or one channel), e.g. your interface's headphone outputs 3–4.
+     Mono strips are panned (centre = −3 dB per side), stereo strips balanced.
+   - **Sidetone**: like Monitor but without pan (a mono mic goes to both ears at full level).
+   - **Processed microphone** (only with the driver installed): sends the strip to "MonitorPower Mic" for other apps.
+     If the "Processed microphone" section below also runs, both are mixed into MonitorPower Mic.
+   Each route has its own level and on/off switch.
+5. Turn on **Run input effects**. The latency per destination appears under each strip ("6.0 ms → Headphones").
+
+Mono plug-ins on mono strips: a mono strip runs its plug-ins in mono when they all support it; if one doesn't, the
+strip runs them in "dual mono" (the mic feeds both sides, the left result is used) — you don't need to do anything.
+A plug-in that only works in mono can't run on a stereo strip; it passes audio through unchanged.
+
+Safety is the same as for the sidetone: built-in speakers and speaker-named outputs are **refused**, any other
+physical output is used only after you confirm "I'm using headphones on this output" once (shared with the
+sidetone), and a switch to speakers while running **mutes** the input effects. On the Scarlett 2i4 the headphone jack
+mirrors the monitors (outputs 1–2): turn the monitors off before confirming. Input effects never start by themselves;
+quitting stops them. Changes are saved immediately in `input-strips.json` (separate from your profiles) and applied
+live while running.
+
+Unverified on real interfaces and headphones; tested offline and on virtual devices only.
 
 ---
 

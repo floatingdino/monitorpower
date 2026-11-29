@@ -153,14 +153,21 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     /// Files written before T20 kept it in `unknownFields["autoEqAttribution"]`; decoding moves it
     /// here (and out of `unknownFields`), and encoding writes only the `attribution` key.
     public var attribution: AutoEqAttribution?
+    /// How the correction was fitted from `measurements`, so it can be refitted to another target without
+    /// recalibrating (T28). nil for imports and profiles saved before T28 (see `Profile.refitPlan()`).
+    public var fitRecipe: FitRecipe?
+    /// Fitted corrections per target (most recently used first, at most `maxCachedTargetFits`): switching
+    /// to a cached target is instant. The active target is `targetID`.
+    public var targetFits: [TargetFit]
 
     public init(id: UUID = UUID(), name: String, kind: Kind = .speakers, filters: [PEQFilter] = [],
                 preampDB: Double = 0, channelOverrides: ChannelOverrides? = nil, targetID: String? = nil,
                 targetCurve: FrequencyResponse? = nil, measurements: [MeasurementSnapshot] = [],
                 notes: String = "", createdAt: Date = Date(), modifiedAt: Date? = nil,
                 source: Source = .manual, pluginChain: [PluginChainEntry] = [],
-                attribution: AutoEqAttribution? = nil) {
+                attribution: AutoEqAttribution? = nil, fitRecipe: FitRecipe? = nil, targetFits: [TargetFit] = []) {
         self.attribution = attribution
+        self.fitRecipe = fitRecipe; self.targetFits = targetFits
         self.schemaVersion = Profile.currentSchemaVersion
         self.id = id; self.name = name; self.kind = kind; self.filters = filters; self.preampDB = preampDB
         self.channelOverrides = channelOverrides; self.targetID = targetID; self.targetCurve = targetCurve
@@ -209,7 +216,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     private static let knownKeys: [String] = [
         "schemaVersion", "id", "name", "kind", "filters", "preampDB", "channelOverrides", "targetID",
         "targetCurve", "measurements", "notes", "createdAt", "modifiedAt", "source", "pluginChain",
-        "attribution",
+        "attribution", "fitRecipe", "targetFits",
     ]
 
     public init(from decoder: Decoder) throws {
@@ -243,6 +250,8 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
             }
         }
         unknownFields = unknown
+        fitRecipe = try c.decodeIfPresent(FitRecipe.self, forKey: k("fitRecipe"))
+        targetFits = try c.decodeIfPresent([TargetFit].self, forKey: k("targetFits")) ?? []
         try validateResponses(codingPath: c.codingPath)
     }
 
@@ -268,6 +277,8 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         try c.encode(source, forKey: k("source"))
         try c.encode(pluginChain, forKey: k("pluginChain"))
         try c.encodeIfPresent(attribution, forKey: k("attribution"))
+        try c.encodeIfPresent(fitRecipe, forKey: k("fitRecipe"))
+        if !targetFits.isEmpty { try c.encode(targetFits, forKey: k("targetFits")) }
     }
 
     /// Synthesized `FrequencyResponse` decoding bypasses its count preconditions; check here so a
@@ -278,6 +289,10 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         for (i, m) in measurements.enumerated() {
             curves.append(("measurements[\(i)].raw", m.raw))
             if let p = m.predictedCorrected { curves.append(("measurements[\(i)].predictedCorrected", p)) }
+        }
+        for (i, f) in targetFits.enumerated() {
+            if let t = f.targetCurve { curves.append(("targetFits[\(i)].targetCurve", t)) }
+            for (j, p) in f.predicted.enumerated() { curves.append(("targetFits[\(i)].predicted[\(j)]", p.response)) }
         }
         for (name, r) in curves {
             let ok = r.frequencies.count == r.magnitudeDB.count

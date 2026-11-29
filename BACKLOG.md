@@ -92,7 +92,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 ### Wave 4 — discovery picks (user picked T31–T43 minus T41 on 2026-11-30; full task text in docs/discovery.md §c)
 
-Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36, T39 · B = T34, T35, T40, T42 · C = T37, T38, T43.
+Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36, T39 · B = T34, T35, T40, T42 · C = T37, T38, T43, T48.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
@@ -108,6 +108,7 @@ Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36
 | T40 | todo | T14 | `Sources/MPAppKit` | Chart accessibility: VoiceOver descriptors, Audio Graph, colour-blind-safe dashes, display smoothing selector. |
 | T42 | todo (detection can only be verified offline until T16 runs live) | T16 | `Sources/MPAudio`, `Sources/MPAppKit` | Coverage indicator: processes not being corrected, each with a fix. |
 | T43 | todo | T12,T23 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-channel level, delay (0–10 ms), polarity; pre-filled from wizard distances; EAPO/CamillaDSP Delay import/export. |
+| T48 | todo (user asked 2026-11-30; was on discovery's rejected list) | T28,T35 | `Sources/MPCurves`, `Sources/MPAppKit` | Target curve editor: drag-a-node editing of a target (add/move/delete nodes on the log-frequency plot, numeric entry, start from any built-in or imported target), optional limit of the corrected range, save as a named custom target usable everywhere targets are (wizard, retarget, `mpcal`), export/import as CSV. Editing a profile's target refits from the stored measurement (T28), no new sweep. |
 
 ### Stretch — host + sidetone
 

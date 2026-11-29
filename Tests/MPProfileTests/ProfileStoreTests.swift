@@ -1,0 +1,166 @@
+import XCTest
+import MPCore
+@testable import MPProfile
+
+final class ProfileStoreTests: XCTestCase {
+    var dir: URL!
+    var store: ProfileStore!
+
+    override func setUpWithError() throws {
+        dir = try makeTempDir()
+        store = ProfileStore(directory: dir)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func testDefaultDirectoryIsApplicationSupportButNotCreatedByInit() {
+        XCTAssertTrue(ProfileStore.defaultDirectory.path.hasSuffix("Library/Application Support/MonitorPower"))
+        _ = ProfileStore(directory: dir.appendingPathComponent("never"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("never").path))
+    }
+
+    func testEmptyStore() {
+        let (p, issues) = store.loadAll()
+        XCTAssertEqual(p, []); XCTAssertEqual(issues, [])
+        XCTAssertEqual(store.loadAssignments().table, AssignmentTable())
+        XCTAssertNil(store.loadAssignments().issue)
+    }
+
+    func testSaveLoadListDelete() throws {
+        let fixed = Date(timeIntervalSince1970: 1_800_000_000)
+        store = ProfileStore(directory: dir, now: { fixed })
+        let a = try store.save(sampleProfile(name: "B speakers"))
+        XCTAssertEqual(a.modifiedAt, fixed)
+        let b = try store.save(sampleProfile(name: "a phones"))
+        XCTAssertEqual(try store.load(id: a.id), a)
+        XCTAssertEqual(store.loadAll().profiles.map(\.name), ["a phones", "B speakers"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("Profiles/\(a.id.uuidString).json").path))
+        try store.delete(id: b.id)
+        XCTAssertEqual(store.loadAll().profiles.map(\.id), [a.id])
+        XCTAssertThrowsError(try store.load(id: b.id)) { XCTAssertEqual($0 as? ProfileStoreError, .profileNotFound(b.id)) }
+        XCTAssertThrowsError(try store.delete(id: b.id))
+    }
+
+    func testDuplicateAndRename() throws {
+        let a = try store.save(sampleProfile(name: "Desk"))
+        let d = try store.duplicate(id: a.id)
+        XCTAssertNotEqual(d.id, a.id)
+        XCTAssertEqual(d.name, "Desk copy")
+        XCTAssertEqual(d.filters, a.filters)
+        let r = try store.rename(id: a.id, to: "Desk v2")
+        XCTAssertEqual(try store.load(id: a.id).name, "Desk v2")
+        XCTAssertEqual(r.id, a.id)
+        XCTAssertEqual(store.loadAll().profiles.count, 2)
+    }
+
+    func testCorruptAndForeignFilesAreSkippedAndReported() throws {
+        let good = try store.save(sampleProfile())
+        let profiles = dir.appendingPathComponent("Profiles")
+        try Data("{ not json".utf8).write(to: profiles.appendingPathComponent("broken.json"))
+        try Data(#"{"name": "no id"}"#.utf8).write(to: profiles.appendingPathComponent("noid.json"))
+        try Data().write(to: profiles.appendingPathComponent("empty.json"))
+        try Data("ignore me".utf8).write(to: profiles.appendingPathComponent("readme.txt"))
+        // Same id in a second file → duplicate reported.
+        try FileManager.default.copyItem(at: store.url(for: good.id), to: profiles.appendingPathComponent("zz-dup.json"))
+
+        let (loaded, issues) = store.loadAll()
+        XCTAssertEqual(loaded.map(\.id), [good.id])
+        XCTAssertEqual(Set(issues.map { $0.url.lastPathComponent }), ["broken.json", "noid.json", "empty.json", "zz-dup.json"])
+        XCTAssertTrue(issues.first { $0.url.lastPathComponent == "noid.json" }!.message.contains("id"))
+    }
+
+    func testLoadOfCorruptProfileThrowsUnreadable() throws {
+        let id = UUID()
+        try FileManager.default.createDirectory(at: store.profilesDirectory, withIntermediateDirectories: true)
+        try Data("garbage".utf8).write(to: store.url(for: id))
+        XCTAssertThrowsError(try store.load(id: id)) { e in
+            guard case .unreadable? = e as? ProfileStoreError else { return XCTFail("\(e)") }
+        }
+    }
+
+    func testAssignmentsPersistAndDeleteCleansReferences() throws {
+        let p = try store.save(sampleProfile())
+        try store.updateAssignments { t in
+            t.assign(p.id, to: .uid("BuiltIn", dataSource: "Headphones"))
+            t.defaultProfileID = p.id
+        }
+        let fresh = ProfileStore(directory: dir)
+        XCTAssertEqual(fresh.loadAssignments().table.resolveProfileID(uid: "BuiltIn", name: nil, dataSource: "Headphones"), p.id)
+        XCTAssertEqual(fresh.resolveProfile(uid: "BuiltIn", name: nil, dataSource: "Headphones")?.id, p.id)
+        try store.delete(id: p.id)
+        let t = store.loadAssignments().table
+        XCTAssertNil(t.defaultProfileID)
+        XCTAssertEqual(t.assignments, [])
+    }
+
+    func testCorruptAssignmentsReportedAndMovedAsideOnWrite() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("[[[".utf8).write(to: store.assignmentsURL)
+        let (t, issue) = store.loadAssignments()
+        XCTAssertEqual(t, AssignmentTable())
+        XCTAssertNotNil(issue)
+        try store.updateAssignments { $0.globalBypass = true }
+        XCTAssertTrue(store.loadAssignments().table.globalBypass)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("assignments.corrupt-") }, "\(names)")
+    }
+
+    func testConcurrentSavesNeverCorrupt() throws {
+        let shared = sampleProfile(name: "shared")
+        let distinct = (0..<40).map { sampleProfile(name: "p\($0)") }
+        let s = store!
+        DispatchQueue.concurrentPerform(iterations: 120) { i in
+            if i % 3 == 0 {
+                var p = shared; p.notes = "writer \(i)"
+                _ = try? s.save(p)
+            } else if i % 3 == 1 {
+                _ = try? s.save(distinct[i % distinct.count])
+            } else {
+                _ = s.loadAll()
+                _ = try? s.updateAssignments { $0.assign(UUID(), to: .uid("dev\(i % 5)")) }
+            }
+        }
+        // A second store instance (separate lock, like another process) writing at the same time.
+        let other = ProfileStore(directory: dir)
+        DispatchQueue.concurrentPerform(iterations: 40) { i in
+            var p = shared; p.notes = "other \(i)"
+            _ = try? (i % 2 == 0 ? s : other).save(p)
+        }
+        let (loaded, issues) = store.loadAll()
+        XCTAssertEqual(issues, [])
+        XCTAssertEqual(loaded.count, 41)
+        XCTAssertNil(store.loadAssignments().issue)
+        XCTAssertEqual(store.loadAssignments().table.assignments.count, 5)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: store.profilesDirectory.path)
+            .filter { !$0.hasSuffix(".json") }
+        XCTAssertEqual(leftovers, [], "no temp files left behind")
+    }
+
+    func testChangeCallbacksAndAsyncStream() async throws {
+        let box = ChangeBox()
+        let token = store.addObserver { box.append($0) }
+        let stream = store.changes()
+        let p = try store.save(sampleProfile())
+        try store.saveAssignments(AssignmentTable(defaultProfileID: p.id))
+        try store.delete(id: p.id)
+        store.removeObserver(token)
+        _ = try store.save(sampleProfile())
+
+        XCTAssertEqual(box.items, [.profileSaved(p.id), .assignmentsChanged, .profileDeleted(p.id), .assignmentsChanged])
+        var received: [ProfileStoreChange] = []
+        for await c in stream {
+            received.append(c)
+            if received.count == 5 { break }
+        }
+        XCTAssertEqual(Array(received.prefix(4)), box.items)
+    }
+}
+
+final class ChangeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _items: [ProfileStoreChange] = []
+    func append(_ c: ProfileStoreChange) { lock.lock(); _items.append(c); lock.unlock() }
+    var items: [ProfileStoreChange] { lock.lock(); defer { lock.unlock() }; return _items }
+}

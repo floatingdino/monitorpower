@@ -16,6 +16,9 @@ let package = Package(
         .library(name: "MPSim", targets: ["MPSim"]),
         .library(name: "MPProfile", targets: ["MPProfile"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
+    ],
     targets: [
         .target(name: "MPCore"),
         .target(name: "MPMeasure", dependencies: ["MPCore"]),
@@ -24,6 +27,11 @@ let package = Package(
         .target(name: "MPFit", dependencies: ["MPCore"]),
         .target(name: "MPSim", dependencies: ["MPCore", "MPMeasure"]),
         .target(name: "MPProfile", dependencies: ["MPCore"]),
+        .executableTarget(name: "mpcal", dependencies: [
+            "MPCore", "MPMeasure", "MPCurves", "MPAudio", "MPFit", "MPProfile", "MPSim",
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        ]),
+        .testTarget(name: "mpcalTests", dependencies: ["mpcal"]),
         .executableTarget(name: "mpprobe", dependencies: ["MPCore", "MPMeasure", "MPCurves", "MPAudio"]),
         .testTarget(name: "MPCoreTests", dependencies: ["MPCore"]),
         .testTarget(name: "MPMeasureTests", dependencies: ["MPMeasure"]),

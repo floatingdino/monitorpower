@@ -173,7 +173,7 @@ final class PEQFitterTests: XCTestCase {
 
     // MARK: Preamp / headroom
 
-    func testPreampKeepsPeakBelowZeroWithMargin() {
+    func testPreampKeepsPeakBelowZeroWithMargin() throws {
         let meas = shaped([pk(200, -7, 1.5), pk(180, -2, 4), pk(4000, -5, 1), pk(9000, 4, 2)])
         var cfg = exactConfig
         cfg.preampMarginDB = 1
@@ -185,7 +185,10 @@ final class PEQFitterTests: XCTestCase {
         print("[T07] preamp \(String(format: "%.2f", r.preampDB)) dB, cascade max \(String(format: "%.2f", r.maxCascadeGainDB)) dB, peak with preamp \(String(format: "%.3f", peak)) dB")
         XCTAssertLessThanOrEqual(peak, -1 + 1e-3)
         XCTAssertEqual(peak, -1, accuracy: 0.05, "preamp should not be wastefully low")
-        XCTAssertEqual(r.preampDB, -(r.maxCascadeGainDB + 1), accuracy: 1e-9)
+        // Preamp = −(max(steady-state peak, full-scale sweep peak) + margin) (D2, T21).
+        let sweep = try XCTUnwrap(r.sweepPeakDB)
+        XCTAssertEqual(r.preampDB, -(max(r.maxCascadeGainDB, sweep) + 1), accuracy: 1e-9)
+        XCTAssertEqual(r.steadyStatePreampDB ?? .nan, -(r.maxCascadeGainDB + 1), accuracy: 1e-9)
         XCTAssertEqual(PEQFitter.preamp(for: r.filters, sampleRate: fs, marginDB: 1), r.preampDB, accuracy: 1e-9)
         // Correction curve includes the preamp.
         XCTAssertLessThanOrEqual(r.correction.magnitudeDB.max()!, -1 + 1e-3)
@@ -198,7 +201,7 @@ final class PEQFitterTests: XCTestCase {
         let r = PEQFitter.fit(measurement: meas, target: flat(), config: cfg)
         XCTAssertLessThanOrEqual(r.maxCascadeGainDB, 3.02)
         XCTAssertGreaterThan(r.maxCascadeGainDB, 2)
-        XCTAssertEqual(r.preampDB, -(r.maxCascadeGainDB + cfg.preampMarginDB), accuracy: 1e-9)
+        XCTAssertEqual(r.preampDB, -(max(r.maxCascadeGainDB, r.sweepPeakDB ?? -.infinity) + cfg.preampMarginDB), accuracy: 1e-9)
     }
 
     // MARK: Determinism

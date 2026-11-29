@@ -90,17 +90,86 @@ public struct NullProtection: Codable, Equatable, Sendable {
 }
 
 /// Protection against boosting a natural roll-off at either end of the correction band
-/// (e.g. a speaker's bass extension limit).
+/// (e.g. a loudspeaker's bass extension limit).
 ///
-/// If, at a band edge, the 1/3-octave-smoothed measurement lies more than `thresholdDB` below the
-/// aligned target, the region from that edge inward until the deficit drops below
-/// `thresholdDB / 2` is not boosted, and a warning is emitted.
+/// Detection uses the **measurement's own shape only** (never the target, so a target's bass
+/// shelf cannot trigger it):
+/// 1. The measurement is smoothed to 1/6 octave and passed through a ±1/3-octave running median
+///    (the "trend"), which removes room modes and dips narrower than ~1/3 octave but follows a
+///    monotonic roll-off exactly.
+/// 2. The passband reference is the trend's mean over `referenceMin...referenceMax` (∩ the band).
+/// 3. At each band edge where the trend is more than `thresholdDB` below the reference, the
+///    roll-off extends inward up to the corner: the first frequency from which the trend stays
+///    within `thresholdDB` of the reference for at least 1/3 octave. A mode in the knee therefore
+///    does not end the region early.
+/// 4. If an edge shows no roll-off but the measurement does not extend `unverifiedEdgeOctaves`
+///    beyond it, nothing is known about what happens just outside the band, so the outermost
+///    `unverifiedEdgeOctaves` of the band are treated like a roll-off region too (edge guard).
+///
+/// The protected region runs from the edge (continuing one octave outside the band, so filter
+/// skirts there are covered) to the corner plus `marginOctaves` (measurement uncertainty). In it
+/// the requested correction is clamped and the **realised cascade gain** of all filters together
+/// (including skirts of boosts placed just outside) is held at or below `maxGainDB`: penalised
+/// stiffly during optimisation and trimmed afterwards. Beyond the margin the allowed realised
+/// gain rises by `rampDBPerOctave` (nil: no ramp, the limit simply ends), so a boost the target
+/// asks for right above the knee fades in instead of being forced into a steep step. A warning
+/// names the corner.
 public struct RolloffProtection: Codable, Equatable, Sendable {
-    /// Deficit (dB) at the band edge that triggers protection.
+    /// Drop (dB) below the measurement's passband reference that defines the roll-off corner
+    /// (3 dB = the usual −3 dB point). Also the drop at a band edge that triggers protection.
     public var thresholdDB: Double
+    /// Hard-limited width (octaves) beyond the detected corner, towards the band centre.
+    public var marginOctaves: Double
+    /// Maximum realised cascade gain (dB, filters only, preamp excluded) inside the region.
+    public var maxGainDB: Double
+    /// Rate (dB/octave) at which the allowed realised gain rises beyond the margin; nil = none.
+    public var rampDBPerOctave: Double?
+    /// Edge-guard width (octaves; 0 disables), see step 4.
+    public var unverifiedEdgeOctaves: Double
+    /// Lower edge (Hz) of the band whose mean trend level is the passband reference.
+    public var referenceMin: Double
+    /// Upper edge (Hz) of the passband reference band.
+    public var referenceMax: Double
 
-    /// Creates roll-off protection triggering at a `thresholdDB` deficit.
-    public init(thresholdDB: Double = 6) { self.thresholdDB = thresholdDB }
+    /// Creates roll-off protection (defaults: −3 dB corner, 1/12-oct hard margin, no realised
+    /// boost there, then an 18 dB/oct ramp, no edge guard (the `.room` preset uses 1/6 oct), passband reference 200 Hz–2 kHz).
+    public init(thresholdDB: Double = 3, marginOctaves: Double = 1.0 / 12, maxGainDB: Double = 0,
+                rampDBPerOctave: Double? = 18, unverifiedEdgeOctaves: Double = 0,
+                referenceMin: Double = 200, referenceMax: Double = 2_000) {
+        self.thresholdDB = thresholdDB; self.marginOctaves = marginOctaves; self.maxGainDB = maxGainDB
+        self.rampDBPerOctave = rampDBPerOctave; self.unverifiedEdgeOctaves = unverifiedEdgeOctaves
+        self.referenceMin = referenceMin; self.referenceMax = referenceMax
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case thresholdDB, marginOctaves, maxGainDB, rampDBPerOctave, unverifiedEdgeOctaves, referenceMin, referenceMax
+    }
+
+    /// Decodes; fields added after the first release fall back to their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = RolloffProtection()
+        thresholdDB = try c.decodeIfPresent(Double.self, forKey: .thresholdDB) ?? d.thresholdDB
+        marginOctaves = try c.decodeIfPresent(Double.self, forKey: .marginOctaves) ?? d.marginOctaves
+        maxGainDB = try c.decodeIfPresent(Double.self, forKey: .maxGainDB) ?? d.maxGainDB
+        rampDBPerOctave = c.contains(.rampDBPerOctave)
+            ? try c.decodeIfPresent(Double.self, forKey: .rampDBPerOctave) : d.rampDBPerOctave
+        unverifiedEdgeOctaves = try c.decodeIfPresent(Double.self, forKey: .unverifiedEdgeOctaves) ?? d.unverifiedEdgeOctaves
+        referenceMin = try c.decodeIfPresent(Double.self, forKey: .referenceMin) ?? d.referenceMin
+        referenceMax = try c.decodeIfPresent(Double.self, forKey: .referenceMax) ?? d.referenceMax
+    }
+
+    /// Encodes every field (an explicit null for a disabled ramp).
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(thresholdDB, forKey: .thresholdDB)
+        try c.encode(marginOctaves, forKey: .marginOctaves)
+        try c.encode(maxGainDB, forKey: .maxGainDB)
+        try c.encode(rampDBPerOctave, forKey: .rampDBPerOctave)
+        try c.encode(unverifiedEdgeOctaves, forKey: .unverifiedEdgeOctaves)
+        try c.encode(referenceMin, forKey: .referenceMin)
+        try c.encode(referenceMax, forKey: .referenceMax)
+    }
 }
 
 /// All parameters of a PEQ auto-fit. Gains are in dB; `maxCutDB` is a positive magnitude.
@@ -141,7 +210,8 @@ public struct FitConfig: Codable, Equatable, Sendable {
     public var rolloffProtection: RolloffProtection?
     /// Optional limit on the cascade's total maximum gain (dB) anywhere in the audio band.
     public var maxTotalBoostDB: Double?
-    /// Extra safety margin (dB, ≥ 0) applied when computing the preamp.
+    /// Extra safety margin (dB, ≥ 0) applied when computing the preamp (see
+    /// `PEQFitter.preamp(for:sampleRate:marginDB:)` for the method and its limit).
     public var preampMarginDB: Double
     /// Stop adding filters once the weighted RMS error falls below this (dB).
     public var stopResidualDB: Double
@@ -170,10 +240,23 @@ public struct FitConfig: Codable, Equatable, Sendable {
         self.minFilterGainDB = minFilterGainDB
     }
 
+    /// This configuration with the correction band narrowed to `range` (intersected with the
+    /// current `fmin...fmax`), e.g. a measurement's trustworthy band
+    /// (`MPMeasure.QualityReport.usableRange`): noise-limited parts of a measurement must not be
+    /// "corrected". When `range` does not overlap the current band the result has `fmin == fmax`
+    /// and `PEQFitter.fit` returns no filters with a warning.
+    public func restricted(to range: ClosedRange<Double>) -> FitConfig {
+        var c = self
+        let lo = max(fmin, range.lowerBound), hi = min(fmax, range.upperBound)
+        if hi >= lo { c.fmin = lo; c.fmax = hi } else { c.fmin = lo; c.fmax = lo }
+        return c
+    }
+
     /// Loudspeakers in a room: peaking filters only, cut-biased (max +3 / −15 dB), Q 0.5–10,
     /// 1/12-oct smoothing, mean level alignment over 200 Hz–2 kHz, only gentle broad cuts above a
-    /// 300 Hz transition, narrow nulls (< 1/3 oct, ≥ 6 dB) and edge roll-offs never boosted,
-    /// total boost ≤ 6 dB.
+    /// 300 Hz transition, narrow nulls (< 1/3 oct, ≥ 6 dB) never boosted, no realised boost at or
+    /// below the measured −3 dB roll-off corner (+1/12 oct, then ≤ 18 dB/oct) nor in the bottom
+    /// 1/6 octave when the measurement does not reach below the band, total boost ≤ 6 dB.
     public static let room = FitConfig(
         fmin: 20, fmax: 20_000, maxFilters: 10, maxBoostDB: 3, maxCutDB: 15,
         minQ: 0.5, maxQ: 10, allowedKinds: [.peaking], smoothing: .fractionalOctave(12),
@@ -181,7 +264,8 @@ public struct FitConfig: Codable, Equatable, Sendable {
         transition: TransitionLimits(frequency: 300, maxBoostDB: 0, maxCutDB: 3, maxQ: 1.5,
                                      errorSmoothingOctaves: 1.0 / 3),
         nullProtection: NullProtection(maxWidthOctaves: 1.0 / 3, minDepthDB: 6, maxBoostDB: 0),
-        rolloffProtection: RolloffProtection(thresholdDB: 6),
+        rolloffProtection: RolloffProtection(thresholdDB: 3, marginOctaves: 1.0 / 12, maxGainDB: 0,
+                                             rampDBPerOctave: 18, unverifiedEdgeOctaves: 1.0 / 6),
         maxTotalBoostDB: 6, preampMarginDB: 0.5, stopResidualDB: 0.5, minFilterGainDB: 0.3)
 
     /// Headphones fitted to a headphone target (AutoEq-like): peaking plus low/high shelves,

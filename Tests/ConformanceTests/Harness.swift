@@ -39,20 +39,23 @@ enum Harness {
     // MARK: Windowing options under evaluation
 
     enum Window: String, CaseIterable, Codable {
-        /// MPMeasure default: 125 ms / 500 ms half-Hann gate.
-        case defaultGate
+        /// The pre-T20 MPMeasure default: 125 ms / 500 ms half-Hann gate (spelled out, since
+        /// T20 made `FixedGate()` the recommended Tukey gate, i.e. `tukeyGate500`).
+        case halfHannGate
         /// MPMeasure `FrequencyDependentWindow()` defaults (15 cycles, 1 ms…500 ms).
         case frequencyDependent
         /// Rectangular, whole 1 s IR (no gate).
         case ungated
-        /// Same 500 ms length as the default, but flat-topped: Tukey(0.5) (rectangular to 250 ms).
+        /// Same 500 ms length as the half-Hann gate, but flat-topped: Tukey(0.5) (rectangular to
+        /// 250 ms). The product default; equals MPMeasure's `FixedGate()` since T20.
         case tukeyGate500
         /// Long flat-top gate: 125 ms left, 1 s right with Tukey(0.25) taper (rectangular to 750 ms).
         case longTukeyGate
 
         var irWindowing: IRWindowing {
             switch self {
-            case .defaultGate: return .gate(FixedGate())
+            case .halfHannGate:
+                return .gate(FixedGate(leftWidth: 0.125, rightWidth: 0.5, leftShape: .halfHann, rightShape: .halfHann))
             case .frequencyDependent: return .frequencyDependent(FrequencyDependentWindow())
             case .ungated: return .none
             case .tukeyGate500:
@@ -94,17 +97,33 @@ enum Harness {
         try MicCalibration.parse(calibrationFileText(for: mic), fileName: "7001234_90deg.txt")
     }
 
+    /// The measurement sweep played `gainDB` louder (capped at 0 dBFS); same timing.
+    static func sweep(louderBy gainDB: Double) -> LogSweep {
+        guard gainDB > 0 else { return sweep }
+        var c = sweep.config
+        c.amplitudeDBFS = min(0, c.amplitudeDBFS + gainDB)
+        return LogSweep(config: c)
+    }
+
     /// Plays the sweep through `system` (optionally through `eq`), analyses it and applies the mic
     /// calibration. Throws only on analysis errors; quality is returned in the result.
+    ///
+    /// Verification through `eq` compensates the preamp (D3): the sweep is played |preamp| dB
+    /// louder (capped at 0 dBFS), so the signal reaching the speaker — and the SNR — matches the
+    /// uncorrected measurement instead of dropping by |preamp|. The preamp keeps the digital peak
+    /// after the EQ below −margin dBFS (see `PEQFitter.preamp`), so this cannot clip. The analyser
+    /// deconvolves with the sweep that was actually played, so the response level is unchanged.
     static func measure(_ system: SimulatedSystem, window: Window, calibrate: Bool = true,
                         eq: EQSettings? = nil) throws -> Measurement {
         let rec: [Float]
+        var played = sweep
         if let eq {
-            rec = system.process(sweep.playback, sampleRate: fs, through: eq.filters, preampDB: eq.preampDB)
+            played = sweep(louderBy: -eq.preampDB)
+            rec = system.process(played.playback, sampleRate: fs, through: eq.filters, preampDB: eq.preampDB)
         } else {
             rec = system.process(sweep.playback, sampleRate: fs)
         }
-        let result = try MeasurementAnalyzer.analyze(recording: rec, sweep: sweep,
+        let result = try MeasurementAnalyzer.analyze(recording: rec, sweep: played,
                                                      config: analysisConfig(window.irWindowing))
         guard calibrate else { return Measurement(result: result, calibrated: result.response, calibration: nil) }
         let cal = try parsedCalibration(for: system.microphone)

@@ -1,45 +1,20 @@
 import Foundation
 
-/// Library defects and design limits found by T10, and which conformance cases they break.
+/// Library defects and design limits found by T10/T21, and which conformance cases they break.
 /// Every listed case runs under a *strict* `XCTExpectFailure`: when a fix lands, the case starts
 /// passing, the expectation fails, and the entry must be removed here. See docs/conformance.md.
+///
+/// Resolved by T21 (entries removed): D1 (boost at/below the corner), D1b (protection triggered by
+/// the target's shelf), D2 (sweep clipping despite the preamp), D3 (fit band / verification SNR,
+/// harness side), D4 (prediction smoothing order).
 enum KnownIssues {
-    static let D1 = "D1 (MPFit RolloffProtection): boosts at/below the speaker's −3 dB LF corner. The protected region ends where the 1/3-oct deficit vs target drops below threshold/2, so a room mode or the target's own level masks the roll-off, and filter skirts of boosts placed just above the region are not constrained."
-    static let D1b = "D1b (MPFit RolloffProtection): misfires on the target's bass shelf. The trigger is (target − measurement) at the band edge, so a full-range speaker with the Harman-style target is treated as 'rolling off' up to 116–145 Hz and the shelf is never realised."
-    static let D2 = "D2 (MPFit preamp): the preamp only bounds the steady-state cascade gain (+0.5 dB margin); high-Q boosts beside deep cuts ring and a full-scale sweep exceeds 0 dBFS."
-    static let D3 = "D3 (MPMeasure verdict → fit band, integration): a noise-limited measurement passes the gate with 'warn' and is fitted over the full band; the LF part is noise, so the prediction and the verification disagree there (and the −6 dB preamp makes the verification sweep fail the gate)."
-    static let D4 = "D4 (MPFit FitResult.predicted): predicted = smooth(measurement) + correction; with narrow filters on high-Q modes this differs from smooth(measurement + correction), which is what a re-measurement shows (1.5 dB at the 32 Hz mode)."
+    static let D5 = "D5 (fitter limit, MPFit): boomySubwooferRoom + Harman-style. The sub's anechoic −3 dB corner is 22 Hz, but in the room the measured response is +2…+3 dB above the passband at 20–25 Hz (room gain), so no measurement-based detector sees a roll-off; only the `.room` preset's edge guard (no data below the 20 Hz band edge ⇒ no realised boost up to 22.4 Hz, then the 18 dB/oct ramp) keeps C4 (≈ 0 dB at ≤ 22 Hz, was +4.9 dB). The resulting 10-filter solution leaves the 48 Hz mode 3.2 dB above the target (limit 3.0; tight-band RMS 1.45 dB, 1.56 dB with the pre-T20 libraries): a near miss of the non-convex greedy fitter with the 6 dB boost cap, not a protection failure."
+    static let D6 = "D6 (design limit, MPFit RolloffProtection hard margin + ramp): conservative corner. In noisyEnvironment (the bookshelf speaker + room under pink noise) the measured −3 dB corner is 63 Hz (true 53 Hz; the room's dips in the knee keep the in-room trend ≥ 3 dB down longer), so boosts are held at 0 dB up to 67 Hz and the 18 dB/oct ramp allows only ≈ +1.2 dB at 70 Hz, where the Harman-style target asks ≈ +4.8 dB and judging already applies (true −1 dB point 64 Hz): tight band 4.8 dB @ 70 Hz > 3 dB, RMS 1.62 > 1.5. The noiseless bookshelfSmallRoom/harman passes; the fit band is clamped to usableRange (33 Hz–20 kHz) and the prediction agrees (D3 fixed)."
 
     /// Case id → defects that make it fail.
     static let byCase: [String: [String]] = [
-        // Harman-style shelf never realised (protection misfire), incl. the 5" monitor 80–127 Hz.
-        "idealFlat/room.harman-style": [D1b],
-        "driftingClock/room.harman-style": [D1b],
-        "brightSpeaker/room.harman-style": [D1b],
-        "colouredMic/room.harman-style": [D1b],
-        "distortingSpeaker/room.harman-style": [D1b],
-        "smallMonitorRoom/room.harman-style": [D1b],
-        // Boost at/below the −3 dB corner.
-        "bookshelfSmallRoom/flat": [D1],
-        "bookshelfSmallRoom/room.bk-1974": [D1],
-        "brightSpeaker/flat": [D1],
-        "brightSpeaker/room.bk-1974": [D1],
-        "colouredMic/flat": [D1],
-        "colouredMic/room.bk-1974": [D1],
-        "colouredMic/flat/calibrated": [D1],
-        "distortingSpeaker/flat": [D1],
-        "distortingSpeaker/room.bk-1974": [D1],
-        "brightSpeakerDrift20ppm/flat": [D1],
-        "brightSpeakerDrift100ppm/flat": [D1],
-        "spatial5/bookshelfSmallRoom/flat": [D1],
-        "spatial5/bookshelfSmallRoom/room.bk-1974": [D1],
-        // Prediction vs re-measurement at the 32 Hz Q12 mode.
-        "boomySubwooferRoom/flat": [D4],
-        "boomySubwooferRoom/room.harman-style": [D4, D1],
-        // Noise-limited LF accepted with 'warn' and fitted.
-        "noisyEnvironment/flat": [D3, D1],
-        "noisyEnvironment/room.harman-style": [D3, D1b],
-        "noisyEnvironment/room.bk-1974": [D3, D1],
+        "boomySubwooferRoom/room.harman-style": [D5],
+        "noisyEnvironment/room.harman-style": [D6],
     ]
 
     static func diagnosis(for id: String) -> String? {

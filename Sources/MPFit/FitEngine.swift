@@ -72,8 +72,16 @@ struct BandParams: Equatable {
 
 /// Greedy placement + bounded Levenberg–Marquardt refinement of a PEQ set against a desired
 /// correction curve on a log grid. Fully deterministic.
+///
+/// Besides the weighted dB error on the fit grid, the cost carries soft one-sided penalties that
+/// keep the *realised* cascade gain below per-point ceilings: the total-boost limit on the fit
+/// grid, and the roll-off protection's ceiling on its region — which may extend outside the fit
+/// band (extra constraint-only points), so boost skirts below/above the band are seen too.
 final class FitEngine {
+    /// Error grid (the fit band); its points are also the first `M` points of `eval`.
     let grid: FastGrid
+    /// Error grid followed by constraint-only points.
+    let eval: FastGrid
     let desired: [Double]
     let sqrtW: [Double]
     let wSum: Double
@@ -82,11 +90,24 @@ final class FitEngine {
     let bandHi: Double
     /// Total boost limit enforced as a soft penalty (dB), if any.
     let boostLimit: Double?
+    /// Number of error points.
+    let M: Int
+    /// Fit-grid points inside a hard-limited protected region.
+    let hardZone: [Bool]
+    /// Indices into `eval` that carry a ceiling, the ceilings and the penalty weights (√).
+    private let penIdx: [Int]
+    private let penLimit: [Double]
     private let sqrtPen: [Double]
     private static let penaltyWeight = 30.0
+    private static let ceilingWeight = 1_000.0
     private static let steps = [1e-4, 1e-3, 1e-4]
 
-    init(grid: FastGrid, desired: [Double], weights: [Double], config: FitConfig) {
+    /// - Parameters:
+    ///   - gridCeiling: optional per-point ceiling (dB) on the fit grid (∞ = none), combined with
+    ///     `config.maxTotalBoostDB`.
+    ///   - extra: constraint-only points (frequencies, ceilings) outside the fit grid.
+    init(grid: FastGrid, desired: [Double], weights: [Double], config: FitConfig,
+         gridCeiling: [Double]? = nil, extra: (frequencies: [Double], ceilings: [Double]) = ([], [])) {
         self.grid = grid
         self.desired = desired
         self.sqrtW = weights.map { $0.squareRoot() }
@@ -95,7 +116,26 @@ final class FitEngine {
         bandLo = grid.f.first ?? config.fmin
         bandHi = grid.f.last ?? config.fmax
         boostLimit = config.maxTotalBoostDB
-        sqrtPen = weights.map { ($0 * FitEngine.penaltyWeight).squareRoot() }
+        M = grid.count
+        // Hard-limited, one-sided points (protected roll-off: finite ceiling, lowered weight).
+        hardZone = (0..<grid.count).map { i in (gridCeiling?[i] ?? .infinity).isFinite && weights[i] < 0.5 }
+        eval = extra.frequencies.isEmpty ? grid : FastGrid(grid.f + extra.frequencies, sampleRate: grid.sampleRate)
+        var idx = [Int](), lim = [Double](), pen = [Double]()
+        for i in 0..<grid.count {
+            let total = boostLimit ?? .infinity, ceil = gridCeiling?[i] ?? .infinity
+            let l = min(total, ceil)
+            // A protection ceiling is a hard requirement: much stiffer than the total-boost limit.
+            // (The ceiling weight is absolute: error weights may be lowered inside the region.)
+            let w = ceil < total ? FitEngine.ceilingWeight : weights[i] * FitEngine.penaltyWeight
+            if l.isFinite { idx.append(i); lim.append(l); pen.append(w.squareRoot()) }
+        }
+        for (k, c) in extra.ceilings.enumerated() {
+            let total = boostLimit ?? .infinity
+            let l = min(total, c)
+            let w = c < total ? FitEngine.ceilingWeight : FitEngine.penaltyWeight
+            if l.isFinite { idx.append(grid.count + k); lim.append(l); pen.append(w.squareRoot()) }
+        }
+        penIdx = idx; penLimit = lim; sqrtPen = pen
     }
 
     // MARK: Constraints
@@ -131,29 +171,88 @@ final class FitEngine {
         return p
     }
 
+    /// True when `a` and `b` are near-duplicates: same kind, centres within 1/6 octave (or a
+    /// quarter of the broader filter's bandwidth, whichever is larger) and Q within a factor 1.5.
+    func isNearDuplicate(_ a: BandParams, _ b: BandParams) -> Bool {
+        guard a.kind == b.kind else { return false }
+        guard abs(a.logQ - b.logQ) < log(1.5) else { return false }
+        let q = exp(min(a.logQ, b.logQ))
+        // Bandwidth (octaves) of a peaking filter with this Q.
+        let bw = 2 / log(2.0) * asinh(1 / (2 * q))
+        let df = abs(a.logF - b.logF) / log(2.0)
+        return df < max(1.0 / 6, bw / 4)
+    }
+
+    /// True when a near-duplicate pair must be one filter:
+    /// - the summed gain fits one filter's limits (merging loses nothing), or
+    /// - both sit above the transition frequency, whose per-filter limits express the design
+    ///   intent "only gentle corrections up there" — stacking near-identical filters (e.g. three
+    ///   −3 dB Q 0.5 cuts at 14.1–14.3 kHz pinned at the transition limit) only circumvents it,
+    ///   so the merged filter is held to the cap.
+    /// Below the transition, stacking past the per-filter limit stays allowed (the total-boost
+    /// limit governs it there; e.g. a +6 dB bass shelf built from two +3 dB filters).
+    func mustMerge(_ a: BandParams, _ b: BandParams) -> Bool {
+        guard isNearDuplicate(a, b) else { return false }
+        if let tr = config.transition, exp(a.logF) > tr.frequency, exp(b.logF) > tr.frequency { return true }
+        let wa = abs(a.gain) + 1e-9, wb = abs(b.gain) + 1e-9
+        let f = exp((wa * a.logF + wb * b.logF) / (wa + wb))
+        let l = limits(kind: a.kind, frequency: f)
+        let g = a.gain + b.gain
+        return g >= l.gainLo - 1e-9 && g <= l.gainHi + 1e-9
+    }
+
+    /// Merges two filters of the same kind: gain-weighted log-centre, summed gain (then projected
+    /// onto the limits at the merged frequency, so a transition cap holds for the merged result),
+    /// mean log Q.
+    func merged(_ a: BandParams, _ b: BandParams) -> BandParams {
+        let wa = abs(a.gain) + 1e-9, wb = abs(b.gain) + 1e-9
+        return project(BandParams(kind: a.kind, logF: (wa * a.logF + wb * b.logF) / (wa + wb),
+                                  gain: a.gain + b.gain, logQ: (a.logQ + b.logQ) / 2))
+    }
+
+    /// Repeatedly merges pairs that `mustMerge` (lowest indices first). Returns true if any merged.
+    @discardableResult
+    func mergeDuplicates(_ bands: inout [BandParams]) -> Bool {
+        var changed = false
+        outer: while bands.count > 1 {
+            for i in 0..<(bands.count - 1) {
+                for j in (i + 1)..<bands.count where mustMerge(bands[i], bands[j]) {
+                    let m = merged(bands[i], bands[j])
+                    bands.remove(at: j)
+                    bands[i] = m
+                    changed = true
+                    continue outer
+                }
+            }
+            break
+        }
+        return changed
+    }
+
     // MARK: Cost
 
     func cost(_ c: [Double]) -> Double {
         var s = 0.0
-        let n = c.count
-        for i in 0..<n {
+        for i in 0..<M {
             let e = sqrtW[i] * (desired[i] - c[i])
             s += e * e
         }
-        if let L = boostLimit {
-            for i in 0..<n where c[i] > L {
-                let e = sqrtPen[i] * (c[i] - L)
+        for k in penIdx.indices {
+            let v = c[penIdx[k]]
+            if v > penLimit[k] {
+                let e = sqrtPen[k] * (v - penLimit[k])
                 s += e * e
             }
         }
         return s / wSum
     }
 
+    /// Cascade dB response on `eval` (fit grid followed by constraint points).
     func total(_ bands: [BandParams]) -> [Double] {
-        var c = [Double](repeating: 0, count: grid.count)
+        var c = [Double](repeating: 0, count: eval.count)
         var tmp = [Double]()
         for b in bands {
-            grid.responseDB(b.filter, into: &tmp)
+            eval.responseDB(b.filter, into: &tmp)
             for i in 0..<c.count { c[i] += tmp[i] }
         }
         return c
@@ -165,7 +264,7 @@ final class FitEngine {
     func rms(_ bands: [BandParams]) -> Double {
         let c = total(bands)
         var s = 0.0
-        for i in 0..<c.count { let e = sqrtW[i] * (desired[i] - c[i]); s += e * e }
+        for i in 0..<M { let e = sqrtW[i] * (desired[i] - c[i]); s += e * e }
         return (s / wSum).squareRoot()
     }
 
@@ -174,16 +273,15 @@ final class FitEngine {
     /// Refines the parameters of `bands[active]` (others fixed) with projected LM.
     func refine(_ bands: inout [BandParams], active: [Int], maxIterations: Int) {
         guard !active.isEmpty, maxIterations > 0 else { return }
-        let M = grid.count
-        let hasPen = boostLimit != nil
-        let L = boostLimit ?? 0
-        let R = hasPen ? 2 * M : M
+        let M = self.M, N = eval.count
+        let nPen = penIdx.count
+        let R = M + nPen
         let P = active.count * 3
         for j in active { bands[j] = project(bands[j]) }
-        var resp = bands.map { grid.responseDB($0.filter) }
+        var resp = bands.map { eval.responseDB($0.filter) }
         func sum(_ rs: [[Double]]) -> [Double] {
-            var c = [Double](repeating: 0, count: M)
-            for r in rs { for i in 0..<M { c[i] += r[i] } }
+            var c = [Double](repeating: 0, count: N)
+            for r in rs { for i in 0..<N { c[i] += r[i] } }
             return c
         }
         var c = sum(resp)
@@ -191,28 +289,35 @@ final class FitEngine {
         var lambda = 1e-2
         var J = [Double](repeating: 0, count: P * R)
         var r = [Double](repeating: 0, count: R)
-        var tmp = [Double](repeating: 0, count: M)
+        var tmp = [Double](repeating: 0, count: N)
         var A = [Double](repeating: 0, count: P * P)
         var Jt = [Double](repeating: 0, count: P * R)
         var g = [Double](repeating: 0, count: P)
 
         for _ in 0..<maxIterations {
             for i in 0..<M { r[i] = sqrtW[i] * (desired[i] - c[i]) }
-            if hasPen { for i in 0..<M { r[M + i] = c[i] > L ? sqrtPen[i] * (c[i] - L) : 0 } }
+            for k in 0..<nPen {
+                let v = c[penIdx[k]]
+                r[M + k] = v > penLimit[k] ? sqrtPen[k] * (v - penLimit[k]) : 0
+            }
 
             for (a, j) in active.enumerated() {
                 for k in 0..<3 {
                     var b = bands[j]
                     let h = FitEngine.steps[k]
                     b[k] += h
-                    grid.responseDB(b.filter, into: &tmp)
+                    eval.responseDB(b.filter, into: &tmp)
                     let col = (a * 3 + k) * R
                     let rj = resp[j]
                     J.withUnsafeMutableBufferPointer { Jp in
                         for i in 0..<M {
                             let dc = (tmp[i] - rj[i]) / h
                             Jp[col + i] = -sqrtW[i] * dc
-                            if hasPen { Jp[col + M + i] = c[i] > L ? sqrtPen[i] * dc : 0 }
+                        }
+                        for q in 0..<nPen {
+                            let i = penIdx[q]
+                            let dc = (tmp[i] - rj[i]) / h
+                            Jp[col + M + q] = c[i] > penLimit[q] ? sqrtPen[q] * dc : 0
                         }
                     }
                 }
@@ -235,7 +340,7 @@ final class FitEngine {
                     for k in 0..<3 { b[k] += delta[a * 3 + k] }
                     b = project(b)
                     trial[j] = b
-                    trialResp[j] = grid.responseDB(b.filter)
+                    trialResp[j] = eval.responseDB(b.filter)
                 }
                 let tc = sum(trialResp)
                 let tcost = cost(tc)
@@ -286,24 +391,30 @@ final class FitEngine {
 
     /// Candidate new filters for the largest error regions of `residual` (desired − current),
     /// ordered deterministically by region area.
-    func candidates(residual res: [Double]) -> [BandParams] {
+    func candidates(residual res: [Double], maxRuns: Int = 3) -> [BandParams] {
         let M = res.count
         guard M > 1 else { return [] }
         let spacing = (grid.log2f[M - 1] - grid.log2f[0]) / Double(M - 1)
         struct Run { var start: Int; var end: Int; var area: Double }
+        // Low-weight points (one-sided regions: protected roll-offs, nulls) are neutral: they
+        // neither start nor break a run, and are never its peak, so a broad correction the
+        // neighbourhood needs can span them.
+        let neutral = (0..<M).map { sqrtW[$0] * sqrtW[$0] < 0.5 }
+        func sgn(_ k: Int) -> Int { res[k] > 0 ? 1 : (res[k] < 0 ? -1 : 0) }
         var runs = [Run]()
         var i = 0
         while i < M {
-            let s = res[i] > 0 ? 1 : (res[i] < 0 ? -1 : 0)
-            if s == 0 { i += 1; continue }
+            let s = sgn(i)
+            if s == 0 || neutral[i] { i += 1; continue }
             var j = i
+            var last = i
             var area = 0.0
-            while j < M, (res[j] > 0 ? 1 : (res[j] < 0 ? -1 : 0)) == s {
-                area += sqrtW[j] * sqrtW[j] * abs(res[j]) * spacing
+            while j < M, neutral[j] || sgn(j) == s {
+                if !neutral[j] { area += sqrtW[j] * sqrtW[j] * abs(res[j]) * spacing; last = j }
                 j += 1
             }
-            runs.append(Run(start: i, end: j - 1, area: area))
-            i = j
+            runs.append(Run(start: i, end: last, area: area))
+            i = last + 1
         }
         // Stable deterministic order: area descending, then start ascending.
         runs.sort { $0.area != $1.area ? $0.area > $1.area : $0.start < $1.start }
@@ -314,14 +425,14 @@ final class FitEngine {
         var out = [BandParams]()
         var usedRuns = 0
         for run in runs {
-            if usedRuns >= 3 { break }
+            if usedRuns >= maxRuns { break }
             var peak = run.start
-            for k in run.start...run.end where abs(res[k]) > abs(res[peak]) { peak = k }
+            for k in run.start...run.end where !neutral[k] && abs(res[k]) > abs(res[peak]) { peak = k }
             let rp = res[peak]
             guard abs(rp) > 0.05 else { continue }
             var lo = peak, hi = peak
-            while lo > run.start, abs(res[lo - 1]) >= abs(rp) / 2 { lo -= 1 }
-            while hi < run.end, abs(res[hi + 1]) >= abs(rp) / 2 { hi += 1 }
+            while lo > run.start, neutral[lo - 1] || abs(res[lo - 1]) >= abs(rp) / 2 { lo -= 1 }
+            while hi < run.end, neutral[hi + 1] || abs(res[hi + 1]) >= abs(rp) / 2 { hi += 1 }
             var produced = false
             func feasible(_ kind: PEQFilter.Kind, _ f: Double) -> Bool {
                 if f > freqUpper * 1.0001 { return false }
@@ -334,6 +445,12 @@ final class FitEngine {
                 let q = p2.squareRoot() / (p2 - 1)
                 out.append(project(BandParams(kind: .peaking, logF: log(grid.f[peak]), gain: rp, logQ: log(q))))
                 produced = true
+                // A lopsided region (largest error near its edge, e.g. right above a protected
+                // roll-off, or spanning neutral points) is better served by a filter centred in it.
+                let mid = (lo + hi) / 2
+                if abs(mid - peak) >= 4, feasible(.peaking, grid.f[mid]) {
+                    out.append(project(BandParams(kind: .peaking, logF: log(grid.f[mid]), gain: rp, logQ: log(q))))
+                }
             }
             if allowLS, run.start == 0 {
                 let f = grid.f[hi]
@@ -356,6 +473,44 @@ final class FitEngine {
         return out
     }
 
+    /// Boost + cut pairs for boost-wanting regions that border a hard-limited protected region
+    /// (e.g. a bass shelf the target asks for right above a loudspeaker's roll-off): the boost is
+    /// centred in the region and the cut sits at the protected edge to cancel the boost's skirt
+    /// there. A single filter cannot get there: alone, the boost is squeezed narrow by the
+    /// ceiling, and the cut alone never helps.
+    func pairCandidates(residual res: [Double]) -> [[BandParams]] {
+        let M = res.count
+        guard M > 4, hardZone.contains(true), config.allowedKinds.contains(.peaking) else { return [] }
+        var out = [[BandParams]]()
+        var i = 0
+        while i < M {
+            // A run of positive, full-weight residual.
+            guard res[i] > 0.05, !hardZone[i], sqrtW[i] * sqrtW[i] >= 0.5 else { i += 1; continue }
+            var j = i
+            while j + 1 < M, res[j + 1] > 0, !hardZone[j + 1] { j += 1 }
+            let edgeBelow = i > 0 && hardZone[i - 1]
+            let edgeAbove = j + 1 < M && hardZone[j + 1]
+            if edgeBelow || edgeAbove, j - i >= 3 {
+                var peak = i
+                for k in i...j where res[k] > res[peak] { peak = k }
+                let rp = res[peak]
+                var lo = peak, hi = peak
+                while lo > i, res[lo - 1] >= rp / 2 { lo -= 1 }
+                while hi < j, res[hi + 1] >= rp / 2 { hi += 1 }
+                let mid = (lo + hi) / 2
+                let bw = max(grid.log2f[hi] - grid.log2f[lo], 1.0 / 3)
+                let p2 = pow(2, bw)
+                let q = p2.squareRoot() / (p2 - 1)
+                let boost = project(BandParams(kind: .peaking, logF: log(grid.f[mid]), gain: rp, logQ: log(q)))
+                let edge = edgeBelow ? i - 1 : j + 1
+                let cut = project(BandParams(kind: .peaking, logF: log(grid.f[edge]), gain: -rp, logQ: log(q)))
+                if boost.gain > 0.05, cut.gain < -0.05 { out.append([boost, cut]) }
+            }
+            i = j + 1
+        }
+        return out
+    }
+
     /// Adds filters one at a time until the filter budget is used, the error is below the stop
     /// threshold, or no candidate helps. Each addition is followed by a joint refinement.
     func greedyAdd(_ bands: inout [BandParams]) {
@@ -365,18 +520,51 @@ final class FitEngine {
             let curCost = cost(c)
             let curRMS = rms(bands)
             if curRMS < config.stopResidualDB { break }
-            var best: [BandParams]? = nil
-            var bestCost = curCost
-            for cand in candidates(residual: res) {
-                var trial = bands + [cand]
-                refine(&trial, active: [trial.count - 1], maxIterations: 15)
-                let tc = cost(trial)
-                if tc < bestCost { bestCost = tc; best = trial }
+            // Viable single-filter trials, best first.
+            var viable = [(cost: Double, bands: [BandParams])]()
+            var skippedDuplicate = false
+            var tried = 0
+            // The three largest error regions first; if those only yielded near-duplicates of
+            // existing filters (e.g. more cut wanted where a filter is already pinned at its
+            // limit), look further down the list instead of stacking.
+            for maxRuns in [3, 8] {
+                let cands = candidates(residual: res, maxRuns: maxRuns)
+                for cand in cands.dropFirst(tried) {
+                    var trial = bands + [cand]
+                    refine(&trial, active: [trial.count - 1], maxIterations: 15)
+                    // A filter that would have to be merged into an existing one adds nothing: skip it.
+                    let added = trial[trial.count - 1]
+                    if bands.contains(where: { mustMerge($0, added) }) { skippedDuplicate = true; continue }
+                    let tc = cost(trial)
+                    if tc < curCost * (1 - 1e-3) { viable.append((tc, trial)) }
+                }
+                tried = cands.count
+                if !viable.isEmpty || !skippedDuplicate { break }
             }
-            guard var next = best, bestCost < curCost * (1 - 1e-3) else { break }
-            refine(&next, active: Array(next.indices), maxIterations: 60)
-            // Must beat prune's removal threshold (0.02 dB) so pruned filters are not re-added.
-            if rms(next) > curRMS - 0.025 { break }
+            if bands.count + 2 <= config.maxFilters {
+                for pair in pairCandidates(residual: res) {
+                    var trial = bands + pair
+                    refine(&trial, active: [trial.count - 2, trial.count - 1], maxIterations: 20)
+                    if trial.suffix(2).contains(where: { added in bands.contains { mustMerge($0, added) } }) { continue }
+                    let tc = cost(trial)
+                    if tc < curCost * (1 - 1e-3) { viable.append((tc, trial)) }
+                }
+            }
+            // Stable: equal costs keep candidate order.
+            let ranked = viable.enumerated().sorted { $0.element.cost != $1.element.cost ? $0.element.cost < $1.element.cost : $0.offset < $1.offset }
+            var accepted: [BandParams]? = nil
+            for (_, v) in ranked.prefix(3) {
+                var next = v.bands
+                refine(&next, active: Array(next.indices), maxIterations: 60)
+                // The joint refinement can slide the new filter onto an existing one: merge, and
+                // if that leaves no real improvement try the next candidate instead.
+                let merged = mergeDuplicates(&next)
+                if merged { refine(&next, active: Array(next.indices), maxIterations: 40) }
+                // Must beat prune's removal threshold (0.02 dB) so pruned filters are not re-added.
+                if rms(next) <= curRMS - 0.025 { accepted = next; break }
+                if !merged { break }
+            }
+            guard let next = accepted else { break }
             bands = next
         }
     }
@@ -387,7 +575,11 @@ final class FitEngine {
         var changed = false
         let before = bands.count
         bands.removeAll { abs($0.gain) < config.minFilterGainDB }
-        if bands.count != before { changed = true; refine(&bands, active: Array(bands.indices), maxIterations: 40) }
+        if mergeDuplicates(&bands) { changed = true }
+        if changed || bands.count != before {
+            changed = true
+            refine(&bands, active: Array(bands.indices), maxIterations: 40)
+        }
 
         while bands.count > 1 {
             let baseRMS = rms(bands)
@@ -398,11 +590,8 @@ final class FitEngine {
             for k in 0..<(order.count - 1) {
                 let a = bands[order[k]], b = bands[order[k + 1]]
                 guard a.kind == .peaking, b.kind == .peaking, (b.logF - a.logF) / log(2.0) < 1.0 / 6 else { continue }
-                let wa = abs(a.gain) + 1e-9, wb = abs(b.gain) + 1e-9
-                let merged = BandParams(kind: .peaking, logF: (wa * a.logF + wb * b.logF) / (wa + wb),
-                                        gain: a.gain + b.gain, logQ: (a.logQ + b.logQ) / 2)
                 var trial = bands.enumerated().filter { $0.offset != order[k] && $0.offset != order[k + 1] }.map(\.element)
-                trial.append(project(merged))
+                trial.append(merged(a, b))
                 refine(&trial, active: Array(trial.indices), maxIterations: 10)
                 let tr = rms(trial)
                 if tr < bestRMS { bestRMS = tr; bestOption = trial }
@@ -432,6 +621,10 @@ final class FitEngine {
             if !prune(&bands) { break }
         }
         refine(&bands, active: Array(bands.indices), maxIterations: 100)
+        for _ in 0..<3 {
+            guard mergeDuplicates(&bands) else { break }
+            refine(&bands, active: Array(bands.indices), maxIterations: 40)
+        }
         bands.removeAll { abs($0.gain) < config.minFilterGainDB }
         return bands
     }

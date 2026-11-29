@@ -7,8 +7,8 @@ import MPProfile
 import MPSim
 import XCTest
 
-/// Which IR window should room fitting use? (T08 found the default 500 ms half-Hann gate smooths
-/// high-Q LF modes.) For every room scenario and window option this measures, fits the `.room`
+/// Which IR window should room fitting use? (T08 found the then-default 500 ms half-Hann gate
+/// smooths high-Q LF modes; T20 made the recommended Tukey gate MPMeasure's default.) For every room scenario and window option this measures, fits the `.room`
 /// preset to a flat target, and scores against the sim's ground truth:
 ///
 /// - `lf`: measured vs steady-state truth (incl. reverberant tail, mic removed), 20–300 Hz, 1/12 oct
@@ -99,7 +99,7 @@ final class WindowingStudyTests: XCTestCase {
         }
         ConformanceReport.shared.note("Windowing study (flat target, .room preset; dB)", lines)
 
-        // The product window must beat the old default on measurement accuracy in the modal region
+        // The product window must beat the old half-Hann default on measurement accuracy in the modal region
         // and on prediction honesty, and must not lose on the true outcome by more than the fitter's
         // run-to-run sensitivity (single-seed outcomes move by ±0.3 dB with tiny input changes, see
         // ungated vs longTukeyGate on boomySubwooferRoom), so the recommendation stays backed by data.
@@ -108,9 +108,9 @@ final class WindowingStudyTests: XCTestCase {
             return rs.map(k).reduce(0, +) / Double(max(rs.count, 1))
         }
         let p = Harness.productWindow
-        XCTAssertLessThanOrEqual(meanOf(p, \.outcomeRMS), meanOf(.defaultGate, \.outcomeRMS) + 0.1)
-        XCTAssertLessThanOrEqual(meanOf(p, \.predErrRMS), meanOf(.defaultGate, \.predErrRMS))
-        XCTAssertLessThan(meanOf(p, \.lfRMS), meanOf(.defaultGate, \.lfRMS))
-        XCTAssertLessThan(meanOf(p, \.lfMax), meanOf(.defaultGate, \.lfMax))
+        XCTAssertLessThanOrEqual(meanOf(p, \.outcomeRMS), meanOf(.halfHannGate, \.outcomeRMS) + 0.1)
+        XCTAssertLessThanOrEqual(meanOf(p, \.predErrRMS), meanOf(.halfHannGate, \.predErrRMS))
+        XCTAssertLessThan(meanOf(p, \.lfRMS), meanOf(.halfHannGate, \.lfRMS))
+        XCTAssertLessThan(meanOf(p, \.lfMax), meanOf(.halfHannGate, \.lfMax))
     }
 }

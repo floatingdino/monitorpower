@@ -149,8 +149,10 @@ final class RobustnessTests: XCTestCase {
     // MARK: Headroom
 
     /// Deterministic reproduction of a correction (fitted by an earlier run of this suite to
-    /// boomySubwooferRoom / B&K with the frequency-dependent window) whose magnitude-based preamp
-    /// does not stop a full-scale sweep from clipping: high-Q +3 dB boosts next to −15 dB cuts ring.
+    /// boomySubwooferRoom / B&K with the frequency-dependent window) whose old, steady-state-only
+    /// preamp (−1.06 dB) let a full-scale sweep reach +0.77 dBFS: high-Q +3 dB boosts next to
+    /// −15 dB cuts ring. D2 fix: `PEQFitter.preamp` takes max(steady-state peak, full-scale sweep
+    /// peak) + margin, so both the sine and the sweep stay ≤ −margin dBFS.
     func testPreampKeepsFullScaleSweepBelowClipping() {
         let filters = [
             PEQFilter(kind: .peaking, frequency: 28.2, gainDB: 2.99, q: 9.37),
@@ -164,26 +166,30 @@ final class RobustnessTests: XCTestCase {
             PEQFilter(kind: .peaking, frequency: 5789.9, gainDB: -1.55, q: 0.5),
             PEQFilter(kind: .peaking, frequency: 17118.7, gainDB: -3, q: 0.5),
         ]
-        let preamp = PEQFitter.preamp(for: filters, sampleRate: Harness.fs, marginDB: FitConfig.room.preampMarginDB)
+        let margin = FitConfig.room.preampMarginDB
+        let preamp = PEQFitter.preamp(for: filters, sampleRate: Harness.fs, marginDB: margin)
+        let steady = PEQFitter.maxGain(filters: filters, sampleRate: Harness.fs).gainDB
+        let sweepPeak = PEQFitter.sweepPeak(filters: filters, sampleRate: Harness.fs)
         let h = Harness.headroom(EQSettings(preampDB: preamp, filters: filters))
         ConformanceReport.shared.note("Headroom reproduction (D2)", [
-            String(format: "preamp %.2f dB (max cascade gain %.2f dB + 0.5 dB margin)", preamp,
-                   PEQFitter.maxGain(filters: filters, sampleRate: Harness.fs).gainDB),
+            String(format: "max cascade gain %.2f dB, full-scale sweep peak through the filters %.2f dBFS", steady, sweepPeak),
+            String(format: "old steady-state preamp %.2f dB; new preamp %.2f dB = −(max of the two + %.1f dB margin)",
+                   -(steady + margin), preamp, margin),
             String(format: "full-scale sine at max-gain frequency: %.2f dBFS", h.worstSinePeakDBFS),
             String(format: "full-scale 10 Hz–20 kHz 2 s sweep: %.2f dBFS", h.sweepPeakDBFS),
-            String(format: "full-scale-peak white noise: %.2f dBFS; L1 worst case: %.2f dBFS", h.noisePeakDBFS, h.l1BoundDBFS),
+            String(format: "full-scale-peak white noise: %.2f dBFS; L1 worst case: %.2f dBFS (not bounded; engine limiter)",
+                   h.noisePeakDBFS, h.l1BoundDBFS),
         ])
-        XCTAssertLessThanOrEqual(h.worstSinePeakDBFS, 0)
-        XCTExpectFailure(KnownIssues.D2, strict: true) {
-            XCTAssertLessThanOrEqual(h.sweepPeakDBFS, 0, "full-scale sweep clips after the correction")
-        }
+        XCTAssertLessThanOrEqual(h.worstSinePeakDBFS, -margin + 0.01)
+        XCTAssertLessThanOrEqual(h.sweepPeakDBFS, -margin + 0.01, "full-scale sweep clips after the correction")
+        XCTAssertEqual(preamp, -(max(steady, sweepPeak) + margin), accuracy: 1e-9)
     }
 
     // MARK: Prediction (suggested fix evidence)
 
-    /// `FitResult.predicted` = smooth(measurement) + correction. For narrow filters on high-Q modes
-    /// smoothing does not commute with adding the correction; smooth(measurement + correction) is
-    /// what a re-measurement shows. This shows the suggested MPFit fix (D4) closes the gap.
+    /// D4: `FitResult.predicted` must be smooth(measurement + correction) — for narrow filters on
+    /// high-Q modes smoothing does not commute with adding the correction, and a re-measurement
+    /// shows the former. Checked against an independent computation and the re-measurement.
     func testPredictionSmoothingOrder() throws {
         let sc = SimScenario.boomySubwooferRoom
         let m = try Harness.cachedMeasurement(key: sc.name, sc.system, window: Harness.productWindow)
@@ -195,13 +201,19 @@ final class RobustnessTests: XCTestCase {
         let c = FilterCascade.response(filters: fit.filters, frequencies: grid, sampleRate: Harness.fs)
         let fixed = FrequencyResponse(frequencies: grid, magnitudeDB: zip(m.calibrated.magnitudeDB, c.magnitudeDB).map { $0 + $1 })
             .smoothed(octaveFraction: Conformance.predictionSmoothing)
+        let old = FrequencyResponse(frequencies: grid, magnitudeDB: zip(m.calibrated.smoothed(octaveFraction: Conformance.predictionSmoothing).magnitudeDB,
+                                                                      c.magnitudeDB).map { $0 + $1 })
         let now = Conformance.maskedDeviation(fit.predicted.resampled(to: grid)!, re, band: fit.bandMin...300, excluding: [])!
         let alt = Conformance.maskedDeviation(fixed, re, band: fit.bandMin...300, excluding: [])!
+        let was = Conformance.maskedDeviation(old, re, band: fit.bandMin...300, excluding: [])!
+        let same = Conformance.maskedDeviation(fit.predicted.resampled(to: grid)!, fixed, band: fit.bandMin...20_000, excluding: [])!
         ConformanceReport.shared.note("Prediction smoothing order (boomySubwooferRoom, flat, ≤ 300 Hz, 1/12 oct)", [
-            String(format: "FitResult.predicted   vs re-measured: RMS %.2f dB, max %.2f dB @ %.0f Hz", now.rms, now.maxAbs, now.maxAbsFrequency),
-            String(format: "smooth(meas + corr.)  vs re-measured: RMS %.2f dB, max %.2f dB @ %.0f Hz", alt.rms, alt.maxAbs, alt.maxAbsFrequency),
+            String(format: "FitResult.predicted      vs re-measured: RMS %.2f dB, max %.2f dB @ %.0f Hz", now.rms, now.maxAbs, now.maxAbsFrequency),
+            String(format: "smooth(meas + corr.)     vs re-measured: RMS %.2f dB, max %.2f dB @ %.0f Hz", alt.rms, alt.maxAbs, alt.maxAbsFrequency),
+            String(format: "old smooth(meas) + corr. vs re-measured: RMS %.2f dB, max %.2f dB @ %.0f Hz", was.rms, was.maxAbs, was.maxAbsFrequency),
         ])
-        XCTAssertLessThan(alt.maxAbs, 0.5)
-        XCTAssertLessThan(alt.maxAbs, now.maxAbs)
+        XCTAssertLessThan(same.maxAbs, 0.02, "FitResult.predicted is smooth(measurement + correction)")
+        XCTAssertLessThan(now.maxAbs, 0.5)
+        XCTAssertLessThanOrEqual(now.maxAbs, was.maxAbs)
     }
 }

@@ -9,14 +9,16 @@ import MPCore
 /// 2. The target is level-aligned (`FitConfig.levelAlignment`); the desired correction is
 ///    `alignedTarget − smoothedMeasurement`, then shaped by the protections: above the transition
 ///    frequency it is broadened (or zeroed), and inside detected nulls / edge roll-offs it is
-///    clamped so they are never boosted.
+///    clamped so they are never boosted. Roll-offs are detected from the measurement's own shape
+///    (`RolloffProtection`), and inside them the *realised* cascade gain is constrained as well.
 /// 3. Filters are placed greedily at the largest weighted error region (initial gain/Q from the
 ///    region's height and half-height width; shelves are tried at band edges when allowed), each
 ///    addition followed by joint bounded Levenberg–Marquardt refinement of all filters over
 ///    (log f, gain, log Q) minimising RMS dB error. Negligible or redundant filters are pruned
-///    and near-duplicates merged.
-/// 4. The total-boost limit is enforced, the preamp computed from the cascade's true maximum gain
-///    up to Nyquist, and before/after statistics reported.
+///    and near-duplicates (same kind, nearly the same centre and Q) merged — and never generated.
+/// 4. The roll-off ceiling and total-boost limit are enforced exactly, the preamp computed from
+///    max(steady-state cascade peak up to Nyquist, full-scale sweep peak) (see `preamp(for:…)`),
+///    and before/after statistics reported; the prediction is smooth(measurement + filters).
 ///
 /// The procedure is deterministic: identical inputs give bit-identical results.
 public enum PEQFitter {
@@ -86,21 +88,48 @@ public enum PEQFitter {
             }
         }
 
-        // Roll-off protection.
+        // Roll-off protection (from the measurement's own shape, never the target).
+        var gridCeiling: [Double]? = nil
+        var extraF = [Double](), extraC = [Double]()
+        var rolloff = RolloffRegions()
+        // Inside the hard-limited part of a roll-off region the requirement is one-sided ("no
+        // boost"); where the target asks for boost there only a tiny weight keeps the problem
+        // well-posed, so the optimiser is free to cut there (e.g. to cancel the skirt of a boost
+        // placed just above the region).
+        var weights = [Double](repeating: 1, count: M)
         if let rp = config.rolloffProtection, M > 2 {
-            let broad = measurement.smoothed(.fractionalOctave(3)).resampled(to: gridF)!.magnitudeDB
-            let deficit = (0..<M).map { t[$0] + offset - broad[$0] }
-            if deficit[0] > rp.thresholdDB {
-                var k = 0
-                while k < M, deficit[k] >= rp.thresholdDB / 2 { k += 1 }
-                for i in 0..<min(k, M) { d[i] = min(d[i], 0) }
-                warnings.append("response falls off below \(fmt(gridF[min(k, M - 1)])) Hz; not boosting there")
+            rolloff = detectRolloff(measurement: measurement, band: lo...hi, protection: rp)
+            // An HF edge guard is moot where the transition limits allow no boost anyway.
+            if rolloff.highIsEdgeGuard, let tr = config.transition, tr.maxBoostDB <= 0,
+               let start = rolloff.highStart, start >= tr.frequency {
+                rolloff.highStart = nil; rolloff.highCorner = nil; rolloff.highIsEdgeGuard = false
             }
-            if deficit[M - 1] > rp.thresholdDB {
-                var k = M - 1
-                while k >= 0, deficit[k] >= rp.thresholdDB / 2 { k -= 1 }
-                for i in max(k + 1, 0)..<M { d[i] = min(d[i], 0) }
-                warnings.append("response falls off above \(fmt(gridF[max(k, 0)])) Hz; not boosting there")
+            if rolloff.isActive {
+                var ceil = [Double](repeating: .infinity, count: M)
+                for i in 0..<M {
+                    let c = rolloff.ceiling(at: gridF[i], protection: rp)
+                    guard c.isFinite else { continue }
+                    ceil[i] = c
+                    if d[i] > c {
+                        d[i] = c
+                        if c <= rp.maxGainDB + 1e-9 { weights[i] = 0.05 }
+                    }
+                }
+                gridCeiling = ceil
+                // Constraint-only points one octave outside the band: skirts of boosts count too.
+                for f in rolloff.outsideGrid(band: lo...hi, sampleRate: fs) {
+                    extraF.append(f); extraC.append(rolloff.ceiling(at: f, protection: rp))
+                }
+            }
+            if let corner = rolloff.lowCorner, let end = rolloff.lowEnd {
+                warnings.append(rolloff.lowIsEdgeGuard
+                    ? "no measurement below \(fmt(lo)) Hz to rule out a roll-off; not boosting below \(fmt(end)) Hz"
+                    : "response falls off below \(fmt(corner)) Hz (−\(fmt1(rp.thresholdDB)) dB); not boosting below \(fmt(end)) Hz")
+            }
+            if let corner = rolloff.highCorner, let start = rolloff.highStart {
+                warnings.append(rolloff.highIsEdgeGuard
+                    ? "no measurement above \(fmt(hi)) Hz to rule out a roll-off; not boosting above \(fmt(start)) Hz"
+                    : "response falls off above \(fmt(corner)) Hz (−\(fmt1(rp.thresholdDB)) dB); not boosting above \(fmt(start)) Hz")
             }
         }
 
@@ -118,8 +147,18 @@ public enum PEQFitter {
 
         // Fit.
         let fast = FastGrid(gridF, sampleRate: fs)
-        let engine = FitEngine(grid: fast, desired: d, weights: [Double](repeating: 1, count: M), config: config)
+        let engine = FitEngine(grid: fast, desired: d, weights: weights, config: config,
+                               gridCeiling: gridCeiling, extra: (extraF, extraC))
         var filters = engine.run().map(\.filter)
+
+        // Hard roll-off limit: the optimiser's penalty is soft, so trim residual overshoot.
+        if let rp = config.rolloffProtection, rolloff.isActive {
+            let check = rolloff.checkGrid(band: lo...hi, sampleRate: fs)
+            let ceilings = check.map { rolloff.ceiling(at: $0, protection: rp) }
+            if enforceCeiling(&filters, grid: check, ceilings: ceilings, sampleRate: fs) {
+                warnings.append("boost reduced so the roll-off region is not boosted")
+            }
+        }
 
         // Hard total-boost limit (the optimiser's penalty only sees the fit grid).
         if let limit = config.maxTotalBoostDB {
@@ -137,7 +176,10 @@ public enum PEQFitter {
 
         filters.sort { $0.frequency != $1.frequency ? $0.frequency < $1.frequency : $0.kind.rawValue < $1.kind.rawValue }
         let (gMax, gMaxF) = maxGain(filters: filters, sampleRate: fs)
-        let preamp = min(0, -(gMax + max(config.preampMarginDB, 0)))
+        let sweep = sweepPeak(filters: filters, sampleRate: fs)
+        let margin = max(config.preampMarginDB, 0)
+        let preamp = min(0, -(max(gMax, sweep) + margin))
+        let steadyPreamp = min(0, -(gMax + margin))
 
         // Outputs on a display grid over the measurement range.
         let outHi = min(mr.upperBound, 0.499 * fs)
@@ -147,9 +189,14 @@ public enum PEQFitter {
         let alignedTarget = FrequencyResponse(frequencies: outGrid,
                                               magnitudeDB: target.resampled(to: outGrid)!.magnitudeDB.map { $0 + offset })
         let correction = FilterCascade.response(filters: filters, preampDB: preamp, frequencies: outGrid, sampleRate: fs)
+        // Prediction = smooth(raw measurement + filters): smoothing does not commute with adding
+        // narrow filters, and a re-measurement through the correction is smoothed after the fact.
+        let rawCorr = FilterCascade.response(filters: filters, frequencies: measurement.frequencies, sampleRate: fs)
+        let rawCorrected = FrequencyResponse(frequencies: measurement.frequencies,
+                                             magnitudeDB: zip(measurement.magnitudeDB, rawCorr.magnitudeDB).map { $0 + $1 })
         let predicted = FrequencyResponse(frequencies: outGrid,
-                                          magnitudeDB: (0..<outGrid.count).map {
-                                              smoothedOut.magnitudeDB[$0] + correction.magnitudeDB[$0] - preamp })
+                                          magnitudeDB: rawCorrected.smoothed(config.smoothing.smoothing)
+                                              .resampled(to: outGrid)!.magnitudeDB)
         let before = ErrorStats.compute(response: smoothedOut, target: alignedTarget, band: lo...hi)
         let after = ErrorStats.compute(response: predicted, target: alignedTarget, band: lo...hi)
         if filters.count >= config.maxFilters, after.rmsDB > max(1, 2 * config.stopResidualDB) {
@@ -159,7 +206,9 @@ public enum PEQFitter {
         return FitResult(filters: filters, preampDB: preamp, maxCascadeGainDB: gMax, maxCascadeGainFrequency: gMaxF,
                          sampleRate: fs, bandMin: lo, bandMax: hi, targetOffsetDB: offset,
                          alignedTarget: alignedTarget, smoothedMeasurement: smoothedOut, correction: correction,
-                         predicted: predicted, before: before, after: after, warnings: warnings)
+                         predicted: predicted, before: before, after: after, warnings: warnings,
+                         sweepPeakDB: sweep, rolloffProtectedBelowHz: rolloff.lowEnd,
+                         rolloffProtectedAboveHz: rolloff.highStart, steadyStatePreampDB: steadyPreamp)
     }
 
     /// Maximum gain (dB) of the cascade of `filters` anywhere from 2 Hz to Nyquist, and its
@@ -203,12 +252,224 @@ public enum PEQFitter {
         return best
     }
 
-    /// Preamp (dB, ≤ 0) that keeps the cascade's peak gain at or below −`marginDB` dBFS.
+    /// Preamp (dB, ≤ 0) for a filter set: −(max(steady-state peak, sweep peak) + `marginDB`).
+    ///
+    /// Method: the larger of two requirements is taken —
+    /// - steady state: the cascade's maximum gain anywhere from 2 Hz to Nyquist (`maxGain`), which
+    ///   bounds every full-scale sine once filters have settled;
+    /// - transient: the sample peak of full-scale (0 dBFS) synchronised log sweeps through the
+    ///   cascade (`sweepPeak`), which also covers the ringing of high-Q boosts beside deep cuts
+    ///   that lets a measurement or test sweep overshoot the steady-state bound.
+    ///
+    /// Limit: no magnitude- or sweep-based preamp bounds *arbitrary* signals; the worst case is
+    /// the cascade's L1 norm (Σ|h[n]|), typically several dB above both figures. That is why the
+    /// realtime engine keeps its limiter guard regardless of this preamp.
     public static func preamp(for filters: [PEQFilter], sampleRate: Double, marginDB: Double = 0) -> Double {
-        min(0, -(maxGain(filters: filters, sampleRate: sampleRate).gainDB + max(marginDB, 0)))
+        let g = maxGain(filters: filters, sampleRate: sampleRate).gainDB
+        let s = sweepPeak(filters: filters, sampleRate: sampleRate)
+        return min(0, -(max(g, s) + max(marginDB, 0)))
+    }
+
+    /// Durations (s) of the full-scale test sweeps used by `sweepPeak`.
+    static let headroomSweepDurations: [Double] = [1, 2, 4]
+
+    /// Sample peak (dBFS, preamp excluded) of full-scale (0 dBFS) synchronised log sweeps from
+    /// 10 Hz to min(20 kHz, 0.49·fs) through `filters`, maximised over sweep lengths of 1, 2 and 4 s
+    /// (50 ms raised-cosine fade-in, 10 ms fade-out, 0.3 s of trailing silence to catch ringing;
+    /// the waveform of `MPMeasure.LogSweep`). Processed in double precision with the same RBJ
+    /// biquads as the engine. An empty cascade passes the sweep unchanged (≈ 0 dBFS).
+    public static func sweepPeak(filters: [PEQFilter], sampleRate fs: Double) -> Double {
+        let active = filters.filter(\.enabled)
+        let sections = active.map { Biquad(filter: $0, sampleRate: fs) }
+        let f1 = 10.0, f2 = min(20_000, 0.49 * fs)
+        guard f2 > f1 * 2, fs > 0 else { return 0 }
+        var peak = 0.0
+        for T in headroomSweepDurations {
+            let lnRatio = log(f2 / f1)
+            let L = max(1, (f1 * T / lnRatio).rounded()) / f1
+            let ns = Int((L * lnRatio * fs).rounded())
+            let fi = min(ns / 2, Int(0.05 * fs)), fo = min(ns / 2, Int(0.01 * fs))
+            let total = ns + Int(0.3 * fs)
+            var z1 = [Double](repeating: 0, count: sections.count), z2 = z1
+            for n in 0..<total {
+                var x = 0.0
+                if n < ns {
+                    x = sin(2 * Double.pi * f1 * L * (exp(Double(n) / (fs * L)) - 1))
+                    if n < fi { x *= 0.5 - 0.5 * cos(Double.pi * Double(n) / Double(fi)) }
+                    let back = ns - 1 - n
+                    if back < fo { x *= 0.5 - 0.5 * cos(Double.pi * Double(back) / Double(fo)) }
+                }
+                for k in 0..<sections.count {
+                    let b = sections[k]
+                    let y = b.b0 * x + z1[k]
+                    z1[k] = b.b1 * x - b.a1 * y + z2[k]
+                    z2[k] = b.b2 * x - b.a2 * y
+                    x = y
+                }
+                peak = max(peak, abs(x))
+            }
+        }
+        return 20 * log10(max(peak, 1e-30))
+    }
+
+    /// Lowers boosts until the realised cascade gain stays ≤ `ceilings[i]` + `toleranceDB` at every
+    /// `grid[i]`. The optimiser already penalises the ceiling stiffly, so this only trims residual
+    /// overshoot: each step reduces the boost contributing most at the worst point by at most
+    /// 25 %. Returns true if anything changed.
+    static func enforceCeiling(_ filters: inout [PEQFilter], grid: [Double], ceilings: [Double],
+                               toleranceDB: Double = 0.2, sampleRate fs: Double) -> Bool {
+        let keep = grid.indices.filter { ceilings[$0].isFinite }
+        guard !keep.isEmpty, !filters.isEmpty else { return false }
+        let g = keep.map { grid[$0] }, cl = keep.map { ceilings[$0] }
+        let fast = FastGrid(g, sampleRate: fs)
+        var changed = false
+        for _ in 0..<200 {
+            let resp = filters.map { fast.responseDB($0) }
+            var worst = 0, worstOver = -Double.infinity
+            for i in g.indices {
+                var v = 0.0
+                for r in resp { v += r[i] }
+                if v - cl[i] > worstOver { worstOver = v - cl[i]; worst = i }
+            }
+            guard worstOver > toleranceDB else { break }
+            var best = -1, bestC = 0.0
+            for (k, f) in filters.enumerated() where f.gainDB > 0 && resp[k][worst] > bestC {
+                best = k; bestC = resp[k][worst]
+            }
+            guard best >= 0 else { break }
+            // dB contribution of a peaking/shelf filter is close to proportional to its gain;
+            // small steps so several overlapping boosts share the reduction.
+            let scale = max(0, 1 - min(0.25, (worstOver - toleranceDB + 0.01) / bestC))
+            filters[best].gainDB *= scale
+            changed = true
+        }
+        return changed
     }
 
     // MARK: Helpers
+
+    /// Detected roll-off regions (see `RolloffProtection`).
+    struct RolloffRegions {
+        /// LF −threshold corner (or the band edge for an edge guard) and the end of the hard
+        /// limit (corner + margin, or edge + guard width).
+        var lowCorner: Double?, lowEnd: Double?
+        var lowIsEdgeGuard = false
+        /// HF corner and the start of the hard limit.
+        var highCorner: Double?, highStart: Double?
+        var highIsEdgeGuard = false
+
+        var isActive: Bool { lowEnd != nil || highStart != nil }
+
+        /// Allowed realised cascade gain (dB) at `f`; +∞ where unconstrained.
+        func ceiling(at f: Double, protection rp: RolloffProtection) -> Double {
+            var c = Double.infinity
+            if let end = lowEnd {
+                if f <= end { c = rp.maxGainDB }
+                else if let r = rp.rampDBPerOctave, r.isFinite { c = min(c, rp.maxGainDB + r * log2(f / end)) }
+            }
+            if let start = highStart {
+                if f >= start { c = min(c, rp.maxGainDB) }
+                else if let r = rp.rampDBPerOctave, r.isFinite { c = min(c, rp.maxGainDB + r * log2(start / f)) }
+            }
+            // Beyond ~12 dB the other limits always bind: treat as unconstrained.
+            return c > rp.maxGainDB + 12 ? .infinity : c
+        }
+
+        /// Constraint-only points (24/oct) up to one octave outside the band, where protected.
+        func outsideGrid(band: ClosedRange<Double>, sampleRate fs: Double) -> [Double] {
+            var out = [Double]()
+            if lowEnd != nil {
+                out += FrequencyGrid.logSpaced(fmin: max(band.lowerBound / 2, 1), fmax: band.lowerBound, pointsPerOctave: 24)
+                    .filter { $0 < band.lowerBound * 0.999 }
+            }
+            let top = min(2 * band.upperBound, 0.49 * fs)
+            if highStart != nil, top > band.upperBound * 1.01 {
+                out += FrequencyGrid.logSpaced(fmin: band.upperBound, fmax: top, pointsPerOctave: 24)
+                    .filter { $0 > band.upperBound * 1.001 }
+            }
+            return out
+        }
+
+        /// Dense (48/oct) grid over everything that may carry a ceiling, for the final trim.
+        func checkGrid(band: ClosedRange<Double>, sampleRate fs: Double) -> [Double] {
+            let lo = lowEnd != nil ? max(band.lowerBound / 2, 1) : band.lowerBound
+            let hi = highStart != nil ? max(min(2 * band.upperBound, 0.499 * fs), band.upperBound) : band.upperBound
+            return FrequencyGrid.logSpaced(fmin: lo, fmax: hi, pointsPerOctave: 48)
+        }
+    }
+
+    /// Roll-off detection from the measurement's own shape: 1/6-oct smoothing, ±1/3-oct running
+    /// median ("trend", ignores modes and dips narrower than ~1/3 oct), reference = mean trend over the
+    /// reference band. An edge more than `thresholdDB` below the reference is a roll-off whose
+    /// corner is the first frequency (moving inward) from which the trend stays within
+    /// `thresholdDB` of the reference for 1/3 octave. An edge without a roll-off but without
+    /// `unverifiedEdgeOctaves` of measurement beyond it gets an edge guard.
+    static func detectRolloff(measurement: FrequencyResponse, band: ClosedRange<Double>,
+                              protection rp: RolloffProtection) -> RolloffRegions {
+        var out = RolloffRegions()
+        guard let mr = measurement.range else { return out }
+        let ppo = 24.0
+        let third = Int(ppo / 3)
+        // Extend by 1/3 octave beyond the band where the measurement allows, so the median window
+        // at the band edge is not one-sided.
+        let gLo = max(mr.lowerBound, band.lowerBound / pow(2, 1.0 / 3))
+        let gHi = min(mr.upperBound, band.upperBound * pow(2, 1.0 / 3))
+        let g = FrequencyGrid.logSpaced(fmin: gLo, fmax: gHi, pointsPerOctave: ppo)
+        guard g.count > 2 * third + 2,
+              let s6 = measurement.smoothed(.fractionalOctave(6)).resampled(to: g) else { return out }
+        let y = s6.magnitudeDB
+        // Trend = ±1/3-octave running median of the 1/6-oct response: exact on a monotonic
+        // roll-off (the median of a monotonic window is its centre value); a room mode or dip
+        // narrower than about half the window (2/3 oct) barely moves it.
+        let trend: [Double] = y.indices.map { i in
+            let w = Array(y[max(0, i - third)...min(y.count - 1, i + third)]).sorted()
+            return w.count % 2 == 1 ? w[w.count / 2] : (w[w.count / 2 - 1] + w[w.count / 2]) / 2
+        }
+        let inBand = g.indices.filter { g[$0] >= band.lowerBound * 0.999 && g[$0] <= band.upperBound * 1.001 }
+        guard let first = inBand.first, let last = inBand.last, last > first else { return out }
+        let refIdx = inBand.filter { g[$0] >= rp.referenceMin && g[$0] <= rp.referenceMax }
+        let refSet = refIdx.isEmpty ? inBand : refIdx
+        let ref = refSet.reduce(0.0) { $0 + trend[$1] } / Double(refSet.count)
+        let thr = max(rp.thresholdDB, 0)
+        func upLow(_ i: Int) -> Bool { trend[i] >= ref - thr }
+        func upHigh(_ i: Int) -> Bool { trend[i] >= ref - thr }
+        let margin = pow(2, max(rp.marginOctaves, 0))
+        let guardW = max(rp.unverifiedEdgeOctaves, 0)
+
+        if !upLow(first) {
+            var corner = last
+            var k = first
+            while k <= last {
+                let end = min(last, k + third)
+                if (k...end).allSatisfy(upLow) { corner = k; break }
+                k += 1
+            }
+            out.lowCorner = g[corner]
+            out.lowEnd = min(g[corner] * margin, band.upperBound)
+        } else if guardW > 0, mr.lowerBound > band.lowerBound / pow(2, guardW) * 1.001 {
+            out.lowCorner = band.lowerBound
+            out.lowEnd = band.lowerBound * pow(2, guardW)
+            out.lowIsEdgeGuard = true
+        }
+        if !upHigh(last) {
+            var corner = first
+            var k = last
+            while k >= first {
+                let start = max(first, k - third)
+                if (start...k).allSatisfy(upHigh) { corner = k; break }
+                k -= 1
+            }
+            out.highCorner = g[corner]
+            out.highStart = max(g[corner] / margin, band.lowerBound)
+        } else if guardW > 0, mr.upperBound < band.upperBound * pow(2, guardW) / 1.001 {
+            out.highCorner = band.upperBound
+            out.highStart = band.upperBound / pow(2, guardW)
+            out.highIsEdgeGuard = true
+        }
+        // Regions must not overlap (a measurement that is "down" everywhere is not a roll-off).
+        if let le = out.lowEnd, let hs = out.highStart, hs <= le { return RolloffRegions() }
+        return out
+    }
 
     struct Null { var start: Double; var end: Double; var deepest: Double; var depthDB: Double; var widthOctaves: Double }
 

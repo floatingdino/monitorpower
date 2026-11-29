@@ -208,7 +208,7 @@ See the coordinator's first report. Track answers here:
   - D3 (integration): fit band must be clamped to `QualityReport.usableRange`; verification sweep must compensate preamp.
   - D4 (MPFit): `predicted` should be smoothed(measurement + correction).
 - Recommended measurement gate for room fitting: `FixedGate(leftWidth: 0.125, rightWidth: 0.5, leftShape: .halfHann, rightShape: .tukey(taper: 0.5))` → make it the MPMeasure default (T20).
-- T21 (doing): fix D1, D1b, D2, D4 + duplicate-filter merge in MPFit; D3 in harness; convert expected failures to passes. Owns `Sources/MPFit`, `Tests/MPFitTests`, `Tests/ConformanceTests`, `docs/conformance.md`.
+- T21 (done): fix D1, D1b, D2, D4 + duplicate-filter merge in MPFit; D3 in harness; convert expected failures to passes. Owns `Sources/MPFit`, `Tests/MPFitTests`, `Tests/ConformanceTests`, `docs/conformance.md`.
 - Engine: EQRenderer exact vs analytic (<1e-6 dB), 0 allocations on the audio thread, 0.25% CPU for 10 biquads stereo/512 frames (release), click-free swaps. Live tap path never ran: permission still notDetermined. After the user allows it: `swift test --filter LiveEngineTests`. Product-path test needs `MP_LIVE_ENGINE_TEST=1` with the user present.
 - MPAudio requests from T12 (in T20): `SystemAudioTap` custom tap description + buffer size before start, public `RenderContext` init; then delete MPEngine's `DescribedTapBackend` duplicate (later).
 - New targets: `MPAppKit` (testable app logic/view models), `MonitorPowerApp` (SwiftUI menu-bar executable), `MPHost` (AU host).
@@ -226,3 +226,10 @@ See the coordinator's first report. Track answers here:
 - Ad-hoc signature changes on every rebuild → TCC grants (mic, system audio) may reset per build; Developer ID signing would stabilise this (user decision pending).
 - T20: WAV "truncation" was AVAudioFile.read stopping on 1024-frame boundaries; now native RIFF I/O. New default gate lowers reported effective SNR ~2 dB; real mic recording still warn, usable from 70 Hz.
 - T22 scope (integration, one agent): MPCurves resource accessor that works inside a signed .app; MPEngine `RenderInsert`/`setInserts`, output level in `Status`, public `Status` init, drop `DescribedTapBackend` for the new `SystemAudioTap` options, rely on first-cycle watchdog (release builds report permission unknown); MPAudio input level metering + public aggregate/duplex helper; MPHost adopt `MonitorPowerVirtualDevice`, delete `HostHAL.swift` duplicate; MPAppKit adopt T20 APIs (store trash, attribution, Codable report), Effects section (chain editor pre/post EQ), Sidetone toggle, processed-mic toggle (only when driver installed), continuous input meter in the wizard.
+
+## T21 outcomes
+
+- Conformance matrix now 36 pass / 3 correctly refused / 2 strict expected failures (was 14/3/24), criteria unchanged. Remaining: D5 boomySubwooferRoom + Harman-style (48 Hz mode 3.22 dB vs 3.0 limit, fitter near-miss), D6 noisyEnvironment + Harman-style (noise shifts the detected corner 53→63 Hz so shelf is under-applied).
+- Roll-off protection now derives from the measurement's own shape; realised cascade gain is capped in the protected region. Preamp covers full-scale sweeps (not arbitrary signals → engine limiter stays).
+- Room preset above 300 Hz is now genuinely limited to ~3 dB cut per region (no stacking); raise `TransitionLimits.maxCutDB` for deeper treble correction.
+- Callers: `config.restricted(to: usableRange)`; verification must compensate preamp (mpcal has both; app wizard has both).

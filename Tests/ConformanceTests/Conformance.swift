@@ -125,6 +125,10 @@ enum Conformance {
         var apoMaxDiffDB: Double?
         var nativeRoundTrip: Bool?
         var exclusions: [String]
+        /// `QualityReport.usableRange` the fit band was clamped to (Hz), if any.
+        var usableRange: [Double]? = nil
+        /// Sample peak of a full-scale sweep through the filters (preamp excluded), from MPFit.
+        var fitSweepPeakDB: Double? = nil
         var fitWarnings: [String]
         var qualityReasons: [String]
         var pass: Bool
@@ -165,15 +169,23 @@ enum Conformance {
             failures.append("measurement accepted (verdict \(worst)) but must be refused")
         }
 
-        // Average + fit.
+        // Average + fit. The fit band is clamped to the measurement's trustworthy band (D3):
+        // `QualityReport.usableRange`, intersected over all positions.
         let measured = c.positions > 1
             ? try ResponseAverager.average(ms.map(\.calibrated), method: .power)
             : ms[0].calibrated
         let grid = measured.frequencies
-        let fit = PEQFitter.fit(measurement: measured, target: c.target.response(on: grid), config: c.config)
+        var config = c.config
+        let usable = ms.compactMap(\.result.quality.usableRange)
+        if usable.count == ms.count, let lo = usable.map(\.lowerBound).max(), let hi = usable.map(\.upperBound).min() {
+            config = config.restricted(to: lo...max(lo, hi))
+            out.usableRange = [lo, hi]
+        }
+        let fit = PEQFitter.fit(measurement: measured, target: c.target.response(on: grid), config: config)
         out.filterCount = fit.filters.count
         out.preampDB = fit.preampDB
         out.maxCascadeGainDB = fit.maxCascadeGainDB
+        out.fitSweepPeakDB = fit.sweepPeakDB
         out.fitWarnings = fit.warnings
         out.filters = fit.filters.map {
             String(format: "%@ %.1f Hz %+.2f dB Q %.2f", $0.kind.rawValue, $0.frequency, $0.gainDB, $0.q)
@@ -207,7 +219,7 @@ enum Conformance {
         let after = corrected.smoothed(octaveFraction: judgeSmoothing)
         // Judging starts where the speaker's own roll-off is < 1 dB (boosting is forbidden below −3 dB).
         let corner = c.preset == .room ? speakerCorner(systems[0], downDB: 1) : nil
-        let excl = exclusions(before: before, target: target, config: c.config, fitBand: fit.band,
+        let excl = exclusions(before: before, target: target, config: config, fitBand: fit.band,
                               measured: measured, speakerCorner: corner)
         out.exclusions = excl.map { String(format: "%@ %.0f–%.0f Hz", $0.reason, $0.range.lowerBound, $0.range.upperBound) }
         let ranges = excl.map(\.range)

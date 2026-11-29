@@ -61,8 +61,10 @@ public struct ErrorStats: Codable, Equatable, Sendable {
 public struct FitResult: Codable, Equatable, Sendable {
     /// Fitted filters, sorted by frequency.
     public var filters: [PEQFilter]
-    /// Broadband gain (dB, ≤ 0) so that the cascade's maximum gain anywhere up to Nyquist plus the
-    /// preamp is ≤ −`FitConfig.preampMarginDB`.
+    /// Broadband gain (dB, ≤ 0) = −(max(`maxCascadeGainDB`, `sweepPeakDB`) + `FitConfig.preampMarginDB`):
+    /// neither a full-scale steady-state sine at any frequency nor a full-scale test sweep through
+    /// the correction exceeds −margin dBFS. Arbitrary signals can still exceed it (see
+    /// `PEQFitter.preamp(for:sampleRate:marginDB:)`), which is why the engine keeps a limiter.
     public var preampDB: Double
     /// Maximum gain of the filter cascade alone (dB), searched from 2 Hz to Nyquist.
     public var maxCascadeGainDB: Double
@@ -83,8 +85,9 @@ public struct FitResult: Codable, Equatable, Sendable {
     public var smoothedMeasurement: FrequencyResponse
     /// Response of the correction (filters + preamp) on the output grid.
     public var correction: FrequencyResponse
-    /// Predicted corrected response: smoothed measurement + filters (preamp excluded so it is
-    /// level-comparable with `alignedTarget`).
+    /// Predicted corrected response: smooth(raw measurement + filters), i.e. the configured
+    /// smoothing applied *after* adding the correction, as a re-measurement through the correction
+    /// would show it (preamp excluded so it is level-comparable with `alignedTarget`).
     public var predicted: FrequencyResponse
     /// Error of the smoothed measurement vs the aligned target, before correction.
     public var before: ErrorStats
@@ -92,6 +95,18 @@ public struct FitResult: Codable, Equatable, Sendable {
     public var after: ErrorStats
     /// Human-readable notes about protections that kicked in or limits that were hit.
     public var warnings: [String]
+    /// Peak (dBFS) of a full-scale (0 dBFS) test log sweep through the filter cascade, preamp
+    /// excluded (see `PEQFitter.sweepPeak(filters:sampleRate:)`). nil for results decoded from
+    /// older versions.
+    public var sweepPeakDB: Double? = nil
+    /// Upper edge (Hz) of the protected low-frequency roll-off region, including the margin; nil
+    /// when no LF roll-off was detected (or protection is off).
+    public var rolloffProtectedBelowHz: Double? = nil
+    /// Lower edge (Hz) of the protected high-frequency roll-off region; nil when none.
+    public var rolloffProtectedAboveHz: Double? = nil
+    /// Preamp (dB) that would bound only steady-state sines: −(`maxCascadeGainDB` + margin), ≤ 0.
+    /// `preampDB` is this or lower.
+    public var steadyStatePreampDB: Double? = nil
 
     /// Correction band as a range.
     public var band: ClosedRange<Double> { bandMin...bandMax }

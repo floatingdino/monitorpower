@@ -79,7 +79,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T12 | doing | T01,T05,T09 | `Sources/MPEngine`, `Tests/MPEngineTests` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
 | T13 | todo | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
 | T14 | todo | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
-| T15 | doing | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
+| T15 | done | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
 | T16 | todo | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
 | T17 | todo | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
 
@@ -174,3 +174,8 @@ See the coordinator's first report. Track answers here:
 
 - MPMeasure's default 500 ms half-Hann gate smooths high-Q LF modes (up to 2.6 dB error <300 Hz in a boomy room; exact when ungated). Room measurements for fitting should use the frequency-dependent window or a long/rectangular gate at LF — decide the product default in T10.
 - Sim verified at 48 kHz only; reverberant tail has no frequency-dependent decay.
+
+## T15 outcomes
+
+- `AutoEqCatalog` (actor) fetches on demand at pinned commit 7ae0f56 (8,850 entries, 23 sources), caches under ~/Library/Caches/MonitorPower/AutoEq, no AutoEq data in the repo. Build the search index off the main thread (0.2 s debug).
+- Follow-ups: first-class attribution field on `Profile` (currently in `unknownFields["autoEqAttribution"]`); CLI `profile autoeq search|import` (asked of T11); app headphone search UI (T14); fetch the two bundled Harman target CSVs through this catalog instead of shipping them; `.latest` commit mode untested against the live API.

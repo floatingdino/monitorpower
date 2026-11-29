@@ -69,7 +69,7 @@ public enum AudioPermissions {
         public static func requestSystemAudioCapture(timeout: TimeInterval) -> Bool? {
             guard let handle = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY),
                   let sym = dlsym(handle, "TCCAccessRequest") else { return nil }
-            typealias Fn = @convention(c) (CFString, CFDictionary?, @convention(block) (Bool) -> Void) -> Void
+            typealias Fn = @convention(c) (CFString, CFDictionary?, @escaping @convention(block) (Bool) -> Void) -> Void
             let fn = unsafeBitCast(sym, to: Fn.self)
             let sem = DispatchSemaphore(value: 0)
             let answer = NSLock()

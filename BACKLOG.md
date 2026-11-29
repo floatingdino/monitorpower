@@ -89,6 +89,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | S02 | todo | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
 | S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
 | S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
+| S05 | blocked(T06 verdict) | T06 | TBD | Input interception: process the mic/input signal before other apps receive it (user request 2026-11-29). T06 is researching whether this is possible without a virtual input device; if not, scope a virtual input device (shared with any output fallback). |
 
 ## Host requirements (waiting on user)
 

@@ -97,9 +97,9 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 See the coordinator's first report. Track answers here:
 
 - [x] Git: commit locally to main after each verified task (answered 2026-11-29). No push.
-- [ ] Audible test signals on Scarlett 2i4 / speakers OK, and when?
+- [~] Audible test signals: user requested one test sweep on 2026-11-29 to judge loudness (played −30 dBFS, 3 s). Awaiting their verdict on an acceptable level/time before any further audible runs.
 - [~] Physical loopback cable: no longer required for silent I/O tests — "Wing Simulator" loops out N → in N bit-exact (128-frame delay). Still useful for real-DAC/ADC checks.
-- [ ] Measurement mic model + calibration file path
+- [x] Mic: Dayton EMM-6, cal file `/Users/sam/Downloads/29652.txt` (parses: dayton format, sens −39.3 dB @ 1 kHz, 256 points). On Scarlett input 2 (0-based ch 1), at listening position, aimed at R monitor = Scarlett output 2 (ch 1).
 - [ ] Permissions: Microphone already granted to the Claude app. System Audio Recording is NOT determined — user must allow it for the Claude app (tests) and later for MonitorPower.app. Until then the tap IOProc never fires.
 - [ ] Sign with the Developer ID identity in the keychain, or ad-hoc only?
 
@@ -148,3 +148,10 @@ See the coordinator's first report. Track answers here:
 - Responses from MPMeasure are unsmoothed; callers smooth with MPCore. Clock drift between separate playback/capture devices is not handled in analysis (PlayRecordSession's aggregate drift compensation covers capture).
 - Frequency-dependent window droops near the sweep end frequency (~−4 dB at 20 kHz): sweep to ≥22 kHz or trust only ≤18 kHz.
 - `Sources/MPMeasure/DSPSupport.swift` duplicates MPCore helpers (grids, dB, phase wrap) — same consolidation cleanup as MPCurves.
+
+## Hardware rig (user, 2026-11-29)
+
+- Scarlett 2i4: output 1 → input 1 is a physical loopback cable (ch 0 → ch 0). Output 2 → R monitor; input 2 = EMM-6.
+- `mpprobe` (Sources/mpprobe) plays one sweep and prints levels: `mpprobe Scarlett <dBFS> <secs> 0,1 0,1 <cal>`. Audible — only run when the user has said so.
+- First probe (−30 dBFS): loopback flat within 0.5 dB 32 Hz–16 kHz at −12 dB loop gain, latency 243 samples (reported 176). Mic channel peaked −46.7 dBFS with rms ≈ noise floor (−58 dBFS): unusable; needs more mic gain / phantom power check before raising speaker level.
+- Bugs seen: band SNR printed −3000 dB for the 62.5 Hz band (sentinel leaking from MPMeasure Quality); leading-silence noise floor reads −58 dBFS even on the cable loopback — check whether the estimate window is contaminated (warm-up / latency) or the interface really is that noisy.

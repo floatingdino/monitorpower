@@ -24,6 +24,7 @@ let package = Package(
         .target(name: "MPFit", dependencies: ["MPCore"]),
         .target(name: "MPSim", dependencies: ["MPCore", "MPMeasure"]),
         .target(name: "MPProfile", dependencies: ["MPCore"]),
+        .executableTarget(name: "mpprobe", dependencies: ["MPCore", "MPMeasure", "MPCurves", "MPAudio"]),
         .testTarget(name: "MPCoreTests", dependencies: ["MPCore"]),
         .testTarget(name: "MPMeasureTests", dependencies: ["MPMeasure"]),
         .testTarget(name: "MPCurvesTests", dependencies: ["MPCurves"]),

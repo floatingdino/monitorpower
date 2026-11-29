@@ -54,7 +54,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T01 | doing | — | `Sources/MPCore`, `Tests/MPCoreTests` | Biquad (RBJ coeffs from PEQFilter, complex response, cascade response, realtime-safe processor), fractional-octave smoothing, log-grid resample/interpolate, FrequencyResponse arithmetic (add/sub/normalise/average), WAV read/write. Keep existing public signatures. |
+| T01 | done | — | `Sources/MPCore`, `Tests/MPCoreTests` | Biquad (RBJ coeffs from PEQFilter, complex response, cascade response, realtime-safe processor), fractional-octave smoothing, log-grid resample/interpolate, FrequencyResponse arithmetic (add/sub/normalise/average), WAV read/write. Keep existing public signatures. |
 | T02 | doing | — | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Exponential sine sweep + inverse filter, deconvolution to IR, peak alignment, frequency-dependent/gated windowing, IR→FrequencyResponse, multi-measurement averaging (power + vector), SNR/clipping/level quality checks. Tests against synthetic systems with known responses. |
 | T03 | doing | — | `Sources/MPCurves`, `Tests/MPCurvesTests` | Built-in targets (flat, Harman-style room with adjustable bass shelf + tilt, B&K 1974, Harman OE 2018 / IE 2019 headphone, X-curve), target import (CSV, REW txt, AutoEq csv), mic calibration import (miniDSP UMIK, REW .cal/.txt, Dayton, with sensitivity header + optional phase) and apply-to-measurement. |
 | T05 | doing | — | `Sources/MPAudio`, `Tests/MPAudioTests` | Core Audio device enumeration (UID, name, channels, rates, transport, default in/out), device-change listener, synchronous play+record of a buffer on chosen devices/channels with latency reporting, and a process-tap spike (tap system audio → passthrough to a device) documenting permissions. No audible output unattended. |
@@ -64,9 +64,9 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T07 | todo | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
+| T07 | doing | T01 | `Sources/MPFit`, tests | PEQ auto-fit: error = target − smoothed measurement over a configurable band; greedy peak placement + joint refinement; constraints (band count, max boost/cut, Q range, no-boost-above-Schroeder option, don't fill deep nulls); preamp for headroom; deterministic. Optional min-phase FIR export. |
 | T08 | todo | T01,T02 | `Sources/MPSim`, tests | Simulated loudspeaker + room (modes, reflections, roll-offs, noise, mic colouration, latency, clock drift option) producing "recorded" sweeps. |
-| T09 | todo | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
+| T09 | doing | T01 | `Sources/MPProfile`, tests | Profile model (device UID match rules, filters, preamp, target ref, measurement refs, notes), JSON store in Application Support, import/export: AutoEq/EqualizerAPO ParametricEQ.txt, REW filters, CamillaDSP YAML, FIR WAV. Round-trip tests. |
 | T10 | todo | T02,T03,T07,T08 | `Tests/ConformanceTests` | End-to-end conformance: sim → measure → mic-cal → fit → apply → re-measure; assert within ±tolerance of target per band; matrix over targets/rooms; produces a machine-readable conformance report. |
 | T11 | todo | T07,T09,T05 | `Sources/mpcal` | CLI (swift-argument-parser): `devices`, `measure`, `fit`, `verify`, `profile list/import/export/assign`, `simulate`. JSON output mode. |
 

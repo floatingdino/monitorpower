@@ -1,6 +1,11 @@
+import MPCore
+import MPAudio
+import MPProfile
 import XCTest
-@testable import MPEngine
+import MPEngine
 
 final class MPEngineSmokeTests: XCTestCase {
-    func testBuilds() {}
+    func testBuilds() {
+        XCTAssertEqual(EQRenderer().latencyFrames, 0)
+    }
 }

@@ -79,7 +79,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T12 | doing | T01,T05,T09 | `Sources/MPEngine`, `Tests/MPEngineTests` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
 | T13 | todo | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
 | T14 | todo | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
-| T15 | todo | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
+| T15 | doing | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
 | T16 | todo | T10,T12 | tests | Hardware verify mode: re-measure with correction live, report deviation from target; gated by `MP_HW_TESTS=1`. |
 | T17 | todo | T14 | `README.md`, `docs/` | User docs: quick start, permissions, mic cal, targets, export. |
 

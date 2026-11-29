@@ -20,7 +20,7 @@ Verified on macOS 26.6 (Darwin 25.6), Apple Silicon, Xcode 26 toolchain, deploym
 4. **Wrap it in a private aggregate.** `AudioHardwareCreateAggregateDevice` with
    `kAudioAggregateDeviceIsPrivateKey: 1`, a fresh UID, `kAudioAggregateDeviceTapListKey:
    [[kAudioSubTapUIDKey: tapUID, kAudioSubTapDriftCompensationKey: 1]]`,
-   `kAudioAggregateDeviceTapAutoStartKey: 1`, and optionally the real output device as
+   `kAudioAggregateDeviceTapAutoStartKey: 0` (see T29 below — **not** 1), and optionally the real output device as
    `kAudioAggregateDeviceSubDeviceListKey` + `kAudioAggregateDeviceMainSubDeviceKey` (clock main).
    The aggregate publishes its streams asynchronously — poll the stream configuration (≤2 s) before
    creating the IOProc.
@@ -95,6 +95,18 @@ Observed timeline (this host, permission **not determined** for the Claude app):
 * **Stream config is async.** New aggregates expose channels after a short delay; poll before starting.
 * **IOProc block runs on the HAL IO thread:** no allocation, locks, Swift `print`, ObjC.
 * `AudioDeviceStart` success ≠ running. Use a first-cycle watchdog.
+* **Tap auto-start (T29, verified with permission granted, macOS 26.6).** With `kAudioAggregateDeviceTapAutoStartKey: 1`
+  coreaudiod registers the aggregate's IO context as an *autostart* context (`HALS_MultiTap::register_autostart_context`)
+  that only runs while a tapped process is producing output: `AudioDeviceStart` returns `noErr`,
+  `kAudioDevicePropertyDeviceIsRunning` stays 0 and the IOProc is never called — indistinguishable from a missing
+  permission. It hit every tap kind (global, include-list, device-stream) whenever nothing tapped was playing at start.
+  `PrivateAggregateDevice` now defaults to 0; the IOProc then runs immediately and the tap delivers silence until
+  something plays.
+* **Device-stream taps bind at start (T29).** A `CATapDescription(processes:deviceUID:stream:)` tap only captures a
+  process's IO on that stream if the process is already running output on the device when the tap aggregate starts;
+  output started later yields silence (an IOProc started later *is* captured once one was running at start). Stereo/mono
+  mixdown taps (with or without `deviceUID`) pick up later-starting output. The live self-test keeps a silent IOProc on
+  X32 running before it starts the engine. Note: a stereo mixdown of the 32-ch X32 scales ch 1/2 by about −20.7 dB.
 
 ## Unverified
 

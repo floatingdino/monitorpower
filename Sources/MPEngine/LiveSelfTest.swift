@@ -233,6 +233,16 @@ public enum LiveSelfTest {
             return finish(.error, "no HAL process object for this process")
         }
 
+        // A device-stream tap (`CATapDescription(processes:deviceUID:stream:)`) only captures this process's output on
+        // X32 if the process is already running output on that device when the tap aggregate starts; output started
+        // later (the noise below) is not picked up and the tap delivers silence (T29, observed on macOS 26.6). Keep a
+        // silent IOProc running on X32 (virtual, checked above) for the whole check so the tap binds to our stream.
+        let keepAlive: SilentOutput
+        do { keepAlive = try SilentOutput(device: x32.id) } catch {
+            return finish(.error, "starting silent output on X32 failed: \(error)")
+        }
+        defer { keepAlive.stop() }
+
         // Engine: tap our own output to X32 → EQ → Wing. Retry while the permission prompt is pending.
         let eq = referenceEQ
         let deadline = Date().addingTimeInterval(max(0, options.permissionWaitSeconds))
@@ -415,6 +425,38 @@ public enum LiveSelfTest {
 }
 
 private func finite(_ v: Double) -> Double { v.isFinite ? v : 0 }
+
+/// An IOProc writing zeros to every output channel of `device` until ``stop()`` (makes this process a running
+/// output client of that device; see the device-stream tap note in ``LiveSelfTest/run(options:)``).
+private final class SilentOutput {
+    private let device: AudioObjectID
+    private var proc: AudioDeviceIOProcID?
+
+    init(device: AudioObjectID) throws {
+        self.device = device
+        var p: AudioDeviceIOProcID?
+        let st = AudioDeviceCreateIOProcIDWithBlock(&p, device, nil) { _, _, _, out, _ in
+            for b in UnsafeMutableAudioBufferListPointer(out) { if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) } }
+        }
+        guard st == noErr, let p else { throw MPAudioError.coreAudio(status: st, operation: "AudioDeviceCreateIOProcIDWithBlock(silent)") }
+        let start = AudioDeviceStart(device, p)
+        guard start == noErr else {
+            AudioDeviceDestroyIOProcID(device, p)
+            throw MPAudioError.coreAudio(status: start, operation: "AudioDeviceStart(silent)")
+        }
+        proc = p
+        usleep(100_000)   // let the HAL register the running output before the tap aggregate starts
+    }
+
+    func stop() {
+        guard let p = proc else { return }
+        AudioDeviceStop(device, p)
+        AudioDeviceDestroyIOProcID(device, p)
+        proc = nil
+    }
+
+    deinit { stop() }
+}
 
 private final class RecordingBox: @unchecked Sendable {
     private let lock = NSLock()

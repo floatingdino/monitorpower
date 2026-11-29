@@ -15,8 +15,13 @@ final class PrivateAggregateDevice {
     ///   - subDeviceUIDs: real devices, in channel order. The first is the clock main unless `mainUID` is set.
     ///   - driftCompensateUIDs: sub-devices whose clock should be resampled to the main's clock.
     ///   - taps: process-tap UIDs to include (drift-compensated).
+    ///   - tapAutoStart: `kAudioAggregateDeviceTapAutoStartKey`. Keep it false (T29): when true, coreaudiod registers
+    ///     the aggregate's IO context as an *autostart* context that only runs while a tapped process is producing
+    ///     output — `AudioDeviceStart` returns `noErr` but the IOProc is never called while the tapped processes are
+    ///     silent (exactly like a missing System Audio Recording permission). With false, `AudioDeviceStart` runs the
+    ///     IOProc immediately and the tap simply delivers silence until something plays.
     init(name: String, subDeviceUIDs: [String], mainUID: String? = nil,
-         driftCompensateUIDs: Set<String> = [], taps: [String] = [], tapAutoStart: Bool = true) throws {
+         driftCompensateUIDs: Set<String> = [], taps: [String] = [], tapAutoStart: Bool = false) throws {
         let uid = "com.monitorpower.private-aggregate.\(UUID().uuidString)"
         var desc: [String: Any] = [
             kAudioAggregateDeviceNameKey: name,

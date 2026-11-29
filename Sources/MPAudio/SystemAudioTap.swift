@@ -219,8 +219,10 @@ public final class SystemAudioTap {
     ///
     /// Observed on macOS 26: when the responsible process lacks System Audio Recording permission, coreaudiod
     /// asks TCC (which may show a prompt to whoever is at the screen), gets "denied/pending", and the aggregate's
-    /// IOProc is simply **never called** — `AudioDeviceStart` still returns `noErr`. So a `false` here almost
-    /// always means "permission missing"; check ``AudioPermissions/systemAudioCapture()``.
+    /// IOProc is simply **never called** — `AudioDeviceStart` still returns `noErr`. So a `false` here usually
+    /// means "permission missing"; check ``AudioPermissions/systemAudioCapture()``. (Until T29 the aggregate was
+    /// created with `kAudioAggregateDeviceTapAutoStartKey = 1`, which produced the same symptom with permission
+    /// granted whenever no tapped process was playing; the aggregate is now created without tap auto-start.)
     public func waitForFirstCycle(timeout: TimeInterval = 1) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while cycleCounter.pointee == 0 && Date() < deadline { usleep(5_000) }
@@ -258,7 +260,7 @@ public final class SystemAudioTap {
         let tapChannels = Int(format.mChannelsPerFrame)
         let agg = try PrivateAggregateDevice(name: "\(options.name) Aggregate",
                                              subDeviceUIDs: outputDeviceUID.map { [$0] } ?? [],
-                                             taps: [tapUID])
+                                             taps: [tapUID], tapAutoStart: false)
         guard agg.waitForChannels(input: subInputs + tapChannels, output: subOutputs, timeout: startTimeout) else {
             agg.destroy()
             throw MPAudioError.timeout("tap aggregate did not publish \(subInputs + tapChannels) input channels")

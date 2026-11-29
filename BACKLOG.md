@@ -76,7 +76,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T12 | todo | T01,T05,T09 | `Sources/MPAudio/Engine*` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
+| T12 | doing | T01,T05,T09 | `Sources/MPEngine`, `Tests/MPEngineTests` | Realtime engine: process tap → biquad cascade (+preamp, limiter guard) → output device; glitch-free profile swap; bypass; sample-rate change handling; offline render test proving applied response == profile response. |
 | T13 | todo | T12 | `Sources/MPAudio/AutoSwitch*` | Auto-switch profile on default-output change (headphones vs speakers), per-device assignment. |
 | T14 | todo | T11,T12 | `Sources/MonitorPowerApp`, `scripts/bundle.sh` | Menu-bar app: device + profile picker, bypass, guided measurement wizard (level check → sweep(s) → result plot → fit → save), target picker/import, mic-cal import. Bundle + sign script. |
 | T15 | todo | T09,T06 | `Sources/MPProfile/AutoEq*` | Headphone library: fetch/search AutoEq results on demand (network, cached), convert to profiles. |
@@ -91,8 +91,8 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | S02 | todo | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
 | S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
 | S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
-| S05 | blocked(user: admin install) | T18,S02 | TBD | Input interception: route processed mic to other apps via the T18 virtual input device (T06 verdict: impossible without a driver; apps pinned to the physical mic still get the raw signal). |
-| T18 | blocked(user: admin install + go-ahead) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
+| S05 | todo | T18,S02 | TBD | Input interception: route processed mic to other apps via the T18 virtual input device (T06 verdict: impossible without a driver; apps pinned to the physical mic still get the raw signal). |
+| T18 | doing (build only; install step is the user's, needs admin) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
 
 ## Host requirements (waiting on user)
 
@@ -168,3 +168,4 @@ See the coordinator's first report. Track answers here:
 - `FitResult` has no public memberwise init (add if a caller needs one).
 - Format codecs verified against Equalizer APO / CamillaDSP source and docs only, never against the running apps. REW export layout is unverified (import is tolerant).
 - Coordinator rule: while agents have work in progress, verify a finished module with exit status checked (not a grep in an && chain), in an isolated scratch package if the shared build is broken.
+- User (2026-11-29): green light to request System Audio Recording (user clicks Allow on the prompt — agents never approve it) and to build/set up an audio driver if required. Driver install still needs the user's admin password: deliver an install script, never run sudo.

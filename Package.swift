@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "MPCurves", targets: ["MPCurves"]),
         .library(name: "MPAudio", targets: ["MPAudio"]),
         .library(name: "MPFit", targets: ["MPFit"]),
+        .library(name: "MPEngine", targets: ["MPEngine"]),
         .library(name: "MPSim", targets: ["MPSim"]),
         .library(name: "MPProfile", targets: ["MPProfile"]),
     ],
@@ -25,6 +26,8 @@ let package = Package(
         .target(name: "MPCurves", dependencies: ["MPCore"], resources: [.process("Resources")]),
         .target(name: "MPAudio"),
         .target(name: "MPFit", dependencies: ["MPCore"]),
+        .target(name: "MPEngine", dependencies: ["MPCore", "MPAudio", "MPProfile"]),
+        .testTarget(name: "MPEngineTests", dependencies: ["MPEngine"]),
         .target(name: "MPSim", dependencies: ["MPCore", "MPMeasure"]),
         .target(name: "MPProfile", dependencies: ["MPCore"]),
         .executableTarget(name: "mpcal", dependencies: [

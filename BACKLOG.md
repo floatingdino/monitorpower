@@ -19,8 +19,13 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 - **Platform**: native macOS 14.4+, Swift (SwiftPM, language mode 5), Accelerate for DSP. No JUCE, no kernel/HAL driver.
 - **System-wide "slot-in"**: Core Audio process taps (`AudioHardwareCreateProcessTap`, macOS 14.2+) into an
   aggregate device → EQ → real output. Needs only the System Audio Recording permission; no BlackHole install.
-- **"Universal"** = works with any output/input device, and profiles export to common formats
-  (EqualizerAPO/AutoEq ParametricEQ.txt, REW filter text, CamillaDSP YAML, FIR WAV).
+- **"Universal"** (user, 2026-11-29) = every output signal on the host goes through the correction, while the
+  user keeps using the normal default system output devices with the tool slotted in the middle. Preferred
+  route is the process tap above (no virtual device). T05/T06 must confirm the tap really covers everything
+  (all apps, system sounds, muting the dry signal, device switches, latency); if it can't, fall back to a
+  virtual audio device (AudioServerPlugin, needs admin install) and add that as a task.
+- Profile import/export (EqualizerAPO/AutoEq ParametricEQ.txt, REW filter text, CamillaDSP YAML, FIR WAV) is a
+  backlog feature (T09), not part of the "universal" requirement.
 - **Headphones**: can't be measured with a room mic; headphone profiles come from importing AutoEq-style
   measurement CSVs / ParametricEQ.txt, fitted to headphone targets.
 - **Testing**: everything must pass hardware-free. A simulated speaker+room (`MPSim`) drives the full

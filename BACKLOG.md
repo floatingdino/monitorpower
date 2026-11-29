@@ -58,7 +58,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | T02 | doing | — | `Sources/MPMeasure`, `Tests/MPMeasureTests` | Exponential sine sweep + inverse filter, deconvolution to IR, peak alignment, frequency-dependent/gated windowing, IR→FrequencyResponse, multi-measurement averaging (power + vector), SNR/clipping/level quality checks. Tests against synthetic systems with known responses. |
 | T03 | done | — | `Sources/MPCurves`, `Tests/MPCurvesTests` | Built-in targets (flat, Harman-style room with adjustable bass shelf + tilt, B&K 1974, Harman OE 2018 / IE 2019 headphone, X-curve), target import (CSV, REW txt, AutoEq csv), mic calibration import (miniDSP UMIK, REW .cal/.txt, Dayton, with sensitivity header + optional phase) and apply-to-measurement. |
 | T05 | doing | — | `Sources/MPAudio`, `Tests/MPAudioTests` | Core Audio device enumeration (UID, name, channels, rates, transport, default in/out), device-change listener, synchronous play+record of a buffer on chosen devices/channels with latency reporting, and a process-tap spike (tap system audio → passthrough to a device) documenting permissions. No audible output unattended. |
-| T06 | doing | — | `docs/research.md` | Prior-art + licensing check: AutoEq (data + targets licence, DB layout), REW formats, CamillaDSP, eqMac, process-tap gotchas, VST3 SDK licence + minimal hosting path, AU hosting API. Recommend reuse vs build per item. |
+| T06 | done | — | `docs/research.md` | Prior-art + licensing check: AutoEq (data + targets licence, DB layout), REW formats, CamillaDSP, eqMac, process-tap gotchas, VST3 SDK licence + minimal hosting path, AU hosting API. Recommend reuse vs build per item. |
 
 ### Wave 2 — calibration pipeline
 
@@ -89,7 +89,8 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | S02 | todo | S01 | `Sources/MPHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
 | S03 | todo | S02 | `Sources/MPHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
 | S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
-| S05 | blocked(T06 verdict) | T06 | TBD | Input interception: process the mic/input signal before other apps receive it (user request 2026-11-29). T06 is researching whether this is possible without a virtual input device; if not, scope a virtual input device (shared with any output fallback). |
+| S05 | blocked(user: admin install) | T18,S02 | TBD | Input interception: route processed mic to other apps via the T18 virtual input device (T06 verdict: impossible without a driver; apps pinned to the physical mic still get the raw signal). |
+| T18 | blocked(user: admin install + go-ahead) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
 
 ## Host requirements (waiting on user)
 
@@ -122,3 +123,14 @@ See the coordinator's first report. Track answers here:
 - Built-in Harman-style room, B&K 1974 and X-curve targets are approximations (`isApproximation = true`), not digitised from sources. Harman headphone CSVs come from AutoEq (MIT repo; Harman has not separately licensed the curves) — recheck before any commercial distribution.
 - Mic-cal parsers are tested against hand-written fixtures only; validate with the user's real calibration file when provided.
 - `BiquadProcessor` realtime safety is by inspection only; T12 should add an allocation check.
+
+## Research outcomes (T06, see docs/research.md)
+
+- Verdict: build custom. No free macOS tool does measure → fit → system-wide apply → per-device in one.
+- Reference implementations to read before T12/T13 (permissive): OnlyEQ (Unlicense), MacEQ (MIT). Never copy from GPL projects (FineTune, CamillaDSP, BlackHole, Background Music, Element, Carla).
+- AutoEq: code MIT; measurement data, results and Harman target CSVs carry NO licence. T15 must fetch on demand (pinned commit, cached index) and never bundle. The two Harman CSVs bundled by T03 are a redistribution risk — fine for personal use; replace with fetch-on-demand before distributing. Name targets "Harman-style" in UI.
+- Tap coverage: normal apps covered; hog-mode apps likely not; system sounds, DRM playback, AirPlay untested → coverage matrix belongs in T16.
+- Run tap code from the bundled .app (a bare CLI gets its TCC prompt attributed to the terminal/host app).
+- T07 defaults to check on review: correct up to transition frequency, cut-only above, capped boosts, skip nulls.
+- REW filter text: import-only is acceptable. Mic cal: subtract by default, invert toggle for Dayton.
+- VST3 SDK is MIT since 3.8.0; still deferred (S04) — AU first.

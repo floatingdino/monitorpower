@@ -669,7 +669,8 @@ public final class MeasurementWizardModel {
         } else {
             let snapshot = MeasurementSnapshot(label: positionsText, date: app.environment.now(), raw: o.response,
                                                predictedCorrected: fit.predicted)
-            notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error \(Fmt.db(fit.before.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.after.rmsDB, decimals: 2, unit: "")) dB."
+            notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error in the correctable band \(Fmt.db(fit.correctableBeforeStats.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.correctableAfterStats.rmsDB, decimals: 2, unit: "")) dB. "
+                + (fit.summary ?? ChangeSummary.make(for: fit)).text
             profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
                               filters: fit.filters, preampDB: fit.preampDB, targetID: target.id,
                               targetCurve: targetResponse, measurements: [snapshot], notes: notes, source: .measured)
@@ -726,12 +727,12 @@ public final class MeasurementWizardModel {
                 let ticker = startProgress(seconds: Double(signal.count) / dev.sampleRate + req.tailSeconds)
                 defer { ticker.cancel() }
                 let take = try await audio.playRecord(req, signal: signal)
-                let band = f.band, predicted = f.predicted
+                let band = f.band, predicted = f.predicted, regions = f.leftAloneRegions
                 results.append(try await Task.detached(priority: .userInitiated) {
                     let m = try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
                     return WizardAnalysis.verify(response: m.response, target: target, band: band, predicted: predicted,
                                                  toleranceDB: tolerance, quality: m.quality.verdict,
-                                                 usableRange: m.quality.usableRange)
+                                                 usableRange: m.quality.usableRange, regions: regions)
                 }.value)
             }
             verification = results.first
@@ -757,20 +758,35 @@ public final class MeasurementWizardModel {
     public var fitPlot: PlotModel? {
         guard let o = outcome, let fit else { return nil }
         if let st = stereoFit, let r = rightOutcome {
+            // Regions both channels left alone (separate fits can differ; linked fits are identical).
+            let shared = st.left.leftAloneRegions.filter { st.right.leftAloneRegions.contains($0) }
             return .stereoResponse(left: o.response, right: r.response, target: fit.alignedTarget,
                                    predictedLeft: st.left.predicted, predictedRight: st.right.predicted, usableRange: fit.band)
+                .withRegions(shared)
         }
         return .response(raw: o.response, target: fit.alignedTarget, predicted: fit.predicted, usableRange: fit.band)
+            .withRegions(fit.leftAloneRegions)
+    }
+
+    /// T32: the plain-language change summary per fitted channel ("Left: …" / "Right: …" for separate fits).
+    public var changeSummaries: [String] {
+        guard let fit else { return [] }
+        if let st = stereoFit, st.mode == .separate {
+            return [("Left", st.left), ("Right", st.right)].map { "\($0.0): " + ($0.1.summary ?? ChangeSummary.make(for: $0.1)).text }
+        }
+        return [(fit.summary ?? ChangeSummary.make(for: fit)).text]
     }
 
     public var verificationPlot: PlotModel? {
         guard let v = verification, let fit else { return nil }
         return .response(raw: nil, target: fit.alignedTarget, predicted: fit.predicted, verification: v.response, usableRange: v.band)
+            .withRegions(v.regions)
     }
 
     /// Right speaker's verification plot (left/right mode).
     public var rightVerificationPlot: PlotModel? {
         guard let v = rightVerification, let f = stereoFit?.right else { return nil }
         return .response(raw: nil, target: f.alignedTarget, predicted: f.predicted, verification: v.response, usableRange: v.band)
+            .withRegions(v.regions)
     }
 }

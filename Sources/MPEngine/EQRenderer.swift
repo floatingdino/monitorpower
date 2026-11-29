@@ -35,8 +35,13 @@ public struct EQChannelPointer {
 /// * **Glitch-free swaps.** A newly accepted program starts with the previous program's filter state
 ///   (warm start), and old and new cascades run in parallel for ``Configuration/transitionSeconds`` with a
 ///   linear crossfade. Bypass toggles ramp the dry/wet mix over the same time.
-/// * **Bypass is bit-transparent** once the ramp has finished: output = input exactly (the limiter is part
-///   of the wet path).
+/// * **Bypass is level-matched by default** (T31, ``BypassMode/levelMatched``): the dry path gets a plain gain
+///   equal to the active program's level change (mean magnitude of preamp + filters over 200 Hz–2 kHz, computed
+///   on the control side when the program is built; the preamp alone if that can't be computed; never above
+///   0 dB), so on/off compare at equal loudness. The gain ramps over the bypass ramp time when it changes.
+///   With ``BypassMode/bitTransparent`` bypass is bit-transparent once the ramp has finished: output = input
+///   exactly (the limiter is part of the wet path). A flat program has 0 dB gain, so matched bypass of a flat
+///   program is bit-transparent too.
 /// * **Limiter.** Linked across channels, instant attack (gain is computed from a peak envelope that includes
 ///   the current sample, so the output can never exceed the threshold), exponential release. Below the
 ///   threshold the gain is exactly 1, i.e. bit-transparent. Non-finite samples are zeroed and the filter
@@ -61,15 +66,27 @@ public final class EQRenderer: @unchecked Sendable {
         public var transitionSeconds: Double
         /// Safety limiter after the EQ.
         public var limiter: LimiterSettings
+        /// Initial bypass mode (change later with ``setBypassMode(_:)``).
+        public var bypassMode: BypassMode
 
         public init(maxChannels: Int = 8, maxSections: Int = 32, maxFramesPerSlice: Int = 1024,
-                    transitionSeconds: Double = 0.02, limiter: LimiterSettings = LimiterSettings()) {
+                    transitionSeconds: Double = 0.02, limiter: LimiterSettings = LimiterSettings(),
+                    bypassMode: BypassMode = .levelMatched) {
             self.maxChannels = maxChannels
             self.maxSections = maxSections
             self.maxFramesPerSlice = maxFramesPerSlice
             self.transitionSeconds = transitionSeconds
             self.limiter = limiter
+            self.bypassMode = bypassMode
         }
+    }
+
+    /// What bypass sounds like (T31).
+    public enum BypassMode: String, Sendable, Equatable, CaseIterable, Codable {
+        /// Dry signal × the active program's level change (≤ 0 dB), so A/B compares at equal loudness. Default.
+        case levelMatched
+        /// Output = input exactly once the ramp has finished.
+        case bitTransparent
     }
 
     /// Safety limiter settings.
@@ -128,6 +145,7 @@ public final class EQRenderer: @unchecked Sendable {
         var coeffs: UnsafeMutablePointer<Double>   // [channel][section][b0 b1 b2 a1 a2]
         var sections: UnsafeMutablePointer<Int>    // [channel]
         var gain: UnsafeMutablePointer<Float>      // [channel] linear preamp
+        var bypassGain: UnsafeMutablePointer<Float> // [channel] linear level-matched bypass gain (≤ 1)
         var state: UnsafeMutablePointer<Double>    // [channel][section][z1 z2]
         var programChannels: Int                   // channel c uses program min(c, programChannels-1)
         var fadeFrames: Int                        // program crossfade (0 = immediate)
@@ -143,6 +161,7 @@ public final class EQRenderer: @unchecked Sendable {
         var current: Int = 0
         var previous: Int = -1
         var bypass: Bool = false
+        var matched: Bool = true
     }
 
     struct RTState {
@@ -152,6 +171,7 @@ public final class EQRenderer: @unchecked Sendable {
         var fadeLen: Int = 0
         var bypassMix: Float = 0       // 0 = wet, 1 = dry
         var bypassTarget: Float = 0
+        var matched: Bool = true
         var env: Float = 0
         var renderedFrames: Int = 0
         var swaps: Int = 0
@@ -176,6 +196,7 @@ public final class EQRenderer: @unchecked Sendable {
     private let wet: UnsafeMutablePointer<Float>
     private let old: UnsafeMutablePointer<Float>
     private let work: UnsafeMutablePointer<Double> // [frame]
+    private let dryGain: UnsafeMutablePointer<Float> // [channel] current (ramping) bypass gain, audio thread only
 
     // Control-side state (guarded by `control`; never touched by the audio thread).
     private let control = NSLock()
@@ -183,6 +204,8 @@ public final class EQRenderer: @unchecked Sendable {
     private var profile: UUID?
     private var rate: Double
     private var bypassed = false
+    private var mode: BypassMode
+    private var levelDB: [Double] = [0]
 
     // MARK: Init
 
@@ -197,6 +220,7 @@ public final class EQRenderer: @unchecked Sendable {
         maxSec = configuration.maxSections
         maxFrames = configuration.maxFramesPerSlice
         rate = sampleRate
+        mode = configuration.bypassMode
         slots = .allocate(capacity: Self.slotCount)
         for i in 0..<Self.slotCount {
             let c = UnsafeMutablePointer<Double>.allocate(capacity: maxCh * maxSec * 5)
@@ -205,18 +229,21 @@ public final class EQRenderer: @unchecked Sendable {
             s.initialize(repeating: 0, count: maxCh)
             let g = UnsafeMutablePointer<Float>.allocate(capacity: maxCh)
             g.initialize(repeating: 1, count: maxCh)
+            let bg = UnsafeMutablePointer<Float>.allocate(capacity: maxCh)
+            bg.initialize(repeating: 1, count: maxCh)
             let st = UnsafeMutablePointer<Double>.allocate(capacity: maxCh * maxSec * 2)
             st.initialize(repeating: 0, count: maxCh * maxSec * 2)
-            (slots + i).initialize(to: Slot(coeffs: c, sections: s, gain: g, state: st, programChannels: 1,
+            (slots + i).initialize(to: Slot(coeffs: c, sections: s, gain: g, bypassGain: bg, state: st, programChannels: 1,
                                             fadeFrames: 0, rampFrames: 0, limiterEnabled: false, threshold: 1, releaseCoef: 0,
                                             resetOnAccept: false))
         }
         lock = .allocate(capacity: 1)
         lock.initialize(to: os_unfair_lock())
         mailbox = .allocate(capacity: 1)
-        mailbox.initialize(to: Mailbox())
+        mailbox.initialize(to: Mailbox(matched: configuration.bypassMode == .levelMatched))
         rt = .allocate(capacity: 1)
-        rt.initialize(to: RTState())
+        rt.initialize(to: RTState(matched: configuration.bypassMode == .levelMatched))
+        dryGain = .allocate(capacity: maxCh); dryGain.initialize(repeating: 1, count: maxCh)
         dry = .allocate(capacity: maxCh * maxFrames); dry.initialize(repeating: 0, count: maxCh * maxFrames)
         wet = .allocate(capacity: maxCh * maxFrames); wet.initialize(repeating: 0, count: maxCh * maxFrames)
         old = .allocate(capacity: maxCh * maxFrames); old.initialize(repeating: 0, count: maxCh * maxFrames)
@@ -228,12 +255,13 @@ public final class EQRenderer: @unchecked Sendable {
     deinit {
         for i in 0..<Self.slotCount {
             let s = slots[i]
-            s.coeffs.deallocate(); s.sections.deallocate(); s.gain.deallocate(); s.state.deallocate()
+            s.coeffs.deallocate(); s.sections.deallocate(); s.gain.deallocate(); s.bypassGain.deallocate(); s.state.deallocate()
         }
         slots.deallocate()
         lock.deallocate()
         mailbox.deallocate()
         rt.deallocate()
+        dryGain.deallocate()
         dry.deallocate(); wet.deallocate(); old.deallocate(); work.deallocate()
     }
 
@@ -281,13 +309,50 @@ public final class EQRenderer: @unchecked Sendable {
         post(Self.compile(channelEQ: channelEQ, sampleRate: rate), reset: true, immediate: true)
     }
 
-    /// Ramp to (or away from) bit-transparent bypass.
+    /// Ramp to (or away from) bypass (level-matched or bit-transparent, see ``bypassMode``).
     public func setBypass(_ on: Bool) {
         control.lock(); defer { control.unlock() }
         bypassed = on
         os_unfair_lock_lock(lock)
         mailbox.pointee.bypass = on
         os_unfair_lock_unlock(lock)
+    }
+
+    /// Current bypass mode.
+    public var bypassMode: BypassMode { control.withLock { mode } }
+
+    /// Switch between level-matched and bit-transparent bypass. While bypassed, the dry gain ramps to the new value.
+    public func setBypassMode(_ newMode: BypassMode) {
+        control.lock(); defer { control.unlock() }
+        mode = newMode
+        os_unfair_lock_lock(lock)
+        mailbox.pointee.matched = newMode == .levelMatched
+        os_unfair_lock_unlock(lock)
+    }
+
+    /// Level change of the current program per program channel (dB, ≤ 0): the gain level-matched bypass applies.
+    /// Channel `c` uses entry `min(c, count - 1)`. `[0]` for a flat program.
+    public var bypassLevelDB: [Double] { control.withLock { levelDB } }
+
+    /// Gain bypass applies to `channel` right now (dB): the program's level change in level-matched mode, 0 otherwise.
+    public func bypassGainDB(channel: Int = 0) -> Double {
+        control.withLock { mode == .levelMatched ? levelDB[min(max(0, channel), levelDB.count - 1)] : 0 }
+    }
+
+    /// Level change of one channel's correction used for level-matched bypass (dB, clamped to ≤ 0): the mean
+    /// magnitude (dB) of preamp + enabled filters over 200 Hz–2 kHz (1/12-octave grid). Falls back to the preamp
+    /// alone when that can't be computed (non-finite result, or the band is above Nyquist). Not realtime-safe.
+    public static func levelMatchDB(_ eq: EQSettings, sampleRate: Double) -> Double {
+        let lo = 200.0, hi = 2_000.0
+        var mean = Double.nan
+        if sampleRate.isFinite, sampleRate / 2 > hi {
+            let n = Int((log2(hi / lo) * 12).rounded()) + 1
+            let freqs = (0..<n).map { lo * pow(hi / lo, Double($0) / Double(n - 1)) }
+            let r = FilterCascade.response(filters: eq.filters, preampDB: eq.preampDB, frequencies: freqs, sampleRate: sampleRate)
+            if r.magnitudeDB.count == n { mean = r.magnitudeDB.reduce(0, +) / Double(n) }
+        }
+        let db = mean.isFinite ? mean : eq.preampDB
+        return db.isFinite ? min(0, db) : 0
     }
 
     /// Clear all filter state and the limiter envelope on the next slice (e.g. after a stream restart).
@@ -329,6 +394,7 @@ public final class EQRenderer: @unchecked Sendable {
     struct Program {
         var sections: [[Biquad]]
         var gains: [Float]
+        var levelDB: [Double]
     }
 
     static func validate(_ channels: [EQSettings], maxSections: Int) throws {
@@ -347,13 +413,15 @@ public final class EQRenderer: @unchecked Sendable {
     }
 
     static func compile(channelEQ: [EQSettings], sampleRate: Double) -> Program {
-        if channelEQ.isEmpty { return Program(sections: [[]], gains: [1]) }
+        if channelEQ.isEmpty { return Program(sections: [[]], gains: [1], levelDB: [0]) }
         return Program(sections: channelEQ.map { e in e.filters.filter(\.enabled).map { Biquad(filter: $0, sampleRate: sampleRate) } },
-                       gains: channelEQ.map { Float(pow(10, $0.preampDB / 20)) })
+                       gains: channelEQ.map { Float(pow(10, $0.preampDB / 20)) },
+                       levelDB: channelEQ.map { levelMatchDB($0, sampleRate: sampleRate) })
     }
 
     /// Caller holds `control`.
     private func post(_ program: Program, reset: Bool, immediate: Bool) {
+        levelDB = program.levelDB
         os_unfair_lock_lock(lock)
         let m = mailbox.pointee
         var free = -1
@@ -375,6 +443,8 @@ public final class EQRenderer: @unchecked Sendable {
             let secs = program.sections[c]
             s.pointee.sections[c] = secs.count
             s.pointee.gain[c] = program.gains[c]
+            let lv = program.levelDB[c]
+            s.pointee.bypassGain[c] = lv == 0 ? 1 : Float(pow(10, lv / 20))
             let base = s.pointee.coeffs + c * maxSec * 5
             for (k, b) in secs.enumerated() {
                 let p = base + k * 5
@@ -416,6 +486,7 @@ public final class EQRenderer: @unchecked Sendable {
         let m = mailbox
         if r.pointee.previous < 0 { m.pointee.previous = -1 }
         r.pointee.bypassTarget = m.pointee.bypass ? 1 : 0
+        r.pointee.matched = m.pointee.matched
         let p = m.pointee.pending
         if p >= 0 && r.pointee.previous < 0 {
             let next = slots + p
@@ -424,6 +495,9 @@ public final class EQRenderer: @unchecked Sendable {
                 next.pointee.state.update(repeating: 0, count: maxCh * maxSec * 2)
                 r.pointee.env = 0
                 r.pointee.bypassMix = r.pointee.bypassTarget
+                for c in 0..<maxCh {
+                    dryGain[c] = r.pointee.matched ? next.pointee.bypassGain[min(c, next.pointee.programChannels - 1)] : 1
+                }
                 r.pointee.previous = -1
             } else {
                 // Warm start: carry each channel's section state over where the section exists in both programs.
@@ -557,11 +631,28 @@ public final class EQRenderer: @unchecked Sendable {
             r.pointee.nonFinite &+= 1
         }
 
-        // 3. Bypass mix and write out.
+        // 3. Level-matched bypass gain on the dry path (ramped; exactly ×1 when the target is 0 dB).
+        let step: Float = cur.rampFrames > 0 ? 1 / Float(cur.rampFrames) : 1
+        let matched = r.pointee.matched
+        for c in 0..<chans {
+            let tg: Float = matched ? cur.bypassGain[min(c, cur.programChannels - 1)] : 1
+            var g = dryGain[c]
+            let d = dry + c * maxFrames
+            if g == tg {
+                if g != 1 { for i in 0..<n { d[i] *= g } }
+            } else {
+                for i in 0..<n {
+                    g = tg > g ? min(tg, g + step) : max(tg, g - step)
+                    d[i] *= g
+                }
+                dryGain[c] = g
+            }
+        }
+
+        // 4. Bypass mix and write out.
         let target = r.pointee.bypassTarget
         var mix = r.pointee.bypassMix
         let steady = mix == target
-        let step: Float = cur.rampFrames > 0 ? 1 / Float(cur.rampFrames) : 1
         for c in 0..<chans {
             let out = outputs[c]
             let d = dry + c * maxFrames

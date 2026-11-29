@@ -182,7 +182,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var enabled: Bool
         /// Profile for this pair (nil = flat duplicate of the tap).
         public var profile: Profile?
-        /// Ramped, bit-transparent bypass of this pair's EQ (combined with the user bypass).
+        /// Ramped bypass of this pair's EQ (combined with the user bypass; level-matched per the engine's bypass mode).
         public var bypassed: Bool
 
         public init(channels: [Int], enabled: Bool = true, profile: Profile? = nil, bypassed: Bool = false) {
@@ -297,6 +297,10 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var pairs: [PairStatus] = []
         /// Pair settings that were refused (beyond the channel count, overlapping, over the lane limit).
         public var pairProblems: [String] = []
+        /// Bypass mode (T31) and the gain bypass applies to the primary output's first channel (dB, ≤ 0; 0 when
+        /// bit-transparent or flat).
+        public var bypassMode: EQRenderer.BypassMode = .levelMatched
+        public var bypassGainDB: Double = 0
 
         public init(phase: Phase = .stopped, output: OutputInfo? = nil, sampleRate: Double = 0, tapSampleRate: Double = 0,
                     tapChannels: Int = 0, activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0,
@@ -427,7 +431,21 @@ public final class CorrectionEngine: @unchecked Sendable {
         publish()
     }
 
-    /// User bypass (ramped, bit-transparent once settled). Combined with the assignment bypass; applies to every pair.
+    /// Bypass mode of the primary renderer and every pair lane (T31). Default from `configuration.renderer.bypassMode`
+    /// (level-matched). Changing it while bypassed ramps the dry gain; no stream restart.
+    public var bypassMode: EQRenderer.BypassMode {
+        get { renderer.bypassMode }
+        set {
+            queue.sync {
+                renderer.setBypassMode(newValue)
+                for r in laneRenderers.values { r.setBypassMode(newValue) }
+            }
+            publish()
+        }
+    }
+
+    /// User bypass (ramped; level-matched or bit-transparent per ``bypassMode``). Combined with the assignment bypass;
+    /// applies to every pair.
     public var bypass: Bool {
         get { queue.sync { userBypass } }
         set {
@@ -543,6 +561,8 @@ public final class CorrectionEngine: @unchecked Sendable {
         let st = renderer.statistics()
         s.limitedFrames = st.limitedFrames
         s.bypassed = renderer.isBypassed
+        s.bypassMode = renderer.bypassMode
+        s.bypassGainDB = renderer.bypassGainDB(channel: 0)
         s.activeProfileID = renderer.activeProfileID
         return s
     }
@@ -916,6 +936,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         if let r = laneRenderers[p] { return r }
         var cfg = configuration.renderer
         cfg.maxChannels = 2
+        cfg.bypassMode = renderer.bypassMode
         let r = EQRenderer(configuration: cfg, sampleRate: renderer.sampleRate)
         laneRenderers[p] = r
         return r

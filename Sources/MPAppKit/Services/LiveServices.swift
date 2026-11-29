@@ -51,6 +51,8 @@ public final class LiveCorrectionEngine: EngineControlling, @unchecked Sendable 
         }
     }
 
+    public func setLevelMatchedBypass(_ on: Bool) { engine.bypassMode = on ? .levelMatched : .bitTransparent }
+
     /// Installs the chains through MPEngine's `setInserts` (lock-free hand-off while running).
     public func installEffects(_ effects: OutputEffects?) {
         if let effects { effects.install(into: engine) } else { engine.setInserts(pre: nil, post: nil) }
@@ -98,6 +100,8 @@ extension EngineStatus {
                                  peakDBFS: s.phase == .running ? p.peakDBFS : nil)
             }
         }
+        levelMatchedBypass = s.bypassMode == .levelMatched
+        bypassGainDB = s.bypassGainDB
     }
 }
 

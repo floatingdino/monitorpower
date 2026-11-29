@@ -15,7 +15,7 @@ Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `Render
 
 | Type | Role |
 |---|---|
-| `EQRenderer` | Core Audio–independent DSP: per-channel biquad cascades (stereo-linked or per channel), preamp, crossfaded program swaps, bit-transparent bypass ramp, linked safety limiter + NaN/Inf guard. Zero added latency. |
+| `EQRenderer` | Core Audio–independent DSP: per-channel biquad cascades (stereo-linked or per channel), preamp, crossfaded program swaps, ramped bypass (level-matched by default, bit-transparent on request — T31), linked safety limiter + NaN/Inf guard. Zero added latency. |
 | `CorrectionEngine` | Owns the tap backend + aggregate + IOProc; output selection (`.followDefault` / `.device(uid:)`); rebuilds on device events; status/observability; permission watchdog; safety guards. |
 | `RenderInsert` | Dependency-free C-callback hook for a pre-EQ and a post-EQ insert (MPHost's plug-in chains). See "Inserts" below. |
 | `TapBackend` (internal) | `SystemTapBackend` wraps MPAudio's `SystemAudioTap` for every source: `SystemAudioTap.Options` with `includedPIDs` / `deviceUID` / `stream` (T20) describes global, device-scoped and include-list taps, and `start(bufferFrameSize:)` sets the IO buffer before `AudioDeviceStart`. (`DescribedTapBackend` and the duplicated HAL helpers were deleted in T22; preferred stereo channels and the hog-mode owner come from `AudioDevice.preferredStereoChannels` / `hogModeOwnerPID`.) |
@@ -38,7 +38,7 @@ let resolver = ProfileResolver(store: ProfileStore())
 resolver.attach(to: engine)      // per-device profile on every output change + on store edits
 try engine.start()               // throws .systemAudioPermissionMissing if TCC isn't granted
 for await s in engine.statusUpdates() { /* menu-bar UI */ }
-engine.bypass = true             // ramped, bit-transparent
+engine.bypass = true             // ramped, level-matched (engine.bypassMode = .bitTransparent for bit-exact)
 ```
 
 Safety guards (defaults): rendering to a non-`.virtual` device and any muting source both require
@@ -192,6 +192,33 @@ stereo pairs at once, each pair with its own profile.
   permission and someone at the outputs). Per-pair *measurement* in the wizard is not built; measure each pair with
   the wizard's output channel selection and assign the result to the pair.
 
+## Level-matched bypass (T31)
+
+A correction usually needs a negative preamp (headroom for boosts), so a bit-transparent bypass is louder than the
+corrected sound and every A/B favours "off". Bypass is therefore **level-matched by default**:
+
+* `EQRenderer.BypassMode`: `.levelMatched` (default; `Configuration.bypassMode`, `setBypassMode(_:)`) or
+  `.bitTransparent`. `CorrectionEngine.bypassMode` sets the main renderer and every pair lane; lanes created later
+  inherit it. `Status.bypassMode` / `Status.bypassGainDB` report it (main output, channel 0).
+* **Gain** = `EQRenderer.levelMatchDB(_:sampleRate:)` per program channel: mean magnitude (dB) of preamp + enabled
+  filters over 200 Hz–2 kHz on a 1/12-octave grid, computed on the control side when the program is compiled (and
+  stored in the program slot as a linear gain); falls back to the preamp alone when it can't be computed (non-finite,
+  or the band above Nyquist); clamped to ≤ 0 dB, so bypass never boosts. Flat or boost-only programs → 0 dB → matched
+  bypass is bit-transparent too. `bypassLevelDB` / `bypassGainDB(channel:)` expose it.
+* **Realtime**: the audio thread multiplies the dry path by a per-channel gain that ramps linearly towards the target
+  by `1/rampFrames` per frame (same 20 ms ramp as the bypass mix), so mode switches, program swaps and on/off while
+  bypassed never click; at a 0 dB target the dry path is not touched (bit-exact). Mode is a mailbox field (try-lock),
+  the per-channel gain is preallocated memory.
+* **Tests** (`T31LevelMatchedBypassTests`): pink noise through a −7 dB-preamp correction with moderate filters
+  (room-mode cut, mid dip/boost, presence dip, air shelf): on vs matched bypass 0.06 dB apart (bound 0.5 dB;
+  transparent bypass is 7 dB louder). Limit: a correction that spends the preamp on a big sub-bass boost (+6 dB at
+  55 Hz) leaves ~1.0 dB on full-band pink RMS, because the 200 Hz–2 kHz rule ignores bass by design (bounded at
+  1.5 dB in `testLargeBassBoostResidualIsBounded`); bit-transparent mode still
+  bit-exact (`testBypassIsBitTransparent` now sets the mode explicitly); the gain never steps by more than one ramp
+  increment per frame; toggle / mode switch / program swap while bypassed click-free (2nd-difference ≤ 1.1× steady);
+  per-pair lane through the IO cycle within 0.5 dB; mode propagation to lanes; 0 allocations while another thread
+  flips mode, bypass and programs.
+
 ## Latency budget (48 kHz)
 
 | Stage | Frames | Notes |
@@ -211,7 +238,7 @@ of the 10.67 ms period** (0.32 % while crossfading); debug build 1.25 ms (11.7 %
 * Transfer function vs `FilterCascade` (65 536-sample impulse, 1/12-oct 20 Hz–20 kHz, 3 profiles incl. 10 random
   peaks, HP/LP, disabled filters, per-channel overrides): max error **< 1e-6 dB** (budget 0.05 dB); also at 44.1 and
   96 kHz after a rate change. White noise vs MPCore `BiquadProcessor`: bit-identical.
-* Preamp exact (bit-equal to `x · 10^(dB/20)`), bypass bit-transparent (also for > 0 dBFS input), limiter output peak
+* Preamp exact (bit-equal to `x · 10^(dB/20)`), bypass bit-transparent in `.bitTransparent` mode (also for > 0 dBFS input), limiter output peak
   = threshold exactly (−0.3 dBFS) with +12 dB boost on full-scale input, bit-transparent below threshold.
 * Swap click metric (max |second difference| during the swap ÷ steady-state max, two tones 1 kHz + 97 Hz, large EQ
   change): crossfade **1.00×**, instant warm switch 2.2×, naive cold restart 4.9×; bypass ramp 1.00× vs 9.5× hard.

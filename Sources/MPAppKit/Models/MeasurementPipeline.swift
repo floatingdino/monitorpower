@@ -123,25 +123,44 @@ public struct VerificationOutcome: Sendable {
         public var pass: Bool
         /// False when the octave lies outside the verification measurement's usable range (T23): listed, not judged.
         public var assessed: Bool = true
+        /// T32: the region the fitter deliberately left alone that covers (most of) this octave. Such an octave
+        /// is listed as "left alone by design" with the region's reason and never fails; nil = judged.
+        public var leftAlone: FitRegion? = nil
+
+        /// True when the octave counts towards pass/fail.
+        public var isJudged: Bool { assessed && leftAlone == nil }
     }
     public var response: FrequencyResponse
     public var band: ClosedRange<Double>
     public var toleranceDB: Double
     public var bands: [Band]
+    /// Full-band figures (including regions left alone by design).
     public var rmsDB: Double
     public var maxAbsDB: Double
     public var maxAbsFrequency: Double
     /// RMS difference between the verified and the predicted response over `band`.
     public var predictionRMSDB: Double?
     public var quality: QualityVerdict
+    /// T32: regions the fitter left alone (from the fit), excluded from pass/fail.
+    public var regions: [FitRegion] = []
+    /// T32: error over the correctable band only (`band` minus `regions`).
+    public var correctable: ErrorStats? = nil
 
-    public var pass: Bool { bands.contains(where: \.assessed) && bands.filter(\.assessed).allSatisfy(\.pass) }
+    /// Pass when every judged octave (assessed, not left alone by design) is within tolerance.
+    public var pass: Bool { bands.contains(where: \.isJudged) && bands.filter(\.isJudged).allSatisfy(\.pass) }
     /// Octave centres outside the usable range (not judged).
     public var notAssessedBands: [Double] { bands.filter { !$0.assessed }.map(\.centerFrequency) }
+    /// Octave centres left alone by design (not judged).
+    public var leftAloneBands: [Double] { bands.filter { $0.assessed && $0.leftAlone != nil }.map(\.centerFrequency) }
     public var headline: String {
-        let skipped = notAssessedBands.isEmpty ? "" : " (\(notAssessedBands.count) octave(s) too noisy to assess)"
-        return pass ? "Pass — within ±\(Fmt.db(toleranceDB, decimals: 0, unit: "").replacingOccurrences(of: "+", with: "")) dB of the target in every assessed octave\(skipped)."
-             : "Fail — \(bands.filter { $0.assessed && !$0.pass }.count) octave band(s) deviate more than ±\(Fmt.db(toleranceDB, decimals: 0, unit: "").replacingOccurrences(of: "+", with: "")) dB\(skipped)."
+        var notes: [String] = []
+        if !leftAloneBands.isEmpty { notes.append("\(leftAloneBands.count) left alone by design") }
+        if !notAssessedBands.isEmpty { notes.append("\(notAssessedBands.count) too noisy to assess") }
+        let suffix = notes.isEmpty ? "" : " (" + notes.joined(separator: ", ") + ")"
+        let tol = Fmt.db(toleranceDB, decimals: 0, unit: "").replacingOccurrences(of: "+", with: "")
+        let word = regions.isEmpty ? "assessed" : "corrected"
+        return pass ? "Pass — within ±\(tol) dB of the target in every \(word) octave\(suffix)."
+             : "Fail — \(bands.filter { $0.isJudged && !$0.pass }.count) octave band(s) deviate more than ±\(tol) dB\(suffix)."
     }
 }
 
@@ -376,9 +395,12 @@ public enum WizardAnalysis {
     /// Compares a verification response with the target over `band` (1/6-octave smoothing, target
     /// level-aligned over 200 Hz–2 kHz ∩ band), per octave. With `usableRange` (the verification
     /// measurement's own, T23) only `band ∩ usableRange` is judged; octaves outside it are listed as not assessed.
+    ///
+    /// T32: `regions` (the fit's `FitResult.regions`) are excluded from pass/fail: octaves judged on their
+    /// correctable part only, and octaves less than a third correctable listed as "left alone by design".
     public static func verify(response: FrequencyResponse, target: TargetCurve, band requested: ClosedRange<Double>,
                               predicted: FrequencyResponse?, toleranceDB: Double, quality: QualityVerdict,
-                              usableRange: ClosedRange<Double>? = nil) -> VerificationOutcome {
+                              usableRange: ClosedRange<Double>? = nil, regions: [FitRegion] = []) -> VerificationOutcome {
         var band = requested
         if let u = usableRange {
             let lo = max(band.lowerBound, u.lowerBound), hi = min(band.upperBound, u.upperBound)
@@ -391,9 +413,16 @@ public enum WizardAnalysis {
         let offset = (smoothed.meanLevel(in: aLo...aHi) ?? 0) - (t.meanLevel(in: aLo...aHi) ?? 0)
         let aligned = t.offset(by: offset)
         let stats = ErrorStats.compute(response: smoothed, target: aligned, band: band)
-        var bands = stats.octaveBands.map {
-            VerificationOutcome.Band(centerFrequency: $0.centerFrequency, maxAbsDB: $0.maxAbsDB, rmsDB: $0.rmsDB,
-                                     pass: $0.maxAbsDB <= toleranceDB)
+        let correctable = ErrorStats.compute(response: smoothed, target: aligned, band: band, excluding: regions)
+        var bands = stats.octaveBands.map { o -> VerificationOutcome.Band in
+            if let c = correctable.octaveBands.first(where: { $0.centerFrequency == o.centerFrequency }) {
+                return .init(centerFrequency: c.centerFrequency, maxAbsDB: c.maxAbsDB, rmsDB: c.rmsDB, pass: c.maxAbsDB <= toleranceDB)
+            }
+            let lo = max(o.centerFrequency / 2.0.squareRoot(), band.lowerBound), hi = min(o.centerFrequency * 2.0.squareRoot(), band.upperBound)
+            guard let region = FitRegion.dominant(in: lo...hi, among: regions) else {
+                return .init(centerFrequency: o.centerFrequency, maxAbsDB: o.maxAbsDB, rmsDB: o.rmsDB, pass: o.maxAbsDB <= toleranceDB)
+            }
+            return .init(centerFrequency: o.centerFrequency, maxAbsDB: o.maxAbsDB, rmsDB: o.rmsDB, pass: true, leftAlone: region)
         }
         if band != requested {
             let judged = Set(bands.map(\.centerFrequency))
@@ -409,6 +438,6 @@ public enum WizardAnalysis {
         }
         return VerificationOutcome(response: response, band: band, toleranceDB: toleranceDB, bands: bands,
                                    rmsDB: stats.rmsDB, maxAbsDB: stats.maxAbsDB, maxAbsFrequency: stats.maxAbsFrequency,
-                                   predictionRMSDB: predRMS, quality: quality)
+                                   predictionRMSDB: predRMS, quality: quality, regions: regions, correctable: correctable)
     }
 }

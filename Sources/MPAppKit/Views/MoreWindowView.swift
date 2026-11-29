@@ -372,6 +372,7 @@ private struct SettingsTab: View {
                 Toggle("Open MonitorPower at login", isOn: Binding(get: { manager.launchAtLogin }, set: { manager.setLaunchAtLogin($0) }))
                 if let m = manager.loginItemMessage { Text(m).font(.caption).foregroundStyle(.secondary) }
             }
+            if let hotkeys = manager.app.hotkeys { HotkeySettingsView(model: hotkeys) }
             Section("Audio") {
                 InfoRow(label: "Output", value: s.output?.displayName ?? "—")
                 InfoRow(label: "Sample rate", value: s.sampleRate > 0 ? "\(Int(s.sampleRate)) Hz" : "—")

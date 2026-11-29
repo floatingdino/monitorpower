@@ -30,6 +30,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sidetoneConfirmations: [LoudspeakerPolicy.Confirmation] = []
     /// Processed microphone for other apps (needs the T18 driver).
     public var processedMic = ProcessedMicSettings()
+    /// The first-run setup assistant (T33) was shown once; it no longer opens by itself (menu: "Setup assistant…").
+    public var setupAssistantSeen = false
+    /// Global shortcuts (T36), keyed by `HotkeyAction.rawValue`. Empty until the user records one (no defaults).
+    public var hotkeys: [String: KeyCombo] = [:]
+    /// Bypass plays at the correction's loudness (T31; default). False = bit-transparent bypass.
+    public var levelMatchedBypass = true
 
     public init() {}
 
@@ -50,6 +56,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         sidetone.allowPhysicalOutput = false
         sidetoneConfirmations = (try? c.decodeIfPresent([LoudspeakerPolicy.Confirmation].self, forKey: .sidetoneConfirmations)) ?? []
         processedMic = (try? c.decodeIfPresent(ProcessedMicSettings.self, forKey: .processedMic)) ?? d.processedMic
+        setupAssistantSeen = (try? c.decodeIfPresent(Bool.self, forKey: .setupAssistantSeen)) ?? d.setupAssistantSeen
+        hotkeys = (try? c.decodeIfPresent([String: KeyCombo].self, forKey: .hotkeys)) ?? [:]
+        levelMatchedBypass = (try? c.decodeIfPresent(Bool.self, forKey: .levelMatchedBypass)) ?? d.levelMatchedBypass
     }
 }
 

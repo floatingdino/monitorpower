@@ -42,6 +42,7 @@ public struct ResponsePlotView: View {
         VStack(alignment: .leading, spacing: 4) {
             chart
             if showLegend { legend }
+            if showLegend && !model.regions.isEmpty { regionCaptions }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
@@ -59,6 +60,12 @@ public struct ResponsePlotView: View {
                 RectangleMark(xStart: .value("From", r.lowerBound), xEnd: .value("To", r.upperBound),
                               yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
                     .foregroundStyle(Color.green.opacity(0.08))
+            }
+            ForEach(model.regions) { region in
+                RectangleMark(xStart: .value("From", max(region.lowHz, PlotModel.frequencyDomain.lowerBound)),
+                              xEnd: .value("To", min(region.highHz, PlotModel.frequencyDomain.upperBound)),
+                              yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
+                    .foregroundStyle(Self.regionColor.opacity(0.16))
             }
             ForEach(model.traces) { trace in
                 ForEach(trace.points) { p in
@@ -113,6 +120,21 @@ public struct ResponsePlotView: View {
         }
     }
 
+    /// Shade of regions left alone by design (T32): neutral grey-blue, distinct from the green trusted tint.
+    static let regionColor = Color(red: 0.35, green: 0.40, blue: 0.55)
+
+    /// One line per region left alone, with the swatch used on the chart.
+    private var regionCaptions: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(model.regions) { r in
+                HStack(spacing: 4) {
+                    Rectangle().fill(Self.regionColor.opacity(0.35)).frame(width: 12, height: 8)
+                    Text("Left alone — \(r.caption)").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     /// The parts of the plotted 20 Hz–20 kHz span outside `trusted`.
     private func untrustedSpans(_ trusted: ClosedRange<Double>) -> [ClosedRange<Double>] {
         let d = PlotModel.frequencyDomain
@@ -126,6 +148,7 @@ public struct ResponsePlotView: View {
         let names = model.traces.map(\.label).joined(separator: ", ")
         var s = "Frequency response plot with \(names)."
         if let r = model.usableRange { s += " Trusted range \(Fmt.range(r))." }
+        for r in model.regions { s += " Left alone by design: \(r.caption)." }
         return s
     }
 }

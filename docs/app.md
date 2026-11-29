@@ -17,6 +17,7 @@ MonitorPowerApp (@main) ── AppLifecycleDelegate ── AppModel (main actor,
                                                     └─ effects sync: active profile's AU chains → engine
    windows:  MenuBarView · WizardView(MeasurementWizardModel) · HeadphoneLibraryView(HeadphoneLibraryModel)
              · MoreWindowView(ProfileManagerModel, EffectsModel) · MicCalibrationView(MicTransferCalibrationModel)
+             · SetupAssistantView(SetupAssistantModel)
 ```
 
 Every system dependency is behind a protocol in `Services/Protocols.swift`, bundled in `AppEnvironment`:
@@ -35,6 +36,7 @@ Every system dependency is behind a protocol in `Services/Protocols.swift`, bund
 | `HostServices.processedMic` | `PassthroughEngine` → Mic Feed | not installed, refuses | fake |
 | `HostServices.defaultInput` (`DefaultInputSwitching`) | sets `kAudioHardwarePropertyDefaultInputDevice` (explicit click only) | reads, never writes | in-memory fake |
 | `HostServices.inputMetering` | MPAudio `InputLevelMeter` (input-only IOProc) | refuses | fake meter |
+| `DeviceConditionProviding` (T33, passed to `makeSetupAssistant`, not in `AppEnvironment`) | `LiveDeviceConditions`: `AudioDevice.hogModeOwnerPID` + app name, read-only | same | `FakeConditions` / `PreviewHogConditions` |
 | `HostServices.inputFX` (`InputFXHosting`, T27) | `LiveInputFXHost`: one MPHost `InputFXSession` per input device | `InertInputFXHost` (refuses) | `InertInputFXHost(simulateRunning: true)` records applies |
 
 T13 (auto-switching) is the resolver attached to a follow-default engine: on every default-output or
@@ -69,10 +71,31 @@ on/off switch · status line · current output + data source · profile picker f
 scoped to the data source when the device has one, e.g. built-in "Headphones" vs "Internal Speakers") ·
 **Target: …** submenu for the active profile (T28: "Instant" = targets fitted before, ✓ = active; "Refit from the
 measurement" = the other targets for the profile's kind; disabled with "Can't refit (no measurement)" for imports) ·
-"Bypass (compare)" · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
+"Bypass (level-matched)" (T31; reads "Bypass (compare with uncorrected)" when matching is off) with a small
+"Match loudness when bypassed" switch (`AppSettings.levelMatchedBypass`, default on → `AppModel.setLevelMatchedBypass`
+→ `EngineControlling.setLevelMatchedBypass` → `CorrectionEngine.bypassMode`; while bypassed a caption says how many dB
+quieter bypass plays) · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
 RMS after correction and effects, read from the engine 10× a second while the menu is open) · limiter indicator,
 DSP load, added latency, "Effects" when plug-ins are in the path · **Hear yourself (sidetone)** toggle (with the
-headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · Measure… · Headphones… · More… · Quit.
+headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · Measure… · Headphones… · More… ·
+Setup assistant… · Quit.
+
+**Setup Assistant** window (T33, `WindowID.setupAssistant`, `SetupAssistantModel` + `Views/SetupAssistantView.swift`):
+What (speakers / headphones) → Microphone (with cal file / without / not yet; input picker when there is a mic) →
+Output → Next step. `SetupAssistantModel.Destination.route(subject:mic:)`: speakers + mic → **Measure** (the chosen
+output/input are written to `AppSettings.lastMeasurementOutputUID/InputUID`, so the wizard preselects them); headphones →
+**Headphones**; speakers without a mic → "no mic yet" page (recommended mic, correction stays off until you measure);
+headphones without a mic → the same page with the AutoEq path (opens Headphones). The readiness checklist
+(`readiness: [ReadinessItem]`, states ok / warning / problem / unknown / notNeeded, one-line fix, optional
+`RecoveryAction` → `x-apple.systempreferences:` pane) covers System Audio Recording (`.unknown` shown honestly in release
+builds), Microphone, output/input sample-rate match, the default output (hog mode via `DeviceConditionProviding`,
+aggregate/multi-output, MonitorPower Output, chosen ≠ default) and the mic calibration file for the chosen input. Live:
+`observeChanges()` (device stream) in the window's `.task`, refresh on app activation and "Check again". Read-only by
+construction: only `microphone()` / `systemAudioRecording()` are called (never `requestMicrophone()`), no engine start,
+no audio I/O. First run: `AppSettings.setupAssistantSeen` (false until the window appeared once; settings files from
+before T33 decode as not seen, so existing installs see it once). Auto-open: `opensSetupAssistantOnFirstLaunch` on the
+menu-bar label (`.task` → `openWindow`) with the menu view as fallback; **never verified on screen**. Skippable on every
+step.
 
 **Measure** window (wizard): Setup → Level → Measure → Result → Fit → Save → Verify.
 
@@ -106,7 +129,12 @@ headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · 
    trustworthy range" (default on → `FitConfig.fmin/fmax` clamped to `QualityReport.usableRange`, D3; left/right:
    the intersection of both). Left/right adds separate vs linked (`MPFit.StereoFit`), the mid-band (300 Hz–3 kHz)
    level match and per-channel preamps sharing one headroom figure. Shows predicted plot, RMS error before → after,
-   preamp, fitter warnings; name/kind/assignment.
+   preamp, fitter warnings; name/kind/assignment. T32 honest scoring: the RMS figures cover the **correctable band**
+   only (`FitResult.correctableBefore/After`: fit band minus `FitResult.regions`, the roll-off/edge-guard regions,
+   skipped nulls, no-correction zone and parts outside the band); the full-band figure stays as a secondary caption.
+   Regions are shaded on the plot (`PlotModel.withRegions`, outside-band ones excluded) with one caption line each,
+   and a plain change summary (`FitResult.summary`, `ChangeSummary.make(for:)`; per channel for separate L/R) is shown
+   and appended to the profile notes.
 6. *Save*: profile with measurement + target snapshots and the fit recipe (`Profile.fitRecipe`, T28: mode, the
    exact `FitConfig` incl. the usable-range clamp, preset, sample rate, usable range, which snapshots), the fitted
    target as the first cached target fit, assigned to the measured output (optionally only
@@ -116,7 +144,10 @@ headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · 
    DSP as the engine), renormalised to the checked level, i.e. |preamp| louder than the engine would play it
    (keeps SNR, D3); left/right verifies each speaker with its own filters. Pass = every assessed octave in the fit
    band within ±3 dB of the level-aligned target; octaves outside the verification sweep's own usable range are
-   "not assessed" (never fail); also shows RMS agreement with the prediction.
+   "not assessed" (never fail); also shows RMS agreement with the prediction. T32: the fit's regions are passed to
+   `WizardAnalysis.verify(…, regions:)`; octaves are judged on their correctable part, and octaves less than a third
+   correctable are "left alone by design" with the region's reason (`VerificationOutcome.Band.leftAlone`), never
+   "fail". The plot shades the regions; the correctable-band RMS/max is shown next to the full-band RMS.
 
 **Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from More → Microphones and from the wizard's
 mic-calibration row): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.
@@ -292,6 +323,49 @@ submenu switch the profile's target:
   (original target − filters) when only the target is known; otherwise why it can't refit (imported EQ files, hand-made
   profiles) — their cached fits (e.g. "AutoEq's own filters") still switch.
 
+## Keyboard shortcuts and Shortcuts actions (T36)
+
+**Global hotkeys.** `Support/GlobalHotkeys.swift`: `KeyCombo` (Carbon key code + Carbon modifier mask, Codable,
+`displayString` "⌃⌥⇧⌘M" from a fixed US-ANSI key-name table, `accessibilityLabel`, `validationProblem`: needs ⌘/⌥/⌃
+unless it is F1–F20), `HotkeyAction` (`toggleCorrection`, `toggleBypass`, `nextProfile`), the `HotkeyRegistering`
+seam and `CarbonHotkeyRegistrar` (`RegisterEventHotKey` + one `InstallEventHandler` on the application target: no
+Accessibility / Input Monitoring permission, no event tap; the key press is consumed). `Models/HotkeyModel.swift`
+owns the shortcuts: no defaults, persisted in `AppSettings.hotkeys` (`[rawValue: KeyCombo]`), `assign` returns
+`.assigned` / `.invalid` / `.conflict(otherAction)` / `.unavailable` (another app owns it; nothing saved, previous
+combo re-registered), saved combos that fail at launch show a problem but are kept, `suspend()`/`resume()` while the
+recorder listens. The delegate creates it with the Carbon registrar (`AppModel.hotkeys`, nil in tests) and calls
+`start()`; More → Settings → **Keyboard shortcuts** (`Views/HotkeySettingsView.swift`) records with a *local*
+`NSEvent` monitor (Esc cancels, ⌫ clears).
+
+**Shared control surface.** `Models/AppControlActions.swift` (extension on `AppModel`): `setCorrection(_:)`,
+`toggleCorrection()`, `toggleBypassFromControl()`, `selectProfileForCurrentOutput(id:)`, `nextProfile(after:)` /
+`selectNextProfile()` (wraps through `profiles` order; first when none), `perform(_ HotkeyAction)`. Errors are
+`AppControlError`. Neither path ever triggers the first-run explanation's permission prompt: before correction was
+turned on once, the hotkey queues the explanation (shown when the menu opens) and the intent fails with
+`.needsFirstRun`. Bypass requires running correction.
+
+**App Intents.** `Intents/MonitorPowerIntents.swift`: `ToggleCorrectionIntent`, `SetCorrectionIntent(enabled:)`,
+`ToggleBypassIntent`, `SetProfileIntent(profile:)` (assigns to the current output, like the menu picker),
+`GetCurrentProfileIntent` (returns `ProfileEntity?`), `ProfileEntity` + `ProfileEntityQuery` (`EntityStringQuery`
+over `AppModel.profiles`: by id keeping order, case/diacritic-insensitive name match, suggestions = all) and
+`MPAppKitIntentsPackage`; the app target declares `MonitorPowerAppIntentsPackage` including it. Intents run in the
+app process; `Intents/IntentAppBridge.swift` hands them the model: the delegate registers it at init and marks it
+ready after `launch()`; an intent waits up to 10 s (`.appNotReady`). **When the app isn't running**, macOS launches
+it (background, it is an `LSUIElement` agent) to perform the intent, so the normal launch runs first (including
+restoring the engine choice). No intent sets `openAppWhenRun`.
+
+**Metadata.** SwiftPM has no App Intents step. `scripts/bundle.sh` (when `xcrun --find appintentsmetadataprocessor`
+succeeds) builds with `-emit-const-values` + `-const-gather-protocols-file` (Xcode 26's protocol list), then runs the
+processor twice like Xcode does for a static package: MPAppKit → `extract.actionsdata`, then MonitorPowerApp with
+`--static-metadata-file-list` → `Contents/Resources/Metadata.appintents` (before signing). Missing tool or const values
+→ warning, bundle continues without metadata. Checked by hand against scratch builds (debug and release): the output
+lists the 5 actions, `ProfileEntity` and `ProfileEntityQuery`, and the release binary keeps the intent types.
+
+**Unverified:** hotkeys firing in the running app (Carbon registration was never exercised; tests use a fake
+registrar), the recorder UI, the intents appearing in or running from Shortcuts (needs `bundle.sh` + signing and a
+look at Shortcuts.app; if they don't appear, re-login so the metadata is re-indexed), whether the runtime accepts
+intent types defined in the statically linked MPAppKit module, launch-on-demand by an intent.
+
 ## Offscreen previews
 
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
@@ -305,7 +379,9 @@ with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-moni
 `more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored
 measurement, Harman one click away), `more-microphones.png`, and the mic-calibration flow (T26):
 `miccal-1-method`, `miccal-2-setup`, `miccal-3-level`, `miccal-4-swap`, `miccal-4b-level-new-mic`, `miccal-5-result`,
-`miccal-6-save`, `miccal-sidebyside-setup.png` (substitution with an invented 30 Hz–16 kHz reference file, so both ends are
+`miccal-6-save`, `miccal-sidebyside-setup.png`, the setup assistant (T33: `setup-1-subject`, `setup-2-microphone`,
+`setup-3-output`, `setup-4-measure`, `setup-4-nomic-speakers` (with an invented app hogging the interface),
+`setup-4-headphones-dark.png`) (substitution with an invented 30 Hz–16 kHz reference file, so both ends are
 shaded; the deterministic preview room makes the "new" mic measure like the reference, so the curve is that file's
 shape). `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
 rendering shows controls in their inactive-window look (grey switches/accents).
@@ -349,6 +425,9 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 
 ## Known gaps
 
+- Setup assistant (T33): tested with fakes (routing, checklist states, first-run flag, no prompts/playback/engine) and
+  seen only as offscreen renders. Whether the first-launch auto-open fires from the menu-bar label is unverified (the
+  menu view is the fallback trigger). Multi-output devices are recognised by aggregate transport + name only.
 - **Nothing visual was seen**: the views compile and the view models are tested, but no window or the
   menu was looked at (no UI automation allowed). Layout, colours and dark mode are unverified.
 - The live engine path (tap → EQ → output, muting, switching, permission prompt inside the .app) is

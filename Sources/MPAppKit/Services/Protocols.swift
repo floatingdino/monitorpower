@@ -152,6 +152,9 @@ public struct EngineStatus: Equatable, Sendable {
     public var effectsLatencyFrames: Int
     /// Additional stereo pairs with a setting (T25).
     public var pairs: [EnginePairStatus] = []
+    /// Bypass is level-matched (T31) and the gain it applies to the main output (dB, ≤ 0; 0 when bit-transparent).
+    public var levelMatchedBypass = true
+    public var bypassGainDB: Double = 0
 
     public init(phase: EnginePhase = .stopped, output: OutputIdentity? = nil, sampleRate: Double = 0,
                 activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0, callbackLoad: Double = 0,
@@ -205,10 +208,13 @@ public protocol EngineControlling: AnyObject, Sendable {
     func statusUpdates() -> AsyncStream<EngineStatus>
     /// Runs `effects`' pre-/post-EQ plug-in chains in the output path (nil = none). Default: ignored.
     func installEffects(_ effects: OutputEffects?)
+    /// Level-matched (true, default) or bit-transparent bypass (T31), for the main output and every pair. Default: ignored.
+    func setLevelMatchedBypass(_ on: Bool)
 }
 
 extension EngineControlling {
     public func installEffects(_ effects: OutputEffects?) {}
+    public func setLevelMatchedBypass(_ on: Bool) {}
 }
 
 // MARK: - Measurement I/O

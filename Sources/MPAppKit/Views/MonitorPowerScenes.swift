@@ -13,6 +13,7 @@ public struct MonitorPowerScenes: Scene {
         } label: {
             Image(systemName: menuBarSymbol)
                 .accessibilityLabel("MonitorPower")
+                .opensSetupAssistantOnFirstLaunch(model)   // T33
         }
         .menuBarExtraStyle(.window)
 
@@ -33,6 +34,11 @@ public struct MonitorPowerScenes: Scene {
 
         Window("Calibrate a Microphone", id: WindowID.micCalibration) {
             MicCalibrationWindowRoot(app: model)
+        }
+        .windowResizability(.contentMinSize)
+
+        Window("Setup Assistant", id: WindowID.setupAssistant) {
+            SetupAssistantWindowRoot(app: model)
         }
         .windowResizability(.contentMinSize)
     }
@@ -114,6 +120,8 @@ public final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
     public override init() {
         model = AppModel(environment: .live())
         super.init()
+        // T36: App Intents may be performed as soon as the process runs; they wait for `markReady()`.
+        IntentAppBridge.register(model)
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -133,10 +141,18 @@ public final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
             src.resume()
             signalSources.append(src)
         }
-        Task { await model.launch() }
+        // T36: global shortcuts (Carbon hot keys, no permission). Nothing is registered until the user records one.
+        let hotkeys = HotkeyModel(app: model, registrar: CarbonHotkeyRegistrar())
+        model.hotkeys = hotkeys
+        hotkeys.start()
+        Task {
+            await model.launch()
+            IntentAppBridge.markReady()
+        }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        model.hotkeys?.stop()
         model.shutdown()
     }
 

@@ -96,12 +96,12 @@ Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T31 | todo | T12 | `Sources/MPEngine`, `Sources/MPAppKit` | Loudness-matched bypass (default on; setting for bit-transparent), optional blind A/B. |
-| T32 | todo | T21 | `Sources/MPFit`, `Sources/MPAppKit`, `Sources/mpcal` | Honest scoring: fit RMS and verify assess only the correctable band; protected/skipped regions shaded and explained; plain change summary. |
-| T33 | todo | T14,T24 | `Sources/MPAppKit` | First-run setup assistant + readiness checklist. Skippable, silent, never prompts by itself. |
+| T31 | done (offline; 0.5 dB match holds for moderate filters, ~1 dB with heavy sub-bass boost; blind A/B skipped; not heard on real outputs) | T12 | `Sources/MPEngine`, `Sources/MPAppKit` | Loudness-matched bypass (default on; setting for bit-transparent), optional blind A/B. |
+| T32 | done (simulated data; preview room still fails 62.5 Hz and 125 Hz as real leftovers) | T21 | `Sources/MPFit`, `Sources/MPAppKit`, `Sources/mpcal` | Honest scoring: fit RMS and verify assess only the correctable band; protected/skipped regions shaded and explained; plain change summary. |
+| T33 | done (offscreen renders only; first-launch auto-open unverified on screen) | T14,T24 | `Sources/MPAppKit` | First-run setup assistant + readiness checklist. Skippable, silent, never prompts by itself. |
 | T34 | todo | T14 | `Sources/MPAppKit`, `Sources/MPMeasure` | Guided multi-position measurement: position map, live overlays, consistency check, redo/drop, centre-only mode; keep per-position responses. |
 | T35 | todo | T12,T09 | `Sources/MPProfile`, `Sources/MPEngine`, `Sources/MPAppKit` | Preference trims: per-profile bass/treble shelves after the fitted EQ, live, no refit. |
-| T36 | todo | T14 | `Sources/MPAppKit`, `Sources/MonitorPowerApp` | Global hotkeys (Carbon, no Accessibility permission) + App Intents. |
+| T36 | done (offline; hotkeys firing and intents appearing in Shortcuts unverified until next signed bundle) | T14 | `Sources/MPAppKit`, `Sources/MonitorPowerApp` | Global hotkeys (Carbon, no Accessibility permission) + App Intents. |
 | T37 | todo | T28 | `Sources/MPProfile`, `Sources/MPAppKit` | Measurement history per output, overlay any two, drift warning. |
 | T38 | todo | T19,T08 | `Sources/MPMeasure`, `Sources/MPSim`, `Sources/MPAppKit` | Moving-mic (pink-noise RTA average) measurement. |
 | T39 | desk spike done — docs/iphone-mic-spike.md: needs the user's 15-min iPhone test; leaning no-go as default path; no wizard work until it passes | T26 | `docs/iphone-mic-spike.md` | iPhone-as-mic spike: go/no-go report. |

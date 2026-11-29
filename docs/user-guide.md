@@ -11,7 +11,8 @@ Illustrations: `dist/previews/` contains offscreen renders of each window made w
 `menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
 `wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
-`menu-sidetone-confirm.png`, `more-effects-dark.png`). That directory is git-ignored. Regenerate it with
+`menu-sidetone-confirm.png`, `more-effects-dark.png`, the setup assistant `setup-1-subject.png` …
+`setup-4-headphones-dark.png`). That directory is git-ignored. Regenerate it with
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
 Offscreen renders show controls in their inactive-window (grey) look.
 
@@ -32,12 +33,47 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
 - A small plot (measured / target / predicted, or the EQ curve), the output level meter, a limiter indicator, DSP
   load, added latency, and "Effects" when plug-ins are in the path.
 - **Hear yourself (sidetone)** toggle ([Sidetone](#sidetone)).
-- **Measure…**, **Headphones…**, **More…**, **Quit**.
+- **Measure…**, **Headphones…**, **More…**, **Setup assistant…**, **Quit**.
 
 What happens when correction is on: all other apps' audio is captured by a process tap. The originals are muted only
 while MonitorPower is reading the tap. The audio is run through the assigned profile's EQ and played on the current
 default output. Quitting, switching off, or a crash all return you to normal, uncorrected playback. MonitorPower never
 changes your default devices, volumes or sample rates.
+
+---
+
+## Setup assistant (first launch)
+
+On the first launch a **Setup Assistant** window opens by itself, once. Reopen it any time from the menu
+(**Setup assistant…**). **Skip setup** on every step closes it. It asks three questions:
+
+1. **What do you want to correct?** Speakers or headphones.
+2. **Do you have a measurement microphone?** Yes with its calibration file, yes without one, or not yet. With a mic,
+   pick the input it is connected to.
+3. **Which output** your speakers or headphones are on.
+
+Then it shows the next step:
+
+- Speakers with a mic: **Open Measure** opens the Measure wizard with that output and input already chosen.
+- Headphones: **Open Headphones** opens the AutoEq library. Headphones never need a mic.
+- Speakers without a mic: a short note on what mic to get. Correction stays off (changes nothing you can hear) until
+  you have measured.
+
+Below it, a **readiness checklist** that updates while the window is open (device changes, and when you come back
+from System Settings; **Check again** re-reads it). Each item that needs attention has a one-line fix:
+
+- **System Audio Recording**: allowed / not allowed / not asked yet. Release builds can't read this permission (macOS
+  has no public way), so it shows "Can't be checked" rather than guessing. **Open Privacy Settings** opens the pane.
+- **Microphone** (only when measuring): **Open Microphone Settings** when it is denied. Not asked yet is fine: macOS
+  asks when you click "Play test signal".
+- **Sample rates**: the output and the mic's input at the same rate (set them in Audio MIDI Setup).
+- **Output**: a problem when another app holds the default output exclusively (hog mode) or it is MonitorPower's own
+  virtual output; a warning when it is an aggregate or multi-output device, or not the output you chose (correction
+  follows the default output).
+- **Mic calibration file** (only when measuring): whether a file is loaded for the chosen input.
+
+The assistant only reads state. It never asks for a permission, never plays sound and never starts the correction.
+Like the rest of the app, it has only been seen as offscreen renders.
 
 ---
 
@@ -126,6 +162,13 @@ default 10), **Boost** (cuts only, +3, +6, or for headphones +12 dB; room defaul
 trustworthy range** (default on; turning it off fits noise). The step shows the predicted curve, the RMS error before
 → after, the preamp, and fitter warnings.
 
+Some parts of the response are **left alone by design**: below the speaker's natural bass roll-off (boosting it only
+costs headroom), narrow room nulls (EQ can't fill them; moving the speaker or the listening position can), and
+anything outside the trustworthy range. They are shaded on the plot with a one-line reason each, and the error figures
+count only the band the correction is allowed to change (the full-band figure is shown in small print). A plain summary
+says what changed, e.g. "Bass peak at 70 Hz tamed by 4 dB; dip at 120 Hz left alone (room null — try moving the
+speaker)."
+
 In left/right mode (`wizard-lr-5-fit.png`) there is also **Left/right**: *Separate correction per speaker* or *Average
 both, one linked correction*. The band is clamped to both speakers' trustworthy range. The step shows each channel's
 error and preamp, and the level match: the mean left − right level over 300 Hz–3 kHz as measured, and how much the
@@ -164,7 +207,9 @@ immediately.
 
 Plays the same sweep and applies the fitted filters **offline** (the same biquad code as the engine), compensating for
 the preamp. **Pass** means every assessed octave in the fit band is within ±3 dB of the level-aligned target. Octaves
-outside the verification sweep's own trustworthy range are listed as **not assessed** and never fail. In left/right
+outside the verification sweep's own trustworthy range are listed as **not assessed** and never fail. Octaves that lie
+(mostly) in a region the fit left alone by design (see Fit) are listed as **left alone by design** with the reason, and
+never fail either. In left/right
 mode each speaker is verified with its own correction. It also shows how
 well the result agrees with the prediction. This is not yet a measurement through the live system tap (task T16 is not
 built). For that, see the manual procedure in the [first-run checklist](first-run-checklist.md#verify-step).
@@ -498,6 +543,24 @@ effects. Other apps then record "MonitorPower Mic" with your processing applied.
 
 The driver is built and tested offline only. It has never been installed on this Mac, so everything here is
 unverified.
+
+---
+
+## Keyboard shortcuts and the Shortcuts app
+
+**Keyboard shortcuts** work in any app: More → Settings → **Keyboard shortcuts**. There are three: **Correction
+on/off**, **Bypass (A/B)** (hear the uncorrected sound while correction runs) and **Next profile** (steps the current
+output through your profiles). None is set until you choose one. Click a field and press the keys: use ⌘, ⌥ or ⌃ with
+a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the three, or by another
+app, is refused with a note. No special permission is needed.
+
+**Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on/off), *Toggle Bypass*, *Set Profile* (for the
+current output) and *Get Current Profile*. Use them in shortcuts, Focus automations or from Spotlight. If MonitorPower
+isn't running, macOS starts it in the background first. The first time, turn correction on from the menu yourself
+(macOS asks for System Audio Recording); until then the actions say so instead of starting it.
+
+Both are new and not yet tried in the real app: if the actions don't show up in Shortcuts, rebuild the app with
+Xcode installed (the bundle script needs Xcode's App Intents tool) and log out and in again.
 
 ---
 

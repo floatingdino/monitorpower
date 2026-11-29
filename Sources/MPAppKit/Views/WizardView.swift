@@ -470,19 +470,22 @@ private struct FitStep: View {
                 if let plot = wizard.fitPlot { ResponsePlotView(model: plot).frame(height: 240) }
                 if let st = wizard.stereoFit {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                        GridRow { Text("").bold(); Text("Error before").bold(); Text("after").bold(); Text("Preamp").bold(); Text("Filters").bold() }
+                        GridRow { Text("").bold(); Text("Error before").bold(); Text("after").bold(); Text("Full band").bold(); Text("Preamp").bold(); Text("Filters").bold() }
                         ForEach(st.mode == .linked ? [("Both", st.left, st.leftPreampDB)] : [("Left", st.left, st.leftPreampDB), ("Right", st.right, st.rightPreampDB)],
                                 id: \.0) { row in
                             GridRow {
                                 Text(row.0)
-                                Text(Fmt.db(row.1.before.rmsDB, decimals: 2, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
-                                Text(Fmt.db(row.1.after.rmsDB, decimals: 2, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
+                                Text(FitStep.rms(row.1.correctableBeforeStats.rmsDB)).monospacedDigit()
+                                Text(FitStep.rms(row.1.correctableAfterStats.rmsDB)).monospacedDigit()
+                                Text("\(FitStep.rms(row.1.before.rmsDB, unit: "")) → \(FitStep.rms(row.1.after.rmsDB))").monospacedDigit().foregroundStyle(.secondary)
                                 Text(Fmt.db(row.2)).monospacedDigit()
                                 Text("\(row.1.filters.count)")
                             }
                         }
                     }
                     .font(.caption)
+                    Text(FitStep.scoringNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    ForEach(wizard.changeSummaries, id: \.self) { NoticeText(text: $0, systemImage: "text.bubble") }
                     if st.mode == .linked {
                         Text("Right preamp \(Fmt.db(st.rightPreampDB)) (same filters).").font(.caption).foregroundStyle(.secondary)
                     }
@@ -490,11 +493,13 @@ private struct FitStep: View {
                     ForEach(st.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
                 } else {
                     HStack(spacing: 24) {
-                        InfoRow(label: "Error before", value: Fmt.db(fit.before.rmsDB, decimals: 2, unit: " dB RMS").replacingOccurrences(of: "+", with: ""))
-                        InfoRow(label: "after", value: Fmt.db(fit.after.rmsDB, decimals: 2, unit: " dB RMS").replacingOccurrences(of: "+", with: ""))
+                        InfoRow(label: "Error before", value: FitStep.rms(fit.correctableBeforeStats.rmsDB, unit: " dB RMS"))
+                        InfoRow(label: "after", value: FitStep.rms(fit.correctableAfterStats.rmsDB, unit: " dB RMS"))
                         InfoRow(label: "Preamp", value: Fmt.db(fit.preampDB))
                     }
-                    Text("\(fit.filters.count) filters").font(.caption).foregroundStyle(.secondary)
+                    Text("\(fit.filters.count) filters · \(FitStep.scoringNote) Full band including those: \(FitStep.rms(fit.before.rmsDB, unit: "")) → \(FitStep.rms(fit.after.rmsDB)) RMS.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    ForEach(wizard.changeSummaries, id: \.self) { NoticeText(text: $0, systemImage: "text.bubble") }
                     ForEach(fit.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
                 }
                 Form {
@@ -513,6 +518,16 @@ private struct FitStep: View {
             }
         }
     }
+}
+
+extension FitStep {
+    /// "5.02 dB" (no sign).
+    static func rms(_ v: Double, unit: String = " dB") -> String {
+        Fmt.db(v, decimals: 2, unit: unit).replacingOccurrences(of: "+", with: "")
+    }
+
+    /// How the error figures are scored (T32).
+    static let scoringNote = "Error is scored over the correctable band only; shaded regions are left alone by design."
 }
 
 private struct SaveStep: View {
@@ -556,17 +571,24 @@ private struct VerifyStep: View {
             ForEach(v.bands, id: \.centerFrequency) { b in
                 GridRow {
                     Text(Fmt.hz(b.centerFrequency))
-                    if b.assessed {
-                        Text(Fmt.db(b.maxAbsDB, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
-                        Image(systemName: b.pass ? "checkmark" : "xmark").foregroundStyle(b.pass ? .green : .red)
-                    } else {
+                    if !b.assessed {
                         Text("not assessed").foregroundStyle(.secondary)
                         Text("too noisy").foregroundStyle(.secondary)
+                    } else if let region = b.leftAlone {
+                        Text("left alone by design").foregroundStyle(.secondary)
+                        Text(region.shortReason).foregroundStyle(.secondary)
+                    } else {
+                        Text(Fmt.db(b.maxAbsDB, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
+                        Image(systemName: b.pass ? "checkmark" : "xmark").foregroundStyle(b.pass ? .green : .red)
                     }
                 }
             }
         }
         .font(.caption)
+        if let c = v.correctable, !v.regions.isEmpty {
+            Text("Correctable band: \(Fmt.db(c.rmsDB, decimals: 1, unit: " dB").replacingOccurrences(of: "+", with: "")) RMS, max \(Fmt.db(c.maxAbsDB, decimals: 1, unit: " dB").replacingOccurrences(of: "+", with: "")) (full band \(Fmt.db(v.rmsDB, decimals: 1, unit: " dB").replacingOccurrences(of: "+", with: "")) RMS).")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         if let p = v.predictionRMSDB {
             NoticeText(text: "Matches the prediction within \(Fmt.db(p, decimals: 1, unit: " dB")) RMS.".replacingOccurrences(of: "+", with: ""))
         }

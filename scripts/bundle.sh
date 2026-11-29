@@ -8,6 +8,9 @@
 # - Hardened runtime is on, with only the audio-input entitlement (the app needs no others).
 # - MPCurves' SwiftPM resource bundle is copied to Contents/Resources (code signing forbids it at the
 #   .app root, where the generated accessor looks; MPCurvesResources finds it in Contents/Resources).
+# - App Intents (T36): SwiftPM has no App Intents metadata step, so the build asks the compiler for
+#   `.swiftconstvalues` and Xcode's `appintentsmetadataprocessor` writes Contents/Resources/Metadata.appintents
+#   (what makes the Shortcuts actions appear). Without Xcode the step warns and the app is built without it.
 # - Check the result with scripts/verify-bundle.sh [--launch].
 # - Version: CFBundleShortVersionString = latest git tag (or 0.1.0), CFBundleVersion = commit count,
 #   plus the short commit hash in MPGitCommit.
@@ -26,7 +29,7 @@ while [[ $# -gt 0 ]]; do
         --sign) IDENTITY="${2:?--sign needs an identity}"; shift 2 ;;
         --scratch-path) SCRATCH="${2:?}"; shift 2 ;;
         --no-build) BUILD=0; shift ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 64 ;;
     esac
 done
@@ -36,8 +39,17 @@ BUNDLE_ID=com.monitorpower.app
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 
+# App Intents metadata needs compile-time constant values from the compiler (same protocol list Xcode uses).
+INTENTS_TOOL="$(xcrun --find appintentsmetadataprocessor 2>/dev/null || true)"
+INTENTS_FLAGS=()
+if [[ -n "$INTENTS_TOOL" ]]; then
+    INTENTS_PROTOCOLS="$SCRATCH/appintents-const-protocols.json"
+    mkdir -p "$SCRATCH"
+    echo '["AppIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider","_IntentValueRepresentable","_AssistantIntentsProvider","_GenerativeFunctionExtractable","IntentValueQuery","Resolver"]' > "$INTENTS_PROTOCOLS"
+    INTENTS_FLAGS=(-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file -Xswiftc -Xfrontend -Xswiftc "$INTENTS_PROTOCOLS")
+fi
 if [[ $BUILD == 1 ]]; then
-    swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product MonitorPowerApp
+    swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product MonitorPowerApp ${INTENTS_FLAGS[@]+"${INTENTS_FLAGS[@]}"}
 fi
 BIN_DIR="$(swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --show-bin-path)"
 EXE="$BIN_DIR/MonitorPowerApp"
@@ -61,6 +73,43 @@ for b in "$BIN_DIR"/*.bundle; do
 done
 shopt -u nullglob
 [[ -d "$APP/Contents/Resources/MonitorPower_MPCurves.bundle" ]] || { echo "MPCurves resource bundle missing" >&2; exit 1; }
+
+# App Intents metadata (T36). Two passes, as Xcode does for a statically linked package: MPAppKit (where the
+# intents live) first, then the app module, which merges MPAppKit's actions via --static-metadata-file-list.
+# Never fatal: a missing tool or missing const values only means the Shortcuts actions won't show up.
+intents_metadata() {
+    [[ -n "$INTENTS_TOOL" ]] || { echo "warning: appintentsmetadataprocessor not found (needs Xcode); Shortcuts actions will not appear" >&2; return 0; }
+    local work="$SCRATCH/appintents-$CONFIG" sdk xcv arch triple toolchain
+    sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)" || return 1
+    xcv="$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3}')"
+    [[ -n "$xcv" ]] || return 1
+    toolchain="$(cd "$(dirname "$INTENTS_TOOL")/../.." && pwd)"
+    arch="$(uname -m)"; triple="$arch-apple-macos14.4"
+    rm -rf "$work"; mkdir -p "$work/kit" "$work/app"
+    local mod
+    for mod in MPAppKit MonitorPowerApp; do
+        find "$ROOT/Sources/$mod" -name '*.swift' | sort > "$work/$mod.sources"
+        find "$BIN_DIR/$mod.build" -name '*.swiftconstvalues' 2>/dev/null | sort > "$work/$mod.constvals"
+        [[ -s "$work/$mod.constvals" ]] || { echo "warning: no .swiftconstvalues for $mod (built without them? rebuild without --no-build)" >&2; return 1; }
+    done
+    local common=(--toolchain-dir "$toolchain" --sdk-root "$sdk" --xcode-version "$xcv" --platform-family macOS
+                  --deployment-target 14.4 --bundle-identifier "$BUNDLE_ID" --target-triple "$triple" --binary-file "$EXE"
+                  --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization --force)
+    "$INTENTS_TOOL" --output "$work/kit" --module-name MPAppKit --source-file-list "$work/MPAppKit.sources" \
+        --swift-const-vals-list "$work/MPAppKit.constvals" "${common[@]}" >"$work/kit.log" 2>&1 || { cat "$work/kit.log" >&2; return 1; }
+    [[ -f "$work/kit/Metadata.appintents/extract.actionsdata" ]] || { cat "$work/kit.log" >&2; return 1; }
+    echo "$work/kit/Metadata.appintents/extract.actionsdata" > "$work/static.list"
+    "$INTENTS_TOOL" --output "$APP/Contents/Resources" --module-name MonitorPowerApp --source-file-list "$work/MonitorPowerApp.sources" \
+        --swift-const-vals-list "$work/MonitorPowerApp.constvals" --static-metadata-file-list "$work/static.list" \
+        "${common[@]}" >"$work/app.log" 2>&1 || { cat "$work/app.log" >&2; return 1; }
+    grep -q '"ToggleCorrectionIntent"' "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" 2>/dev/null \
+        || { cat "$work/app.log" >&2; return 1; }
+    echo "App Intents metadata: $APP/Contents/Resources/Metadata.appintents"
+}
+if ! intents_metadata; then
+    echo "warning: App Intents metadata step failed; continuing without it (Shortcuts actions will not appear)" >&2
+    rm -rf "$APP/Contents/Resources/Metadata.appintents"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

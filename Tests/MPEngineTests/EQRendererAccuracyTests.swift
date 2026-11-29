@@ -68,6 +68,7 @@ final class EQRendererAccuracyTests: XCTestCase {
 
     func testBypassIsBitTransparent() throws {
         let r = try renderer(StereoEQ(linked: TestProfiles.speakers))
+        r.setBypassMode(.bitTransparent)   // T31: the default is level-matched
         r.setBypass(true)
         var rng = Noise(seed: 7)
         var warm = [rng.block(4_800, amplitude: 0.5), rng.block(4_800, amplitude: 0.5)]

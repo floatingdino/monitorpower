@@ -278,6 +278,16 @@ The correction band is **clamped to the measurement's usable range** (from its q
 this narrows `--fmin/--fmax`. The output shows the filters, the preamp (set so a full-scale sweep doesn't clip), the
 error before → after, and warnings (e.g. "narrow dip at … not boosted (likely a null)").
 
+**Honest scoring (T32).** The fitter deliberately leaves some regions alone: the speaker's roll-off (and the edge guard
+where nothing was measured beyond the band), narrow room nulls, a no-correction zone above the transition, and the parts
+of 20 Hz–20 kHz outside the correction band. The text output lists them under "Left alone by design" with a one-line
+reason, prints the error over the **correctable band** (band minus those regions) before the existing full-band
+"Error vs target" line, and ends with a plain summary, e.g. "Bass peak at 70 Hz tamed by 4 dB; dip at 120 Hz left alone
+(room null — try moving the speaker)". JSON adds `regions` (`reason`: `rolloff-low`, `rolloff-high`, `edge-guard-low`,
+`edge-guard-high`, `null`, `outside-band-low`, `outside-band-high`, `above-transition`; `lowHz`, `highHz`,
+`frequencyHz`, `depthDB`, `explanation`), `correctableBefore`/`correctableAfter` (same shape as `before`/`after`) and
+`summary` (`text`, `items`); left/right channels in `stereo` carry the same fields. Existing fields are unchanged.
+
 **Left/right.** The band is clamped to the intersection of both usable ranges. Each channel is fitted on its own
 (or, with `--link`, one fit of the average). The output reports the mean left − right level over the level-match band
 as measured and after correction; the louder channel is trimmed by that difference (unless `--no-level-match`). The
@@ -296,6 +306,7 @@ Check a (corrected) measurement against a target, per octave band. Offline.
 mpcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--band <lo:hi>] [--tolerance <dB>]
              [--rms-tolerance <dB>] [--smoothing <N|variable|none>] [--align <lo:hi>] [--profile <profile>]
              [--channel left|right] [--compensate-preamp <profile>] [--ignore-usable-range]
+             [--regions auto|none|room|headphone|generic]
 ```
 
 | Option | Default | Meaning |
@@ -310,6 +321,7 @@ mpcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--
 | `--channel left\|right` | left | Which profile channel to apply. |
 | `--compensate-preamp <profile>` | — | The measurement was taken with this profile live: add back its preamp before checking levels (reported as `targetOffsetDB`). Does **not** apply the filters (that's `--profile`). |
 | `--ignore-usable-range` | off | Judge the whole requested band, even where the quality report says the SNR is too low (a warning is printed). |
+| `--regions <source>` | auto | Regions left alone by design, not judged (T32). `auto`: from the fit of `--profile`'s (else `--compensate-preamp`'s) stored measurement and fit recipe; nothing when there is no such profile. `room`/`headphone`/`generic`: detected on the given measurement with that preset. `none`: judge every octave. |
 
 Like `fit`, `verify` **clamps the checked band to the measurement's usable range** by default and prints a note when
 that narrows it. Octave bands outside it are shown as `not assessed (outside usable range)` (JSON: `status:
@@ -317,6 +329,13 @@ that narrows it. Octave bands outside it are shown as `not assessed (outside usa
 If the band and the usable range don't overlap, it exits 1. Exit status 4 when any assessed band fails. Since the room
 preset deliberately makes only gentle cuts above 300 Hz, a ±3 dB check of a room fit above the transition can still
 fail by design. Pass `--band` (e.g. `--band 70:300`) to check what the fit was meant to achieve.
+
+With regions (T32), octaves are judged on their correctable part only; octaves less than a third correctable are shown
+as `left alone by design (<reason>)` and never fail (JSON: `status: "left-alone"`, `leftAlone: true`,
+`leftAloneReason`, `leftAloneExplanation`, listed in `leftAloneBands`). JSON also adds `regions`, `regionsSource`,
+`correctable` (error over the correctable band; `rmsDB`/`maxAbsDB` stay full-band) and `summary` (a plain verdict,
+e.g. "Pass: within ±3.0 dB of the target in every corrected octave; left alone by design: bass below 52 Hz (the
+speaker's natural roll-off)."). The text output prints the regions, the correctable-band error and the summary.
 
 ### miccal
 

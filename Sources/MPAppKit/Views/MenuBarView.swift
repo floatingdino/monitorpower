@@ -34,6 +34,7 @@ public struct MenuBarView: View {
         }
         .padding(12)
         .frame(width: 340)
+        .opensSetupAssistantOnFirstLaunch(model)   // T33 fallback if the menu-bar label's trigger didn't run
     }
 
     // MARK: Header
@@ -115,9 +116,20 @@ public struct MenuBarView: View {
                     Text(info.reason + (info.problem.map { " — \($0)" } ?? "")).font(.caption2).foregroundStyle(.secondary)
                 }
                 if !model.activePairs.isEmpty { pairsList }
-                Toggle("Bypass (compare with uncorrected)", isOn: Binding(get: { model.bypass }, set: { model.bypass = $0 }))
+                Toggle(model.bypassLabel, isOn: Binding(get: { model.bypass }, set: { model.bypass = $0 }))
                     .disabled(!model.engineStatus.isRunning)
                     .font(.callout)
+                    .help(model.levelMatchedBypass
+                          ? "Uncorrected sound at the correction's loudness, so the comparison is fair"
+                          : "Uncorrected sound, bit for bit (usually louder than the correction)")
+                Toggle("Match loudness when bypassed", isOn: Binding(get: { model.levelMatchedBypass },
+                                                                    set: { model.setLevelMatchedBypass($0) }))
+                    .font(.caption)
+                    .controlSize(.small)
+                if model.levelMatchedBypass, model.engineStatus.bypassed, model.engineStatus.bypassGainDB < -0.05 {
+                    Text("Bypass plays \(String(format: "%.1f", -model.engineStatus.bypassGainDB)) dB quieter to match the correction")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 if let plot = model.activePlot {
                     ResponsePlotView(model: plot, compact: true)
                         .frame(height: 140)
@@ -182,6 +194,7 @@ public struct MenuBarView: View {
             menuButton("Measure…", "waveform.badge.mic") { open(WindowID.wizard) }
             menuButton("Headphones…", "headphones") { open(WindowID.headphones) }
             menuButton("More…", "ellipsis.circle") { open(WindowID.more) }
+            menuButton("Setup assistant…", "checklist") { open(WindowID.setupAssistant) }   // T33
             Divider()
             menuButton("Quit MonitorPower", "power") {
                 model.shutdown()

@@ -49,6 +49,8 @@ public final class AppModel {
     public private(set) var engineStatus: EngineStatus = .stopped
     /// The user's on/off intent (persisted).
     public private(set) var engineEnabled: Bool
+    /// Bypass plays at the correction's loudness (T31, persisted; default on). Off = bit-transparent bypass.
+    public private(set) var levelMatchedBypass: Bool
     /// A start/stop is in progress.
     public private(set) var engineBusy = false
     /// Show the first-run explanation (before the System Audio Recording prompt).
@@ -73,6 +75,8 @@ public final class AppModel {
     @ObservationIgnored public private(set) lazy var processedMic = ProcessedMicModel(app: self)
     /// Per-input realtime effects (T27).
     @ObservationIgnored public private(set) lazy var inputFX = InputFXModel(app: self)
+    /// Global keyboard shortcuts (T36). Set by the app delegate (with the Carbon registrar); nil in tests/previews.
+    @ObservationIgnored public var hotkeys: HotkeyModel?
     @ObservationIgnored private var effectsTask: Task<Void, Never>?
     @ObservationIgnored private var effectsGeneration = 0
 
@@ -92,6 +96,8 @@ public final class AppModel {
         catalog = AutoEqCatalog(configuration: AutoEqConfiguration(cacheDirectory: paths.autoEqCache),
                                 transport: environment.autoEqTransport, now: environment.now)
         engineEnabled = settings.settings.engineEnabled
+        levelMatchedBypass = settings.settings.levelMatchedBypass
+        environment.engine.setLevelMatchedBypass(levelMatchedBypass)
         environment.engine.attach(resolver: resolver)
     }
 
@@ -223,6 +229,17 @@ public final class AppModel {
             engineStatus.bypassed = newValue
         }
     }
+
+    /// Level-matched (default) or bit-transparent bypass (T31). Persisted; applies at once (the gain ramps).
+    public func setLevelMatchedBypass(_ on: Bool) {
+        levelMatchedBypass = on
+        settings.update { $0.levelMatchedBypass = on }
+        environment.engine.setLevelMatchedBypass(on)
+        engineStatus.levelMatchedBypass = on
+    }
+
+    /// Menu label of the bypass control.
+    public var bypassLabel: String { levelMatchedBypass ? "Bypass (level-matched)" : "Bypass (compare with uncorrected)" }
 
     /// The engine's status read directly (for the 10 Hz output meter; does not touch observed state).
     public func liveEngineStatus() -> EngineStatus { environment.engine.status }

@@ -1,5 +1,6 @@
 import Foundation
 import MPCore
+import MPFit
 
 /// What a trace represents; decides colour and dash so traces stay distinguishable without colour.
 public enum TraceRole: String, Sendable, CaseIterable {
@@ -26,6 +27,22 @@ public struct PlotTrace: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A shaded span of a response plot with a one-line reason (T32: a region the fitter left alone).
+public struct PlotRegion: Identifiable, Equatable, Sendable {
+    public var id: String { "\(reason.rawValue)-\(lowHz)" }
+    public var lowHz: Double
+    public var highHz: Double
+    public var reason: FitRegion.Reason
+    /// Caption line, e.g. "Dip at 120 Hz: room null — try moving the speaker".
+    public var caption: String
+
+    public init(_ region: FitRegion) {
+        lowHz = region.lowHz; highHz = region.highHz; reason = region.reason
+        let label = region.label
+        caption = label.prefix(1).uppercased() + label.dropFirst() + ": " + region.shortReason
+    }
+}
+
 /// Data for `ResponsePlotView`: traces on a log-frequency axis (20 Hz–20 kHz), a dB range chosen
 /// from the data, and optional shading for the trustworthy (usable) range.
 public struct PlotModel: Equatable, Sendable {
@@ -37,6 +54,17 @@ public struct PlotModel: Equatable, Sendable {
     public var dbRange: ClosedRange<Double>
     /// Shade the frequencies *outside* `usableRange` (grey, "not trustworthy") instead of tinting the range itself.
     public var shadeUntrusted = false
+    /// T32: regions the fitter left alone, shaded and captioned (outside-band regions are not listed: the
+    /// trusted-range tint already shows them).
+    public var regions: [PlotRegion] = []
+
+    /// This plot with `regions` shaded (inside the plotted span, outside-band regions dropped).
+    public func withRegions(_ regions: [FitRegion]) -> PlotModel {
+        var p = self
+        p.regions = regions.filter { !$0.isOutsideBand && $0.highHz > Self.frequencyDomain.lowerBound && $0.lowHz < Self.frequencyDomain.upperBound }
+            .map(PlotRegion.init)
+        return p
+    }
 
     public init(traces: [PlotTrace], usableRange: ClosedRange<Double>? = nil, dbRange: ClosedRange<Double>? = nil,
                 shadeUntrusted: Bool = false) {

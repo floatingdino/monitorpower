@@ -88,6 +88,13 @@ database (docs/process-tap.md).
    ```
    Expect a menu-bar icon and no Dock icon. The menu shows correction **off** and your current output (Scarlett 2i4
    USB).
+   - Setup assistant (T33): on the very first launch its window should open by itself (once; afterwards only from the
+     menu: **Setup assistant…**). Check that it opened without clicking anything, that it played nothing and showed no
+     permission prompt, that **Skip setup** closes it, and that the checklist matches reality (System Audio Recording
+     reads "Can't be checked" in release builds, the Scarlett at the same rate for output and mic input, the EMM-6 cal
+     file loaded for the Scarlett input). If it did **not** open by itself, note it: it is triggered from the menu-bar
+     icon's label and, as a fallback, the first time the menu is opened. Your existing settings file has no "seen"
+     flag yet, so it also appears once on this machine.
 2. Flip the on/off switch. An explanation card appears. Click **Continue**, and macOS asks for System Audio Recording
    for *MonitorPower*. Click **Allow**.
    - Worked if the status reads "Correcting all Mac audio" (running).
@@ -102,7 +109,7 @@ database (docs/process-tap.md).
 5. Quit from the menu while music plays. Music must **continue uncorrected**, with no more than about 0.5 s of
    silence. Relaunch: the engine starts again automatically, because it remembers that you enabled it.
 6. Optional robustness check: `kill -9 $(pgrep -x MonitorPower)` while music plays. Music must continue.
-7. Look at every window (menu, Measure…, Headphones…, More…) in light and dark mode. Check for clipped text, unreadable
+7. Look at every window (menu, Measure…, Headphones…, More…, Setup assistant…) in light and dark mode. Check for clipped text, unreadable
    plot colours and broken layouts. Compare with the offscreen renders in `dist/previews/*.png` (built locally, not in
    git).
 

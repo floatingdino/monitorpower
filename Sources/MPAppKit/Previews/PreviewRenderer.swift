@@ -28,7 +28,7 @@ public enum PreviewRenderer {
         defer { try? fm.removeItem(at: scratch) }
         let (env, transport) = AppEnvironment.preview(root: scratch)
         let app = AppModel(environment: env)
-        app.settings.update { $0.introAcknowledged = true; $0.engineEnabled = true }
+        app.settings.update { $0.introAcknowledged = true; $0.engineEnabled = true; $0.setupAssistantSeen = true }
         await app.launch()
 
         func save<V: View>(_ name: String, _ view: V, size: CGSize, dark: Bool = false) {
@@ -65,12 +65,16 @@ public enum PreviewRenderer {
         save("wizard-4-result", WizardView(wizard: wizard), size: wizardSize)
         await wizard.runFit()
         wizard.profileName = "Studio monitors (measured)"
-        save("wizard-5-fit", WizardView(wizard: wizard), size: CGSize(width: 700, height: 1000))
+        save("wizard-5-fit", WizardView(wizard: wizard), size: CGSize(width: 700, height: 1150))
         wizard.saveProfile()
         save("wizard-6-save", WizardView(wizard: wizard), size: wizardSize)
         await wizard.runVerification()
-        save("wizard-7-verify", WizardView(wizard: wizard), size: CGSize(width: 700, height: 900))
+        save("wizard-7-verify", WizardView(wizard: wizard), size: CGSize(width: 700, height: 1000))
         if let e = wizard.error { problems.append("wizard: \(e.title): \(e.message)") }
+
+        // First-run setup assistant (T33), after the wizard preview assigned a mic calibration to the interface input.
+        let setupProblems = SetupAssistantPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })
+        problems += setupProblems
 
         // Separate left/right calibration (T23): loopback on output 1, speakers on outputs 2 and 3.
         let lr = app.makeWizard()
@@ -100,10 +104,10 @@ public enum PreviewRenderer {
         save("wizard-lr-4-result", WizardView(wizard: lr), size: CGSize(width: 700, height: 900))
         await lr.runFit()
         lr.profileName = "Studio monitors L/R"
-        save("wizard-lr-5-fit", WizardView(wizard: lr), size: CGSize(width: 700, height: 1100))
+        save("wizard-lr-5-fit", WizardView(wizard: lr), size: CGSize(width: 700, height: 1250))
         lr.saveProfile()
         await lr.runVerification()
-        save("wizard-lr-7-verify", WizardView(wizard: lr), size: CGSize(width: 700, height: 1300))
+        save("wizard-lr-7-verify", WizardView(wizard: lr), size: CGSize(width: 700, height: 1450))
         if let e = lr.error { problems.append("wizard L/R: \(e.title): \(e.message)") }
 
         // Mic transfer calibration (T26): substitution on the interface's mic input with a reference file covering

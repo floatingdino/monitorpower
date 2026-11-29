@@ -36,7 +36,9 @@ struct FitCommand: CalCommand {
         Presets: room (loudspeakers: cut-biased, ≤ +3 dB boosts, gentle-only above a 300 Hz \
         transition, nulls and roll-offs never boosted) and headphone (peaking + shelves, ±12 dB, \
         20 Hz–16 kHz). Default: headphone for headphone targets, room otherwise. Individual options \
-        override the preset. Prints filters, preamp, before/after error and warnings.
+        override the preset. Prints filters, preamp, before/after error and warnings, the regions \
+        left alone by design (roll-off, room nulls, outside the band) with the error over the \
+        correctable band only, and a plain summary of the change.
 
         --save-profile stores a profile (with snapshots of the target and the measurement) in the \
         store; --export fmt:path (repeatable; eqapo, rew, camilladsp, mpprofile, fir-wav) writes \
@@ -198,6 +200,13 @@ struct FitCommand: CalCommand {
         var exports: [String]
         /// Left/right details (per-channel path only).
         var stereo: StereoOutput?
+        /// T32: regions the fitter left alone by design (left channel on the left/right path).
+        var regions: [FitRegion] = []
+        /// T32: `before`/`after` over the correctable band only (band minus `regions`).
+        var correctableBefore: ErrorStats? = nil
+        var correctableAfter: ErrorStats? = nil
+        /// T32: plain-language change summary.
+        var summary: ChangeSummary? = nil
     }
 
     /// Per-channel result of the left/right path.
@@ -212,6 +221,10 @@ struct FitCommand: CalCommand {
         var bandMax: Double
         var before: ErrorStats
         var after: ErrorStats
+        var regions: [FitRegion] = []
+        var correctableBefore: ErrorStats? = nil
+        var correctableAfter: ErrorStats? = nil
+        var summary: ChangeSummary? = nil
     }
 
     struct StereoOutput: Encodable {
@@ -335,7 +348,9 @@ struct FitCommand: CalCommand {
         }
         func channel(_ name: String, _ path: String, _ f: FitResult, _ pre: Double, _ trim: Double) -> ChannelOutput {
             ChannelOutput(channel: name, measurement: path, filters: f.filters, preampDB: pre, fitPreampDB: f.preampDB,
-                          levelTrimDB: trim, bandMin: f.bandMin, bandMax: f.bandMax, before: f.before, after: f.after)
+                          levelTrimDB: trim, bandMin: f.bandMin, bandMax: f.bandMax, before: f.before, after: f.after,
+                          regions: f.leftAloneRegions, correctableBefore: f.correctableBeforeStats,
+                          correctableAfter: f.correctableAfterStats, summary: f.summary ?? ChangeSummary.make(for: f))
         }
         let stereo = StereoOutput(mode: r.mode.rawValue, linked: profile.isStereoLinked, levelMatch: options.levelMatch,
                                   levelMatchBandMin: r.levelMatchBandMin, levelMatchBandMax: r.levelMatchBandMax,
@@ -343,11 +358,12 @@ struct FitCommand: CalCommand {
                                   correctedLevelDifferenceDB: r.correctedLevelDifferenceDB, sharedHeadroomDB: r.sharedHeadroomDB,
                                   left: channel("left", leftPath, r.left, r.leftPreampDB, r.leftTrimDB),
                                   right: channel("right", rightPath, r.right, r.rightPreampDB, r.rightTrimDB))
-        let out = Output(target: curve.id, preset: p.rawValue, config: cfg, usableRangeClamp: clamp, filters: r.left.filters,
+        var out = Output(target: curve.id, preset: p.rawValue, config: cfg, usableRangeClamp: clamp, filters: r.left.filters,
                          preampDB: r.leftPreampDB, maxCascadeGainDB: r.left.maxCascadeGainDB,
                          bandMin: r.left.bandMin, bandMax: r.left.bandMax, targetOffsetDB: r.left.targetOffsetDB,
                          before: r.left.before, after: r.left.after, warnings: r.warnings,
                          profileID: savedID, exports: exported, stereo: stereo)
+        out.addHonestScoring(r.left)
         try io.emit(out) {
             var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), "
                          + (r.mode == .linked ? "one linked correction from the left/right average" : "separate left/right corrections")
@@ -361,7 +377,7 @@ struct FitCommand: CalCommand {
             for (label, f, pre) in channels {
                 lines.append("\(label):")
                 lines.append(ProfileSupport.filterRows(f.filters))
-                lines.append("  error RMS \(Fmt.num(f.before.rmsDB)) → \(Fmt.num(f.after.rmsDB)) dB, max \(Fmt.num(f.before.maxAbsDB)) → \(Fmt.num(f.after.maxAbsDB)) dB")
+                lines += Self.scoringLines(f, indent: "  ")
             }
             lines.append("Preamp: left \(Fmt.db(r.leftPreampDB, 2)) dB, right \(Fmt.db(r.rightPreampDB, 2)) dB (shared headroom \(Fmt.db(r.sharedHeadroomDB, 2)) dB)")
             for w in r.warnings { lines.append("warning: \(w)") }
@@ -369,6 +385,23 @@ struct FitCommand: CalCommand {
             for e in exported { lines.append("Exported \(e)") }
             return lines.joined(separator: "\n")
         }
+    }
+
+    /// T32 text lines: correctable-band error, full-band error, regions left alone, change summary.
+    static func scoringLines(_ f: FitResult, indent: String) -> [String] {
+        let cb = f.correctableBeforeStats, ca = f.correctableAfterStats
+        var lines = ["\(indent)Error in the correctable band: RMS \(Fmt.num(cb.rmsDB)) → \(Fmt.num(ca.rmsDB)) dB, "
+                     + "max \(Fmt.num(cb.maxAbsDB)) → \(Fmt.num(ca.maxAbsDB)) dB",
+                     "\(indent)Error vs target: RMS \(Fmt.num(f.before.rmsDB)) → \(Fmt.num(f.after.rmsDB)) dB, "
+                     + "max \(Fmt.num(f.before.maxAbsDB)) → \(Fmt.num(f.after.maxAbsDB)) dB (full band, incl. regions left alone)"]
+        if !f.leftAloneRegions.isEmpty {
+            lines.append("\(indent)Left alone by design:")
+            for r in f.leftAloneRegions {
+                lines.append("\(indent)  \(Fmt.hz(r.lowHz))–\(Fmt.hz(r.highHz)) Hz [\(r.reason.rawValue)]: \(r.explanation)")
+            }
+        }
+        lines.append("\(indent)Summary: \((f.summary ?? ChangeSummary.make(for: f)).text)")
+        return lines
     }
 
     func execute(_ io: CommandIO) throws {
@@ -411,22 +444,32 @@ struct FitCommand: CalCommand {
             w.forEach { io.warn($0) }
             exported.append("\(spec.format.rawValue):\(spec.path)")
         }
-        let out = Output(target: curve.id, preset: p.rawValue, config: cfg, usableRangeClamp: clamp, filters: result.filters,
+        var out = Output(target: curve.id, preset: p.rawValue, config: cfg, usableRangeClamp: clamp, filters: result.filters,
                          preampDB: result.preampDB, maxCascadeGainDB: result.maxCascadeGainDB,
                          bandMin: result.bandMin, bandMax: result.bandMax, targetOffsetDB: result.targetOffsetDB,
                          before: result.before, after: result.after, warnings: result.warnings,
                          profileID: savedID, exports: exported, stereo: nil)
+        out.addHonestScoring(result)
         try io.emit(out) {
             var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), band \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz"
                             + (clamp != nil ? " (clamped to the usable range)" : ""),
                          ProfileSupport.filterRows(result.filters),
-                         "Preamp: \(Fmt.db(result.preampDB, 2)) dB (cascade peak \(Fmt.db(result.maxCascadeGainDB, 2)) dB at \(Fmt.hz(result.maxCascadeGainFrequency)) Hz)",
-                         "Error vs target: RMS \(Fmt.num(result.before.rmsDB)) → \(Fmt.num(result.after.rmsDB)) dB, "
-                            + "max \(Fmt.num(result.before.maxAbsDB)) → \(Fmt.num(result.after.maxAbsDB)) dB"]
+                         "Preamp: \(Fmt.db(result.preampDB, 2)) dB (cascade peak \(Fmt.db(result.maxCascadeGainDB, 2)) dB at \(Fmt.hz(result.maxCascadeGainFrequency)) Hz)"]
+                + Self.scoringLines(result, indent: "")
             for w in result.warnings { lines.append("warning: \(w)") }
             if let savedID { lines.append("Saved profile \"\(profile.name)\" (\(savedID.uuidString))") }
             for e in exported { lines.append("Exported \(e)") }
             return lines.joined(separator: "\n")
         }
+    }
+}
+
+extension FitCommand.Output {
+    /// Fills the T32 fields from a fit.
+    mutating func addHonestScoring(_ f: FitResult) {
+        regions = f.leftAloneRegions
+        correctableBefore = f.correctableBeforeStats
+        correctableAfter = f.correctableAfterStats
+        summary = f.summary ?? ChangeSummary.make(for: f)
     }
 }

@@ -98,12 +98,7 @@ public enum PEQFitter {
         // placed just above the region).
         var weights = [Double](repeating: 1, count: M)
         if let rp = config.rolloffProtection, M > 2 {
-            rolloff = detectRolloff(measurement: measurement, band: lo...hi, protection: rp)
-            // An HF edge guard is moot where the transition limits allow no boost anyway.
-            if rolloff.highIsEdgeGuard, let tr = config.transition, tr.maxBoostDB <= 0,
-               let start = rolloff.highStart, start >= tr.frequency {
-                rolloff.highStart = nil; rolloff.highCorner = nil; rolloff.highIsEdgeGuard = false
-            }
+            rolloff = detectProtectedRolloff(measurement: measurement, band: lo...hi, config: config, protection: rp)
             if rolloff.isActive {
                 var ceil = [Double](repeating: .infinity, count: M)
                 for i in 0..<M {
@@ -134,16 +129,16 @@ public enum PEQFitter {
         }
 
         // Null protection.
+        var protectedNulls = [(null: Null, range: ClosedRange<Double>)]()
         if let np = config.nullProtection {
-            for null in detectNulls(measurement: measurement, band: lo...hi, protection: np) {
-                let fc = (null.start * null.end).squareRoot()
-                let margin = null.widthOctaves / 2 + config.smoothing.smoothing.bandwidthOctaves(at: fc) + 1.0 / 48
-                let a = null.start * pow(2, -margin), b = null.end * pow(2, margin)
-                for i in 0..<M where gridF[i] >= a && gridF[i] <= b { d[i] = min(d[i], np.maxBoostDB) }
+            protectedNulls = protectedNullRanges(measurement: measurement, band: lo...hi, config: config, protection: np)
+            for (null, r) in protectedNulls {
+                for i in 0..<M where gridF[i] >= r.lowerBound && gridF[i] <= r.upperBound { d[i] = min(d[i], np.maxBoostDB) }
                 warnings.append(String(format: "narrow dip at %@ Hz (%.0f dB, %.2f oct) not boosted (likely a null)",
                                        fmt(null.deepest), null.depthDB, null.widthOctaves))
             }
         }
+        let regions = buildRegions(band: lo...hi, config: config, rolloff: rolloff, nulls: protectedNulls)
 
         // Fit.
         let fast = FastGrid(gridF, sampleRate: fs)
@@ -199,16 +194,93 @@ public enum PEQFitter {
                                               .resampled(to: outGrid)!.magnitudeDB)
         let before = ErrorStats.compute(response: smoothedOut, target: alignedTarget, band: lo...hi)
         let after = ErrorStats.compute(response: predicted, target: alignedTarget, band: lo...hi)
+        let correctableBefore = ErrorStats.compute(response: smoothedOut, target: alignedTarget, band: lo...hi, excluding: regions)
+        let correctableAfter = ErrorStats.compute(response: predicted, target: alignedTarget, band: lo...hi, excluding: regions)
         if filters.count >= config.maxFilters, after.rmsDB > max(1, 2 * config.stopResidualDB) {
             warnings.append(String(format: "%.1f dB RMS error remains with all %d filters used", after.rmsDB, filters.count))
         }
 
-        return FitResult(filters: filters, preampDB: preamp, maxCascadeGainDB: gMax, maxCascadeGainFrequency: gMaxF,
-                         sampleRate: fs, bandMin: lo, bandMax: hi, targetOffsetDB: offset,
-                         alignedTarget: alignedTarget, smoothedMeasurement: smoothedOut, correction: correction,
-                         predicted: predicted, before: before, after: after, warnings: warnings,
-                         sweepPeakDB: sweep, rolloffProtectedBelowHz: rolloff.lowEnd,
-                         rolloffProtectedAboveHz: rolloff.highStart, steadyStatePreampDB: steadyPreamp)
+        var result = FitResult(filters: filters, preampDB: preamp, maxCascadeGainDB: gMax, maxCascadeGainFrequency: gMaxF,
+                               sampleRate: fs, bandMin: lo, bandMax: hi, targetOffsetDB: offset,
+                               alignedTarget: alignedTarget, smoothedMeasurement: smoothedOut, correction: correction,
+                               predicted: predicted, before: before, after: after, warnings: warnings,
+                               sweepPeakDB: sweep, rolloffProtectedBelowHz: rolloff.lowEnd,
+                               rolloffProtectedAboveHz: rolloff.highStart, steadyStatePreampDB: steadyPreamp,
+                               regions: regions, correctableBefore: correctableBefore, correctableAfter: correctableAfter)
+        result.summary = ChangeSummary.make(for: result)
+        return result
+    }
+
+    /// The regions `fit(measurement:target:config:)` would leave alone for this measurement and
+    /// configuration (they depend only on the measurement's shape, the band and the protections,
+    /// never on the target). Empty when the band does not overlap the measurement.
+    public static func regions(measurement: FrequencyResponse, config: FitConfig) -> [FitRegion] {
+        guard let mr = measurement.range, config.sampleRate > 0 else { return [] }
+        let lo = max(config.fmin, mr.lowerBound)
+        let hi = min(config.fmax, mr.upperBound, 0.45 * config.sampleRate)
+        guard hi > lo * 1.1 else { return [] }
+        var rolloff = RolloffRegions()
+        if let rp = config.rolloffProtection, FrequencyGrid.logSpaced(fmin: lo, fmax: hi,
+                                                                     pointsPerOctave: max(config.gridPointsPerOctave, 1)).count > 2 {
+            rolloff = detectProtectedRolloff(measurement: measurement, band: lo...hi, config: config, protection: rp)
+        }
+        let nulls = config.nullProtection.map {
+            protectedNullRanges(measurement: measurement, band: lo...hi, config: config, protection: $0)
+        } ?? []
+        return buildRegions(band: lo...hi, config: config, rolloff: rolloff, nulls: nulls)
+    }
+
+    /// Roll-off detection as the fit applies it (an HF edge guard is dropped where the transition
+    /// limits allow no boost anyway).
+    static func detectProtectedRolloff(measurement: FrequencyResponse, band: ClosedRange<Double>, config: FitConfig,
+                                       protection rp: RolloffProtection) -> RolloffRegions {
+        var rolloff = detectRolloff(measurement: measurement, band: band, protection: rp)
+        if rolloff.highIsEdgeGuard, let tr = config.transition, tr.maxBoostDB <= 0,
+           let start = rolloff.highStart, start >= tr.frequency {
+            rolloff.highStart = nil; rolloff.highCorner = nil; rolloff.highIsEdgeGuard = false
+        }
+        return rolloff
+    }
+
+    /// Detected nulls and the range (null ± margin) in which the fit does not boost.
+    static func protectedNullRanges(measurement: FrequencyResponse, band: ClosedRange<Double>, config: FitConfig,
+                                    protection np: NullProtection) -> [(null: Null, range: ClosedRange<Double>)] {
+        detectNulls(measurement: measurement, band: band, protection: np).map { null in
+            let fc = (null.start * null.end).squareRoot()
+            let margin = null.widthOctaves / 2 + config.smoothing.smoothing.bandwidthOctaves(at: fc) + 1.0 / 48
+            return (null, (null.start * pow(2, -margin))...(null.end * pow(2, margin)))
+        }
+    }
+
+    /// Structured regions (sorted by low edge) from the protections the fit applied.
+    static func buildRegions(band: ClosedRange<Double>, config: FitConfig, rolloff: RolloffRegions,
+                             nulls: [(null: Null, range: ClosedRange<Double>)]) -> [FitRegion] {
+        let lo = band.lowerBound, hi = band.upperBound
+        let audible = FitRegion.audibleRange
+        var out = [FitRegion]()
+        if lo > audible.lowerBound * 1.01 {
+            out.append(FitRegion(reason: .outsideBandLow, lowHz: audible.lowerBound, highHz: lo, frequencyHz: lo))
+        }
+        if hi < audible.upperBound * 0.97 {
+            out.append(FitRegion(reason: .outsideBandHigh, lowHz: hi, highHz: audible.upperBound, frequencyHz: hi))
+        }
+        if let end = rolloff.lowEnd, end > lo {
+            out.append(FitRegion(reason: rolloff.lowIsEdgeGuard ? .edgeGuardLow : .rolloffLow, lowHz: lo, highHz: min(end, hi),
+                                 frequencyHz: rolloff.lowIsEdgeGuard ? nil : rolloff.lowCorner))
+        }
+        if let start = rolloff.highStart, start < hi {
+            out.append(FitRegion(reason: rolloff.highIsEdgeGuard ? .edgeGuardHigh : .rolloffHigh, lowHz: max(start, lo), highHz: hi,
+                                 frequencyHz: rolloff.highIsEdgeGuard ? nil : rolloff.highCorner))
+        }
+        if let tr = config.transition, !tr.allowsCorrection, tr.frequency < hi {
+            out.append(FitRegion(reason: .aboveTransition, lowHz: max(tr.frequency, lo), highHz: hi, frequencyHz: tr.frequency))
+        }
+        for (null, r) in nulls {
+            let a = max(r.lowerBound, lo), b = min(r.upperBound, hi)
+            guard b > a else { continue }
+            out.append(FitRegion(reason: .null, lowHz: a, highHz: b, frequencyHz: null.deepest, depthDB: null.depthDB))
+        }
+        return out.sorted { $0.lowHz != $1.lowHz ? $0.lowHz < $1.lowHz : $0.reason.rawValue < $1.reason.rawValue }
     }
 
     /// Maximum gain (dB) of the cascade of `filters` anywhere from 2 Hz to Nyquist, and its

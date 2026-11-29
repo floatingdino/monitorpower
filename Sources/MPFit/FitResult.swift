@@ -89,9 +89,10 @@ public struct FitResult: Codable, Equatable, Sendable {
     /// smoothing applied *after* adding the correction, as a re-measurement through the correction
     /// would show it (preamp excluded so it is level-comparable with `alignedTarget`).
     public var predicted: FrequencyResponse
-    /// Error of the smoothed measurement vs the aligned target, before correction.
+    /// Error of the smoothed measurement vs the aligned target, before correction, over the whole
+    /// correction band (including `regions` left alone; see `correctableBefore`).
     public var before: ErrorStats
-    /// Error of the predicted response vs the aligned target.
+    /// Error of the predicted response vs the aligned target over the whole correction band.
     public var after: ErrorStats
     /// Human-readable notes about protections that kicked in or limits that were hit.
     public var warnings: [String]
@@ -107,7 +108,34 @@ public struct FitResult: Codable, Equatable, Sendable {
     /// Preamp (dB) that would bound only steady-state sines: −(`maxCascadeGainDB` + margin), ≤ 0.
     /// `preampDB` is this or lower.
     public var steadyStatePreampDB: Double? = nil
+    /// Regions the fitter protected or skipped (T32): roll-off and edge-guard regions, narrow nulls,
+    /// a no-correction zone above the transition, and the parts of 20 Hz–20 kHz outside the
+    /// correction band. Sorted by `lowHz`. nil for results decoded from older versions; use
+    /// `leftAloneRegions`.
+    public var regions: [FitRegion]? = nil
+    /// Error of the smoothed measurement vs the aligned target over the correctable band only
+    /// (`band` minus `regions`). nil for older results; use `correctableBeforeStats`.
+    public var correctableBefore: ErrorStats? = nil
+    /// Error of the predicted response over the correctable band only. nil for older results; use
+    /// `correctableAfterStats`.
+    public var correctableAfter: ErrorStats? = nil
+    /// Plain-language change summary (`ChangeSummary.make(for:)`). nil for older results.
+    public var summary: ChangeSummary? = nil
 
     /// Correction band as a range.
     public var band: ClosedRange<Double> { bandMin...bandMax }
+
+    /// `regions`, or none for results that predate them.
+    public var leftAloneRegions: [FitRegion] { regions ?? [] }
+
+    /// The band the fitter was allowed to correct: `band` minus `leftAloneRegions`.
+    public var correctableSegments: [ClosedRange<Double>] {
+        FitRegion.correctableSegments(of: band, excluding: leftAloneRegions)
+    }
+
+    /// `correctableBefore`, falling back to the full-band `before`.
+    public var correctableBeforeStats: ErrorStats { correctableBefore ?? before }
+
+    /// `correctableAfter`, falling back to the full-band `after`.
+    public var correctableAfterStats: ErrorStats { correctableAfter ?? after }
 }

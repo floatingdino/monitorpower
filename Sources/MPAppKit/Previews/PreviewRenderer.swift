@@ -150,6 +150,13 @@ public enum PreviewRenderer {
         save("menu-dark", MenuBarView(model: app), size: CGSize(width: 340, height: 600), dark: true)
         save("more-profiles", MoreWindowView(manager: manager, effects: effects, initialTab: "profiles"), size: CGSize(width: 900, height: 760))
         save("more-devices", MoreWindowView(manager: manager, effects: effects, initialTab: "devices"), size: moreSize)
+        // Channel pairs (T25): the interface's outputs 3–4 (headphone amp) with their own profile next to the monitors.
+        let pairProfile = app.profiles.first { $0.kind == .headphones } ?? app.profiles.last
+        manager.setPairProfile(pairProfile?.id, pair: ChannelPair(2, 3), of: PreviewDevices.interface)
+        save("more-devices-pairs", MoreWindowView(manager: manager, effects: effects, initialTab: "devices"), size: CGSize(width: 900, height: 760))
+        save("menu-pairs", MenuBarView(model: app), size: CGSize(width: 340, height: 660))
+        if app.activePairs.isEmpty { problems.append("pairs preview: outputs 3–4 not active") }
+        manager.removeAssignment(ProfileManagerModel.pairMatch(PreviewDevices.interface, ChannelPair(2, 3)))
         save("more-effects", MoreWindowView(manager: manager, effects: effects, initialTab: "effects"), size: moreSize)
         save("more-effects-dark", MoreWindowView(manager: manager, effects: effects, initialTab: "effects"), size: moreSize, dark: true)
         save("more-monitoring", MoreWindowView(manager: manager, effects: effects, initialTab: "monitoring"), size: CGSize(width: 900, height: 820))

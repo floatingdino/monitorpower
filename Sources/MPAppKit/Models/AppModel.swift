@@ -17,6 +17,15 @@ public struct ActiveProfileInfo: Equatable, Sendable {
     public var problem: String?
 }
 
+/// An additional stereo pair of the current output that is rendered (T25), for the menu.
+public struct ActivePairInfo: Equatable, Sendable, Identifiable {
+    public var id: ChannelPair { pair }
+    public var pair: ChannelPair
+    public var profile: Profile?
+    public var bypassed: Bool
+    public var problem: String?
+}
+
 /// Root app state (main actor). Owns the profile store, targets, mic calibrations, settings, the
 /// AutoEq catalog and the correction engine with its attached `ProfileResolver` (T13: the engine
 /// follows the default output and the resolver picks the profile for each device/data source).
@@ -46,6 +55,8 @@ public final class AppModel {
     public private(set) var showFirstRunIntro = false
     public private(set) var currentOutput: OutputIdentity?
     public private(set) var activeProfile: ActiveProfileInfo?
+    /// Enabled additional pairs of the current output (T25), sorted by channel.
+    public private(set) var activePairs: [ActivePairInfo] = []
     public private(set) var profiles: [Profile] = []
     public private(set) var profileIssues: [String] = []
     public private(set) var assignments = AssignmentTable()
@@ -255,8 +266,15 @@ public final class AppModel {
     func refreshCurrentOutput() {
         let out = engineStatus.output ?? environment.devices.defaultOutput()?.outputIdentity
         currentOutput = out
-        guard let out else { activeProfile = nil; return }
-        let d = resolver.resolve(out.resolverOutput)
+        guard let out else { activeProfile = nil; activePairs = []; return }
+        let device = outputs.first { $0.uid == out.uid }
+        // Identity (incl. the live data source) from the current output; pair information from the device list.
+        var key = out.resolverOutput
+        key.defaultPair = device?.defaultPair
+        key.outputChannels = device?.outputChannels
+        activePairs = resolver.resolvePairs(key).filter(\.enabled)
+            .map { ActivePairInfo(pair: $0.pair, profile: $0.profile, bypassed: $0.bypassed || assignments.globalBypass, problem: $0.problem) }
+        let d = resolver.resolve(key)
         let info = ActiveProfileInfo(output: out, profile: d.profile, bypassedByAssignment: d.bypassed,
                                      reason: Self.describe(d.reason), problem: d.problem)
         let changed = info.profile?.id != activeProfile?.profile?.id || info.profile?.pluginChain != activeProfile?.profile?.pluginChain

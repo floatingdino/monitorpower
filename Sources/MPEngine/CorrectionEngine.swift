@@ -112,6 +112,10 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var ioBufferFrames: Int?
         /// DSP options.
         public var renderer: EQRenderer.Configuration
+        /// Most additional stereo pairs (T25) rendered besides the primary `outputChannels` pair. Each gets its own
+        /// preallocated 2-channel ``EQRenderer``; lanes exist for the pairs named in ``PairSetting``s first, then the
+        /// device's other aligned pairs (2–3, 4–5, …), so enabling a listed pair never needs a stream restart.
+        public var maxAdditionalPairs: Int
 
         public init(output: OutputSelection = .followDefault,
                     source: TapSource = .global(mute: .mutedWhenTapped),
@@ -119,7 +123,9 @@ public final class CorrectionEngine: @unchecked Sendable {
                     firstCycleTimeout: TimeInterval = 2, aggregateTimeout: TimeInterval = 2,
                     restartDelay: TimeInterval = 0.3, watchdogInterval: TimeInterval = 1,
                     ioBufferFrames: Int? = nil,
-                    renderer: EQRenderer.Configuration = EQRenderer.Configuration()) {
+                    renderer: EQRenderer.Configuration = EQRenderer.Configuration(),
+                    maxAdditionalPairs: Int = 8) {
+            self.maxAdditionalPairs = max(0, maxAdditionalPairs)
             self.ioBufferFrames = ioBufferFrames
             self.output = output
             self.source = source
@@ -154,14 +160,66 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var dataSource: String?
         public var transport: AudioTransportType
         public var isVirtual: Bool
-        /// 0-based device channels written.
+        /// 0-based device channels written by the primary pair.
         public var channels: [Int]
+        /// Total output channels of the device (for validating additional pairs, T25).
+        public var deviceOutputChannels: Int
 
         public init(uid: String, name: String, dataSource: String? = nil, transport: AudioTransportType = .unknown,
-                    isVirtual: Bool = false, channels: [Int] = [0, 1]) {
+                    isVirtual: Bool = false, channels: [Int] = [0, 1], deviceOutputChannels: Int? = nil) {
             self.uid = uid; self.name = name; self.dataSource = dataSource; self.transport = transport
             self.isVirtual = isVirtual; self.channels = channels
+            self.deviceOutputChannels = deviceOutputChannels ?? ((channels.max() ?? -1) + 1)
         }
+    }
+
+    /// What to render on one additional stereo pair of the output device (T25). System audio (the stereo tap) is
+    /// duplicated to every enabled pair, each through its own ``EQRenderer`` (preamp, limiter, crossfaded swaps).
+    public struct PairSetting: Sendable {
+        /// Two 0-based output channels (left, right).
+        public var channels: [Int]
+        /// Rendered at all (a disabled pair fades out over 20 ms and its channels are left untouched).
+        public var enabled: Bool
+        /// Profile for this pair (nil = flat duplicate of the tap).
+        public var profile: Profile?
+        /// Ramped, bit-transparent bypass of this pair's EQ (combined with the user bypass).
+        public var bypassed: Bool
+
+        public init(channels: [Int], enabled: Bool = true, profile: Profile? = nil, bypassed: Bool = false) {
+            self.channels = channels; self.enabled = enabled; self.profile = profile; self.bypassed = bypassed
+        }
+    }
+
+    /// State of one additional pair (T25).
+    public struct PairStatus: Sendable, Equatable {
+        public var channels: [Int]
+        public var enabled: Bool
+        public var profileID: UUID?
+        /// Effective bypass (pair or user bypass).
+        public var bypassed: Bool
+        /// Peak level written to the pair's channels (meter ballistics as ``OutputLevel``); floor when silent.
+        public var peakDBFS: Double
+
+        public init(channels: [Int], enabled: Bool, profileID: UUID? = nil, bypassed: Bool = false,
+                    peakDBFS: Double = OutputLevel.floorDB) {
+            self.channels = channels; self.enabled = enabled; self.profileID = profileID; self.bypassed = bypassed
+            self.peakDBFS = peakDBFS
+        }
+    }
+
+    /// Why an additional pair can't be rendered on a device with `deviceOutputChannels` outputs whose primary pair is
+    /// `primary`, or nil when it can.
+    public static func pairProblem(_ channels: [Int], deviceOutputChannels: Int, primary: [Int]) -> String? {
+        guard let p = ChannelPair(channels: channels), p.isWellFormed else {
+            return "pair \(channels) is not two distinct channels ≥ 0"
+        }
+        guard p.fits(outputChannels: deviceOutputChannels) else {
+            return "pair \(p.displayName) is not on the device (\(deviceOutputChannels) outputs)"
+        }
+        if primary.contains(p.left) || primary.contains(p.right) {
+            return "pair \(p.displayName) overlaps the main pair \(primary.map { String($0 + 1) }.joined(separator: "–"))"
+        }
+        return nil
     }
 
     /// Latency added by the engine, in frames at ``Status/sampleRate``.
@@ -235,6 +293,10 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var hasPostInsert: Bool
         /// Why an insert was left out (its `prepare` threw), if one was.
         public var insertError: String?
+        /// Additional stereo pairs with a setting (T25), sorted by channel.
+        public var pairs: [PairStatus] = []
+        /// Pair settings that were refused (beyond the channel count, overlapping, over the lane limit).
+        public var pairProblems: [String] = []
 
         public init(phase: Phase = .stopped, output: OutputInfo? = nil, sampleRate: Double = 0, tapSampleRate: Double = 0,
                     tapChannels: Int = 0, activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0,
@@ -257,6 +319,9 @@ public final class CorrectionEngine: @unchecked Sendable {
     /// Returns the profile (and assignment bypass) to use for an output. Called on the engine queue before
     /// I/O starts on a new output, and on ``refreshProfile()``.
     public typealias ProfileProvider = @Sendable (OutputInfo) -> (profile: Profile?, bypassed: Bool)
+
+    /// Returns the additional pairs (T25) for an output. Called right after the ``ProfileProvider`` (same moments).
+    public typealias PairProvider = @Sendable (OutputInfo) -> [PairSetting]
 
     // MARK: State
 
@@ -290,6 +355,11 @@ public final class CorrectionEngine: @unchecked Sendable {
     private var profileID: UUID?
     private var preInsert: RenderInsert?
     private var postInsert: RenderInsert?
+    private var pairProvider: PairProvider?
+    /// Latest pair settings (from the provider or ``setPairs(_:)``).
+    private var pairSettings: [PairSetting] = []
+    /// Lane renderers by pair, kept across rebuilds (their programs survive a device restart).
+    private var laneRenderers: [ChannelPair: EQRenderer] = [:]
 
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -357,16 +427,41 @@ public final class CorrectionEngine: @unchecked Sendable {
         publish()
     }
 
-    /// User bypass (ramped, bit-transparent once settled). Combined with the assignment bypass.
+    /// User bypass (ramped, bit-transparent once settled). Combined with the assignment bypass; applies to every pair.
     public var bypass: Bool {
         get { queue.sync { userBypass } }
         set {
             queue.sync {
                 userBypass = newValue
                 renderer.setBypass(userBypass || assignmentBypass)
+                applyPairSettingsLocked()
             }
             publish()
         }
+    }
+
+    /// Set the additional pairs directly (T25; replaces the previous list). With a ``PairProvider`` installed the
+    /// provider's answer replaces this on the next output change or ``refreshProfile()``. While running, profile /
+    /// bypass changes crossfade and enable toggles fade (20 ms) without a stream restart, as long as the pair already
+    /// has a lane; a pair without a lane triggers one debounced rebuild.
+    public func setPairs(_ settings: [PairSetting]) {
+        queue.sync {
+            pairSettings = settings
+            applyPairSettingsLocked()
+        }
+        publish()
+    }
+
+    /// Install the function that lists the additional pairs for an output (see ``ProfileResolver``).
+    public func setPairProvider(_ provider: PairProvider?) {
+        queue.sync { pairProvider = provider }
+        refreshProfile()
+    }
+
+    /// The renderer of an additional pair, once it has a lane (inspection/tests).
+    public func pairRenderer(channels: [Int]) -> EQRenderer? {
+        guard let p = ChannelPair(channels: channels) else { return nil }
+        return queue.sync { laneRenderers[p] }
     }
 
     /// Install (or remove, with nil) the inserts run before and after the EQ (see ``RenderInsert``, docs/host.md).
@@ -682,19 +777,26 @@ public final class CorrectionEngine: @unchecked Sendable {
                 throw CorrectionEngineError.invalidConfiguration("output channels \(wanted) not on \(dev.name) (\(dev.outputChannels) outputs)")
             }
             let out = OutputInfo(uid: dev.uid, name: dev.name, dataSource: dev.outputDataSourceName,
-                                 transport: dev.transportType, isVirtual: dev.isVirtual, channels: channels)
+                                 transport: dev.transportType, isVirtual: dev.isVirtual, channels: channels,
+                                 deviceOutputChannels: dev.outputChannels)
             currentOutput = out
             applyProvider(for: out)
 
             let b = try makeBackend(output: dev)
             var rate = dev.nominalSampleRate > 0 ? dev.nominalSampleRate : b.tapSampleRate
             try? renderer.setSampleRate(rate)
+            let lanePairs = planLanes(for: out).lanes
+            let lanes = lanePairs.map { p -> RenderState.Lane in
+                let r = laneRenderer(for: p)
+                try? r.setSampleRate(rate)
+                return RenderState.Lane(renderer: r, pair: p, enabled: pairSettings.contains { $0.enabled && $0.channels == p.channels })
+            }
             let maxFrames = max(RenderState.defaultMaxFrames, 2 * (configuration.ioBufferFrames ?? 0))
             let tapCh = max(1, b.tapChannelCount)
             var prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
             let rs = RenderState(renderer: renderer, outputChannels: channels, sampleRate: rate, tapChannels: tapCh,
                                  maxFrames: maxFrames,
-                                 inserts: InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post))
+                                 inserts: InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post), lanes: lanes)
             rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
             rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
             let block = rs.makeBlock()
@@ -713,6 +815,7 @@ public final class CorrectionEngine: @unchecked Sendable {
                 b.stop()
                 rate = aggRate
                 try? renderer.setSampleRate(rate)
+                for l in lanes { try? l.renderer.setSampleRate(rate) }
                 rs.setSampleRate(rate)
                 prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
                 _ = rs.mailbox.post(InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post))
@@ -772,12 +875,84 @@ public final class CorrectionEngine: @unchecked Sendable {
     }
 
     private func applyProvider(for out: OutputInfo) {
-        guard let provider else { return }
-        let (p, byp) = provider(out)
-        do { try renderer.setProfile(p) } catch { try? renderer.setProfile(nil) }
-        profileID = p?.id
-        assignmentBypass = byp
-        renderer.setBypass(userBypass || assignmentBypass)
+        if let provider {
+            let (p, byp) = provider(out)
+            do { try renderer.setProfile(p) } catch { try? renderer.setProfile(nil) }
+            profileID = p?.id
+            assignmentBypass = byp
+            renderer.setBypass(userBypass || assignmentBypass)
+        }
+        if let pairProvider { pairSettings = pairProvider(out) }
+        applyPairSettingsLocked()
+    }
+
+    /// The lanes (additional pairs) to allocate for an output: valid requested pairs first, then the device's other
+    /// aligned pairs, up to `maxAdditionalPairs`, never overlapping the primary or each other. Also returns problems.
+    private func planLanes(for out: OutputInfo) -> (lanes: [ChannelPair], problems: [String]) {
+        var lanes: [ChannelPair] = []
+        var used = Set(out.channels)
+        var problems: [String] = []
+        let cap = configuration.maxAdditionalPairs
+        for s in pairSettings {
+            if let why = Self.pairProblem(s.channels, deviceOutputChannels: out.deviceOutputChannels, primary: out.channels) {
+                problems.append(why); continue
+            }
+            let p = ChannelPair(channels: s.channels)!
+            if lanes.contains(p) { continue }
+            if used.contains(p.left) || used.contains(p.right) {
+                problems.append("pair \(p.displayName) overlaps another pair"); continue
+            }
+            guard lanes.count < cap else { problems.append("pair \(p.displayName): more than \(cap) additional pairs"); continue }
+            lanes.append(p); used.insert(p.left); used.insert(p.right)
+        }
+        for p in ChannelPair.pairs(outputChannels: out.deviceOutputChannels) where lanes.count < cap {
+            if used.contains(p.left) || used.contains(p.right) { continue }
+            lanes.append(p); used.insert(p.left); used.insert(p.right)
+        }
+        return (lanes, problems)
+    }
+
+    private func laneRenderer(for p: ChannelPair) -> EQRenderer {
+        if let r = laneRenderers[p] { return r }
+        var cfg = configuration.renderer
+        cfg.maxChannels = 2
+        let r = EQRenderer(configuration: cfg, sampleRate: renderer.sampleRate)
+        laneRenderers[p] = r
+        return r
+    }
+
+    /// Pushes `pairSettings` to the lane renderers and the IO thread's per-lane enable targets (queue). Pairs without a
+    /// lane in the running stream schedule a rebuild.
+    private func applyPairSettingsLocked() {
+        var statuses: [PairStatus] = []
+        var problems: [String] = []
+        var needRebuild = false
+        let out = currentOutput
+        let rs = render
+        var enabledByPair: [ChannelPair: Bool] = [:]
+        let plannable = Set(out.map { planLanes(for: $0).lanes } ?? [])
+        for s in pairSettings {
+            guard let p = ChannelPair(channels: s.channels) else {
+                problems.append("pair \(s.channels) is not two channels"); continue
+            }
+            if let out, let why = Self.pairProblem(s.channels, deviceOutputChannels: out.deviceOutputChannels, primary: out.channels) {
+                problems.append(why); continue
+            }
+            let r = laneRenderer(for: p)
+            do { try r.setProfile(s.profile) } catch {
+                problems.append("pair \(p.displayName): \(error)"); try? r.setProfile(nil)
+            }
+            r.setBypass(userBypass || s.bypassed)
+            enabledByPair[p] = s.enabled
+            if let rs, s.enabled, plannable.contains(p), rs.laneIndex(of: p) == nil { needRebuild = true }
+            statuses.append(PairStatus(channels: s.channels, enabled: s.enabled, profileID: s.profile?.id,
+                                       bypassed: userBypass || s.bypassed))
+        }
+        rs?.setLaneTargets { enabledByPair[$0] ?? false }
+        if let out { problems += planLanes(for: out).problems.filter { !problems.contains($0) } }
+        statuses.sort { ($0.channels.first ?? 0) < ($1.channels.first ?? 0) }
+        setBase { $0.pairs = statuses; $0.pairProblems = problems }
+        if needRebuild { scheduleRestart("channel pairs changed") }
     }
 }
 
@@ -841,8 +1016,71 @@ final class RenderState: @unchecked Sendable {
     var retiredOwners: [AnyObject] = []
     var sampleRate: Double { rate.pointee }
 
+    /// An additional stereo pair (T25): its own renderer writing `pair`'s two channels from the same tap input.
+    struct Lane {
+        var renderer: EQRenderer
+        var pair: ChannelPair
+        /// Initial state (no fade-in at stream start).
+        var enabled: Bool
+    }
+
+    /// Lane renderers (strong owners, control side only).
+    let laneOwners: [EQRenderer]
+    let lanePairs: [ChannelPair]
+    let laneCount: Int
+    /// IO-thread renderer references (no retain/release when used via `_withUnsafeGuaranteedRef`).
+    private let laneRefs: UnsafeMutablePointer<Unmanaged<EQRenderer>>
+    /// Device channel of lane l's left/right at [2l], [2l+1].
+    private let laneChannels: UnsafeMutablePointer<Int>
+    /// Enable target per lane (1 / 0), written by the control side (plain word stores).
+    private let laneTarget: UnsafeMutablePointer<Float>
+    /// Current fade gain per lane (IO thread).
+    private let laneGain: UnsafeMutablePointer<Float>
+    private let lanePeak: UnsafeMutablePointer<Float>
+    /// Per-cycle output pointers of every lane (2 per lane; base nil-equivalent tracked in `laneValid`).
+    private let laneOut: UnsafeMutablePointer<EQChannelPointer>
+    private let laneValid: UnsafeMutablePointer<Int>
+    private let laneSlice: UnsafeMutablePointer<EQChannelPointer>
+    /// Enable/disable fade length.
+    static let laneFadeSeconds = 0.02
+
+    func laneIndex(of p: ChannelPair) -> Int? { lanePairs.firstIndex(of: p) }
+
+    func laneTargetIsOn(_ p: ChannelPair) -> Bool { laneIndex(of: p).map { laneTarget[$0] > 0 } ?? false }
+
+    /// Sets every lane's enable target (control side; the IO thread fades towards it).
+    func setLaneTargets(_ enabled: (ChannelPair) -> Bool) {
+        for l in 0..<laneCount { laneTarget[l] = enabled(lanePairs[l]) ? 1 : 0 }
+    }
+
+    /// Per-lane enabled target and peak meter (dBFS) for status.
+    func laneLevels() -> [(pair: ChannelPair, peakDBFS: Double)] {
+        (0..<laneCount).map { (lanePairs[$0], Self.dbfs(lanePeak[$0])) }
+    }
+
     init(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double, tapChannels: Int = 2,
-         maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty) {
+         maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty, lanes: [Lane] = []) {
+        laneOwners = lanes.map(\.renderer)
+        lanePairs = lanes.map(\.pair)
+        laneCount = lanes.count
+        let lc = max(1, lanes.count)
+        laneRefs = .allocate(capacity: lc)
+        laneChannels = .allocate(capacity: 2 * lc)
+        laneTarget = .allocate(capacity: lc)
+        laneGain = .allocate(capacity: lc)
+        lanePeak = .allocate(capacity: lc)
+        laneOut = .allocate(capacity: 2 * lc)
+        laneValid = .allocate(capacity: lc)
+        laneSlice = .allocate(capacity: 2)
+        for (i, l) in lanes.enumerated() {
+            (laneRefs + i).initialize(to: Unmanaged.passUnretained(l.renderer))
+            laneChannels[2 * i] = l.pair.left
+            laneChannels[2 * i + 1] = l.pair.right
+            laneTarget[i] = l.enabled ? 1 : 0
+            laneGain[i] = l.enabled ? 1 : 0
+            lanePeak[i] = 0
+            laneValid[i] = 0
+        }
         self.renderer = renderer
         rendererRef = Unmanaged.passUnretained(renderer)
         outCount = outputChannels.count
@@ -886,6 +1124,8 @@ final class RenderState: @unchecked Sendable {
         meterMS.deallocate()
         stats.deallocate()
         rate.deallocate()
+        laneRefs.deallocate(); laneChannels.deallocate(); laneTarget.deallocate(); laneGain.deallocate()
+        lanePeak.deallocate(); laneOut.deallocate(); laneValid.deallocate(); laneSlice.deallocate()
     }
 
     func setSampleRate(_ r: Double) { rate.pointee = r }
@@ -925,6 +1165,13 @@ final class RenderState: @unchecked Sendable {
         for k in 0..<outCount {
             if let p = Self.channel(outList, outChannels[k]) { outPtrs[nOut] = p; nOut += 1 }
         }
+        for l in 0..<laneCount {
+            if let a = Self.channel(outList, laneChannels[2 * l]), let b = Self.channel(outList, laneChannels[2 * l + 1]) {
+                laneOut[2 * l] = a; laneOut[2 * l + 1] = b; laneValid[l] = 1
+            } else {
+                laneValid[l] = 0
+            }
+        }
         let frames = io.frameCount
         if nIn > 0, nOut > 0, frames > 0 {
             var done = 0
@@ -946,6 +1193,7 @@ final class RenderState: @unchecked Sendable {
                     rendererRef._withUnsafeGuaranteedRef {
                         $0.process(inputs: sp, inputCount: k, outputs: op, outputCount: nOut, frameCount: n)
                     }
+                    if laneCount > 0 { renderLanes(inputs: sp, inputCount: k, offset: done, frames: n) }
                 } else {
                     for c in 0..<nIn {
                         let src = inPtrs[c]
@@ -955,6 +1203,7 @@ final class RenderState: @unchecked Sendable {
                     rendererRef._withUnsafeGuaranteedRef {
                         $0.process(inputs: ip, inputCount: nIn, outputs: op, outputCount: nOut, frameCount: n)
                     }
+                    if laneCount > 0 { renderLanes(inputs: ip, inputCount: nIn, offset: done, frames: n) }
                 }
                 if let postFn = pair.postFn, let postCtx = pair.postCtx {
                     postFn(postCtx, UnsafeRawPointer(outSlice), nOut, n)
@@ -973,6 +1222,48 @@ final class RenderState: @unchecked Sendable {
         if load > 1 { st.pointee.late &+= 1 }
         st.pointee.ioDelta = io.outputSampleTime - io.inputSampleTime
         st.pointee.lastFrames = io.frameCount
+    }
+
+    /// Renders every enabled (or fading) lane from the same input slice into its pair's channels (IO thread).
+    /// Lanes run after the primary EQ and before the post insert, which only processes the primary pair.
+    @inline(__always)
+    private func renderLanes(inputs: UnsafeMutablePointer<EQChannelPointer>, inputCount: Int, offset: Int, frames n: Int) {
+        let step = Float(1 / max(1, rate.pointee * Self.laneFadeSeconds))
+        let decay = Float(exp(-Double(n) / max(1, rate.pointee * Self.meterSeconds)))
+        for l in 0..<laneCount {
+            let target = laneTarget[l]
+            var g = laneGain[l]
+            if laneValid[l] == 0 { continue }
+            if target == 0 && g == 0 { lanePeak[l] *= decay; continue }
+            for c in 0..<2 {
+                let o = laneOut[2 * l + c]
+                laneSlice[c] = EQChannelPointer(base: o.base + offset * o.stride, stride: o.stride)
+            }
+            let ls = laneSlice
+            (laneRefs + l).pointee._withUnsafeGuaranteedRef {
+                $0.process(inputs: inputs, inputCount: inputCount, outputs: ls, outputCount: 2, frameCount: n)
+            }
+            var pk: Float = 0
+            if g == target {
+                for c in 0..<2 {
+                    let p = laneSlice[c]
+                    if g != 1 { for i in 0..<n { p.base[i * p.stride] *= g } }
+                    for i in 0..<n { let a = abs(p.base[i * p.stride]); if a > pk { pk = a } }
+                }
+            } else {
+                let a = laneSlice[0], b = laneSlice[1]
+                for i in 0..<n {
+                    if g < target { g = min(target, g + step) } else if g > target { g = max(target, g - step) }
+                    a.base[i * a.stride] *= g
+                    b.base[i * b.stride] *= g
+                    let m = max(abs(a.base[i * a.stride]), abs(b.base[i * b.stride]))
+                    if m > pk { pk = m }
+                }
+                laneGain[l] = g
+            }
+            let held = lanePeak[l] * decay
+            lanePeak[l] = pk > held ? pk : held
+        }
     }
 
     /// Output meter ballistics on `outSlice` (IO thread; plain word stores).
@@ -1005,6 +1296,9 @@ final class RenderState: @unchecked Sendable {
         s.outputLevel = CorrectionEngine.OutputLevel(
             peakDBFS: (0..<outCount).map { Self.dbfs(meterPeak[$0]) },
             rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) })
+        for (pair, peak) in laneLevels() {
+            if let i = s.pairs.firstIndex(where: { $0.channels == pair.channels }) { s.pairs[i].peakDBFS = peak }
+        }
     }
 }
 
@@ -1020,18 +1314,32 @@ extension CorrectionEngine {
                                        frameCount: Int, tapFirstChannel: Int, tapChannelCount: Int,
                                        inputSampleTime: Double = 0, outputSampleTime: Double = 0,
                                        pre: RenderInsert? = nil, post: RenderInsert? = nil,
-                                       maxFrames: Int? = nil) -> Status {
+                                       maxFrames: Int? = nil,
+                                       additionalPairs: [(renderer: EQRenderer, channels: [Int])] = []) -> Status {
         let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
                              tapChannels: tapChannelCount, maxFrames: maxFrames ?? RenderState.defaultMaxFrames,
-                             inserts: InsertPairRT(pre: pre, post: post))
+                             inserts: InsertPairRT(pre: pre, post: post), lanes: testLanes(additionalPairs))
         rs.setInsertLatency(pre: pre, post: post)
         rs.renderCycle(TapIO(input: input, output: output, frameCount: frameCount, tapFirstChannel: tapFirstChannel,
                              tapChannelCount: tapChannelCount, inputSampleTime: inputSampleTime,
                              outputSampleTime: outputSampleTime, hostTime: 0))
         var s = Status.initial
+        s.pairs = additionalPairs.map { PairStatus(channels: $0.channels, enabled: true) }
         rs.merge(into: &s)
         withExtendedLifetime((pre?.owner, post?.owner)) {}
         return s
+    }
+
+    static func testLanes(_ pairs: [(renderer: EQRenderer, channels: [Int])]) -> [RenderState.Lane] {
+        pairs.compactMap { p in ChannelPair(channels: p.channels).map { RenderState.Lane(renderer: p.renderer, pair: $0, enabled: true) } }
+    }
+
+    /// Sets the enable target of additional pair `index` of a ``makeIOCycleBody`` body (the IO side fades to it).
+    @_spi(Testing)
+    public static func setIOCyclePairEnabled(_ keepAlive: AnyObject, index: Int, enabled: Bool) {
+        guard let rs = keepAlive as? RenderState, index >= 0, index < rs.laneCount else { return }
+        let target = rs.lanePairs[index]
+        rs.setLaneTargets { $0 == target ? enabled : (rs.laneTargetIsOn($0)) }
     }
 }
 
@@ -1041,10 +1349,12 @@ extension CorrectionEngine {
     @_spi(Testing)
     public static func makeIOCycleBody(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double,
                                        tapFirstChannel: Int, tapChannelCount: Int,
-                                       pre: RenderInsert? = nil, post: RenderInsert? = nil)
+                                       pre: RenderInsert? = nil, post: RenderInsert? = nil,
+                                       additionalPairs: [(renderer: EQRenderer, channels: [Int])] = [])
         -> (keepAlive: AnyObject, body: (UnsafePointer<AudioBufferList>, UnsafeMutablePointer<AudioBufferList>, Int) -> Void) {
         let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
-                             tapChannels: tapChannelCount, inserts: InsertPairRT(pre: pre, post: post))
+                             tapChannels: tapChannelCount, inserts: InsertPairRT(pre: pre, post: post),
+                             lanes: testLanes(additionalPairs))
         rs.activeOwners = [pre?.owner, post?.owner].compactMap { $0 }
         rs.setInsertLatency(pre: pre, post: post)
         let block = rs.makeBlock()

@@ -55,7 +55,7 @@ profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
 
 ## Audio safety rules (`measure`)
 
-`measure` is the only command that makes sound.
+`measure` and `miccal measure` are the only commands that make sound.
 
 - It plays **only on virtual devices** (transport `virtual`, e.g. Wing Simulator) unless you pass
   `--allow-physical-output`. With that flag, **sound comes out of your speakers.**
@@ -64,7 +64,9 @@ profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
 - Before playing it prints the exact signal, level and device. `--dry-run` resolves everything and prints that plan
   without playing or recording.
 - It never changes default devices, volumes or sample rates. Both devices must already run at the same nominal rate.
-- No other command does audio I/O. `devices` only enumerates. `analyze` and `verify` are offline.
+- `miccal measure` reuses `measure`'s plan and checks, so the same rules apply to it (virtual outputs only unless
+  `--allow-physical-output`, mandatory `--level` ≤ −6, announcement first, `--dry-run`).
+- No other command does audio I/O. `devices` only enumerates. `analyze`, `verify` and `miccal derive` are offline.
 
 The macOS Microphone permission for `measure` belongs to the terminal app you run it from, not to `mpcal`.
 
@@ -80,6 +82,7 @@ mpcal analyze                      Analyse a saved sweep recording (offline)
 mpcal average                      Spatially average measurements
 mpcal fit                          Fit PEQ to a target
 mpcal verify                       Check a measurement (optionally with a profile applied) against a target
+mpcal miccal derive|measure        Derive a cal file for an uncalibrated mic from a reference   (measure: AUDIBLE on physical outputs)
 mpcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|bypass|resolve|default
 mpcal profile autoeq search|import
 ```
@@ -315,6 +318,105 @@ If the band and the usable range don't overlap, it exits 1. Exit status 4 when a
 preset deliberately makes only gentle cuts above 300 Hz, a ±3 dB check of a room fit above the transition can still
 fail by design. Pass `--band` (e.g. `--band 70:300`) to check what the fit was meant to achieve.
 
+### miccal
+
+Mic transfer calibration (T26): derive a calibration file for an uncalibrated microphone (the DUT) from a known
+reference. Background and how to measure well: [user guide](user-guide.md#calibrating-a-mic-from-a-reference).
+
+| `--method` | Reference | Result |
+|---|---|---|
+| `substitution` | Calibrated reference mic measured first, then the DUT at exactly the same spot. | DUT − (reference − reference cal) |
+| `side-by-side` | Reference mic and DUT recorded at the same time on two input channels. | same |
+| `loopback` | Electrical loopback into a line/interface input: the source is flat (0 dB). | DUT (input chain) |
+| `known-response` | A source whose response is already known, e.g. a speaker measured earlier with a calibrated mic (a measurement JSON or response file). | DUT − known |
+
+The derived curve is smoothed (default 1/12 octave, narrowing to 1/24 octave below 50 Hz; dB-domain mean on a log
+axis), normalised to 0 dB at 1 kHz (`--normalize-at`), resampled to 24 points/octave over the common span, and **held
+flat outside the trustworthy range** (each held point is flagged in the JSON). The level removed at 1 kHz (DUT minus
+corrected reference, i.e. relative sensitivity including any gain difference) is written as the `*1000Hz <dB>` header
+(REW/Dayton layout) or as `Sens Factor` (miniDSP layout). It is relative, not an absolute sensitivity.
+
+The **trustworthy range** is the longest contiguous range (preferring the one containing 1 kHz) where every input's
+usable range (from its quality report) contains the frequency, the combined effective SNR of the two measurements
+(`−10·log10(10^(−SNR_dut/10) + 10^(−SNR_ref/10))`, per octave band) is at least `--min-snr` (20 dB), the reference
+calibration covers the frequency, and `--range` (if given) allows it. Plain response files carry no quality data: the
+range is then just the data overlap (with a warning).
+
+The written file stores the **mic's response** (what `--mic-cal` subtracts), like vendor files and REW. With
+`--write-correction` it stores the negated curve instead and says so in a comment; load such a file with
+`--mic-cal-invert`. Both layouts round-trip through the importer (`measure --mic-cal`, the app's mic-cal import).
+
+Warnings (stderr; JSON `warnings[].code`): `levelMismatch` (reference-mic methods, > 12 dB apart at 1 kHz),
+`inconsistentRepeats` (repeats of one side differ by > 1 dB in shape), `reflectionRipple` (the unsmoothed ratio ripples
+by > 1 dB RMS: reflections reach the two measurements differently; gate shorter, measure closer), `narrowTrustedRange`
+(narrower than 50 Hz–15 kHz), `normalizationOutsideTrustedRange`, `noQualityData`, `referenceCalibrationLimited`.
+Exit 1 (`miccal-failed`) when no frequency is trustworthy or the inputs don't overlap; nothing is written then.
+
+#### miccal derive (offline)
+
+```
+mpcal miccal derive --method <method> --dut <file> [--dut <file> …] [--reference <file> …]
+                    [--reference-cal <file> [--reference-cal-invert]] [<derive options>]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--method` | required | `substitution`, `side-by-side`, `loopback`, `known-response`. |
+| `--dut <file>` | required | DUT measurement: measurement JSON (from `measure`/`analyze`/`average`; preferred, it carries the quality data) or a response table. Repeat to average several; their spread is checked. If the file was measured with a mic cal applied, its uncalibrated response is used. |
+| `--reference <file>` | required except `loopback` | Reference mic measurement (reference-mic methods) or the known response (`known-response`). Repeatable. |
+| `--reference-cal <file>` | — | Reference mic's calibration (reference-mic methods only). The reference's *uncalibrated* response is used with it. Without it, a reference measured with `--mic-cal` uses its saved calibrated response; a reference without any calibration gives a result relative to that uncalibrated mic (warning). |
+| `--reference-cal-invert` | off | The reference cal file stores the correction (as `--mic-cal-invert`). |
+
+Derive options (shared with `miccal measure`):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--smoothing default\|none\|N` | `default` | 1/12 oct above 200 Hz → 1/24 oct below 50 Hz; `none`; or constant 1/N octave. |
+| `--min-snr <dB>` | 20 | Minimum combined effective SNR for the trustworthy range. |
+| `--range lo:hi` | — | Further limit the trustworthy range (e.g. `30:18k`). |
+| `--normalize-at <Hz>` | 1000 | Normalisation frequency. |
+| `--points-per-octave <n>` | 24 | Output grid density (3–96). |
+| `--format rew\|minidsp` | `rew` | `rew`: `*1000Hz` header, `*` comments, `Freq(Hz)<TAB>dB` rows (parses back as Dayton). `minidsp`: `"Sens Factor =…dB, SERNO: …"` first line. |
+| `--write-correction` | off | Store the correction instead of the response (load with `--mic-cal-invert`). |
+| `--serial <s>` | — | DUT serial number, written into the file. |
+| `--label <text>` | — | Comment line in the file. |
+| `--save <file>` | — | Write the calibration file. Without it only the report is printed. |
+
+JSON (`--json`): `method`, `offsetDB`, `normalizationFrequency`, `trustedRange {low, high}`, `smoothing`,
+`repeatSpreadDB`, `reflectionRippleDB`, `warnings`, `notes`, `format`, `storesCorrection`, `savedTo`, and `points`
+(`frequency`, `dB`, `trusted` for every written point).
+
+#### miccal measure (AUDIBLE on physical outputs)
+
+One sweep, then the same derivation. Substitution needs a mic swap between two sweeps, so it is not offered here: run
+`mpcal measure` for each mic (reference with `--mic-cal`, or without and pass `--reference-cal` later), then
+`miccal derive --method substitution`.
+
+```
+mpcal miccal measure --method side-by-side|loopback|known-response --output <output> --out-channel <n[,n…]>
+                     --input <input> --dut-channel <n> [--reference-channel <n>] [--known <file>] --level <dBFS>
+                     [sweep options] [--save-dut <file>] [--save-reference <file>] [--allow-physical-output] [--dry-run]
+                     [<derive options>] [--reference-cal <file>]
+```
+
+| Option | Meaning |
+|---|---|
+| `--dut-channel <n>` | 0-based input channel of the DUT. |
+| `--reference-channel <n>` | Reference mic channel, recorded in the same capture (`side-by-side`, required), or a reference input (`loopback`, optional). |
+| `--known <file>` | Known source response (`known-response`, required). |
+| `--level`, `--output`, `--out-channel`, `--input`, sweep options, `--allow-physical-output`, `--dry-run` | As for `measure`; the plan and every safety check are `measure`'s own. |
+| `--save-dut`, `--save-reference` | Save the analysed measurement JSONs (the reference with `--reference-cal` applied), to re-derive later with `miccal derive`. |
+
+Example (side by side, reference UMIK on input 1, DUT on input 2 of a Scarlett, monitor on output 2):
+
+```
+mpcal miccal measure --method side-by-side --output Scarlett --out-channel 1 --input Scarlett \
+  --reference-channel 0 --dut-channel 1 --reference-cal umik-7100000.txt --level -40 --dry-run
+# then without --dry-run and with --allow-physical-output (AUDIBLE), raising --level step by step:
+mpcal miccal measure ... --level -20 --repeats 4 --allow-physical-output \
+  --serial 1234 --save dut-cal.txt --save-dut dut.json --save-reference ref.json
+```
+
 ### profile
 
 Manage stored profiles and which output uses which profile. Resolution order for an output: global bypass, then the
@@ -328,6 +430,22 @@ Commands that address an output share these options:
 | `--match-uid <uid>` | Address an output by UID without looking it up (works for absent devices). |
 | `--match-name <name>` | Address an output by name (fallback rule, case-insensitive, no lookup). |
 | `--data-source <name>` | Data-source qualifier, e.g. `"Headphones"` vs `"Internal Speakers"`. |
+| `--pair <l,r>` | Stereo pair of **0-based** output channels the rule is for (T25), e.g. `--pair 2,3` = the app's outputs 3–4. Omit for the device's default pair (every rule written before T25 means that). With `--device` the pair is checked against the device's output count. Also accepts `2-3`. |
+
+**Channel pairs (T25).** On a multi-output interface each stereo pair can have its own profile: system audio is
+duplicated to the default pair and to every *additional* pair that has an enabled rule. `assign --pair` creates (or
+updates) an enabled rule for that pair; `unassign --pair` removes it, so the pair stops playing; `bypass on|off --pair`
+bypasses only that pair; `resolve --pair` shows the pair's profile and whether it is rendered (`active`; JSON adds
+`pair` and `active`). The default profile never applies to an additional pair. A rule naming the default pair
+explicitly (`--pair 0,1` on a usual device) beats a pair-less rule of the same specificity. Turning an additional pair
+off while keeping its profile is done in the app (More → Devices → Channel pairs); such rules show `"enabled": false`
+in the JSON. Example: Scarlett monitors on outs 1–2, headphone amp on outs 3–4:
+
+```sh
+mpcal profile assign "Studio monitors" --device Scarlett
+mpcal profile assign "HD 650 (AutoEq)" --device Scarlett --pair 2,3
+mpcal profile resolve --device Scarlett --pair 2,3
+```
 
 | Command | Usage | Notes |
 |---|---|---|
@@ -338,10 +456,10 @@ Commands that address an output share these options:
 | `duplicate` | `mpcal profile duplicate <profile> [--name <name>]` | Copy under a new id (default name "`<name>` copy"). |
 | `import` | `mpcal profile import <file> [--format auto\|eqapo\|rew\|camilladsp\|mpprofile] [--name <name>] [--kind speakers\|headphones\|other] [--sample-rate <Hz>]` | `eqapo` = Equalizer APO / AutoEq ParametricEQ.txt; `rew` = REW filter settings text; `camilladsp` = YAML; `mpprofile` = MonitorPower JSON (gets a fresh id). `auto` (default) detects from the content. `--sample-rate` (default 48000) converts bandwidth-in-octaves to Q. |
 | `export` | `mpcal profile export <profile> --format eqapo\|rew\|camilladsp\|mpprofile\|fir-wav --out <file> [--sample-rate <Hz>] [--fir-length <taps>]` | `fir-wav` writes the EQ's minimum-phase impulse response as a float WAV (stereo when the channels differ). Defaults 48000 Hz, 32768 taps. |
-| `assign` | `mpcal profile assign <profile> (--device … \| --match-uid … \| --match-name …) [--data-source …]` | Use a profile for an output. |
-| `unassign` | `mpcal profile unassign (--device … \| --match-uid … \| --match-name …) [--data-source …]` | Remove the rule. |
-| `bypass` | `mpcal profile bypass on\|off [--device … \| --match-uid … \| --match-name …] [--data-source …]` | Global bypass, or for one output's rule. |
-| `resolve` | `mpcal profile resolve (--device … \| --match-uid … \| --match-name …) [--data-source …]` | Which profile would apply, and why (e.g. `via rule:name`, `no correction (no-match)`). |
+| `assign` | `mpcal profile assign <profile> (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Use a profile for an output (or one of its stereo pairs). |
+| `unassign` | `mpcal profile unassign (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Remove the rule. |
+| `bypass` | `mpcal profile bypass on\|off [--device … \| --match-uid … \| --match-name …] [--data-source …] [--pair l,r]` | Global bypass, or for one output's (pair's) rule. |
+| `resolve` | `mpcal profile resolve (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Which profile would apply, and why (e.g. `via rule:name`, `no correction (no-match)`; for a pair without an enabled rule: `not rendered`). |
 | `default` | `mpcal profile default <profile>\|none` | Profile for outputs no rule matches. |
 
 Format caveats: the codecs are checked against each format's documentation and source, never against the real

@@ -41,6 +41,26 @@ data-source change the engine asks the resolver before audio starts on the new o
 change (save, assignment) re-resolves the current output. The app only writes assignments
 (`DeviceMatch` with UID + name + optional data source) through the store.
 
+## Channel pairs on multi-output devices (T25)
+
+`DeviceSummary` carries `defaultPair` (live: `AudioDevice.preferredStereoChannels`), `stereoPairs` and a
+`resolverOutput` with the pair information; `EngineStatus.pairs` mirrors the engine's `Status.pairs`.
+
+- **Devices tab → Channel pairs** (only devices with more than two outputs): `ProfileManagerModel.pairRows(for:)` —
+  one row per pair: the main (default) pair (toggle fixed on; its profile picker writes the device's pair-less rule,
+  i.e. the same rule as the assignment table above), then each other pair with **On** (`setPairEnabled` →
+  `AssignmentTable.setEnabled`), profile (`setPairProfile`; on a pair without a rule this creates an enabled rule)
+  and **Bypass** (`setPairBypass`). Rules are written device-wide (UID + name, no data source) with `pair` set;
+  pairs the device doesn't have (rules from another device or hand-written) are shown with a red problem and can't
+  be switched on.
+- **Menu**: `AppModel.activePairs` (resolver-based, so it works with any `EngineControlling`): "Also playing on —
+  Outputs 3–4 · profile / bypassed / no correction", with a warning icon for a problem (missing profile).
+- The live engine needs nothing extra: `ProfileResolver.attach` installs the pair provider, and every assignment
+  change re-resolves through the store observer (crossfade / 20 ms fade, no stream restart for the device's aligned
+  pairs). Engine details: `docs/engine.md` → "Several stereo pairs on one device".
+- Not built: per-pair measurement in the wizard (the wizard already measures any output channels; the result is
+  assigned to a pair in the Devices tab).
+
 ## UX flow
 
 **Menu bar** (MenuBarExtra, window style, `LSUIElement` — no Dock icon):
@@ -201,7 +221,8 @@ permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, 
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
 `menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-lr-1-setup`, `wizard-lr-2-level`,
 `wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
-`more-devices.png`, `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
+`more-devices.png`, `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
+with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`. `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
 rendering shows controls in their inactive-window look (grey switches/accents).
 

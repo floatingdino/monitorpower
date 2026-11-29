@@ -19,18 +19,45 @@ public final class ProfileResolver: @unchecked Sendable {
         public var uid: String?
         public var name: String?
         public var dataSource: String?
+        /// The device's default (primary) stereo pair; nil = outputs 1–2 (T25).
+        public var defaultPair: ChannelPair?
+        /// The device's output channel count, for validating additional pairs; nil = unknown (not validated).
+        public var outputChannels: Int?
 
-        public init(uid: String?, name: String?, dataSource: String?) {
+        public init(uid: String?, name: String?, dataSource: String?, defaultPair: ChannelPair? = nil,
+                    outputChannels: Int? = nil) {
             self.uid = uid; self.name = name; self.dataSource = dataSource
+            self.defaultPair = defaultPair; self.outputChannels = outputChannels
         }
 
         public init(device: AudioDevice) {
-            self.init(uid: device.uid, name: device.name, dataSource: device.outputDataSourceName)
+            self.init(uid: device.uid, name: device.name, dataSource: device.outputDataSourceName,
+                      defaultPair: device.outputChannels >= 2 ? ChannelPair(channels: device.preferredStereoChannels) : nil,
+                      outputChannels: device.outputChannels)
         }
 
         public init(_ info: CorrectionEngine.OutputInfo) {
-            self.init(uid: info.uid, name: info.name, dataSource: info.dataSource)
+            self.init(uid: info.uid, name: info.name, dataSource: info.dataSource,
+                      defaultPair: ChannelPair(channels: info.channels), outputChannels: info.deviceOutputChannels)
         }
+
+        /// Default pair used for resolution.
+        var effectiveDefaultPair: ChannelPair { defaultPair ?? .front }
+    }
+
+    /// Outcome for one additional stereo pair of an output (T25).
+    public struct PairDecision: Equatable, Sendable {
+        public var output: Output
+        public var pair: ChannelPair
+        /// Rendered (an enabled rule exists and the pair is valid on the device).
+        public var enabled: Bool
+        public var profile: Profile?
+        public var bypassed: Bool
+        public var reason: AssignmentTable.Resolution.Reason
+        /// Pair not on the device, overlapping the default pair, or its profile couldn't be loaded (then it plays flat).
+        public var problem: String?
+        /// The pair itself can't be rendered on this device (not on it / overlapping the default pair).
+        public var isInvalidPair: Bool
     }
 
     /// Outcome for one output.
@@ -51,6 +78,7 @@ public final class ProfileResolver: @unchecked Sendable {
     private var engine: CorrectionEngine?
     private var storeToken: UUID?
     private var last: Decision?
+    private var lastPairs: [PairDecision] = []
     private var callbacks: [UUID: @Sendable (Decision) -> Void] = [:]
 
     public init(store: ProfileStore) {
@@ -62,16 +90,68 @@ public final class ProfileResolver: @unchecked Sendable {
     /// Most recent decision made for an attached engine.
     public var lastDecision: Decision? { lock.withLock { last } }
 
-    /// Resolve an output (reads the store; no side effects).
+    /// Most recent additional-pair decisions made for an attached engine.
+    public var lastPairDecisions: [PairDecision] { lock.withLock { lastPairs } }
+
+    /// Resolve an output's default pair (reads the store; no side effects).
     public func resolve(_ output: Output) -> Decision {
         let (table, issue) = store.loadAssignments()
-        let r = table.resolve(uid: output.uid, name: output.name, dataSource: output.dataSource)
+        let r = table.resolve(uid: output.uid, name: output.name, dataSource: output.dataSource, pair: nil,
+                              defaultPair: output.effectiveDefaultPair)
         var problem = issue.map { "assignments: \($0.message)" }
         var profile: Profile?
         if let id = r.profileID {
             do { profile = try store.load(id: id) } catch { problem = "profile \(id) could not be loaded: \(error)" }
         }
         return Decision(output: output, profile: profile, bypassed: r.bypassed, reason: r.reason, problem: problem)
+    }
+
+    /// Resolve one channel pair of an output (nil or the default pair = ``resolve(_:)``'s answer as a pair decision).
+    public func resolve(_ output: Output, pair: ChannelPair) -> PairDecision {
+        resolve(output, pair: pair, table: store.loadAssignments().table)
+    }
+
+    private func resolve(_ output: Output, pair: ChannelPair, table: AssignmentTable) -> PairDecision {
+        let def = output.effectiveDefaultPair
+        let r = table.resolve(uid: output.uid, name: output.name, dataSource: output.dataSource, pair: pair, defaultPair: def)
+        var pairProblem: String?
+        if pair != def {
+            if !pair.isWellFormed {
+                pairProblem = "pair \(pair) is not two distinct channels"
+            } else if let n = output.outputChannels, !pair.fits(outputChannels: n) {
+                pairProblem = "outputs \(pair.displayName) are not on this device (\(n) outputs)"
+            } else if pair.left == def.left || pair.left == def.right || pair.right == def.left || pair.right == def.right {
+                pairProblem = "outputs \(pair.displayName) overlap the main pair \(def.displayName)"
+            }
+        }
+        var problem = pairProblem
+        var profile: Profile?
+        if let id = r.profileID {
+            do { profile = try store.load(id: id) } catch { problem = problem ?? "profile \(id) could not be loaded: \(error)" }
+        }
+        return PairDecision(output: output, pair: pair, enabled: r.active && pairProblem == nil,
+                            profile: profile, bypassed: r.bypassed, reason: r.reason, problem: problem,
+                            isInvalidPair: pairProblem != nil)
+    }
+
+    /// Every additional pair (other than the default pair) that a rule names for this output, enabled or not, with
+    /// problems for pairs the device doesn't have.
+    public func resolvePairs(_ output: Output) -> [PairDecision] {
+        let table = store.loadAssignments().table
+        return table.additionalPairs(uid: output.uid, name: output.name, dataSource: output.dataSource,
+                                     defaultPair: output.effectiveDefaultPair)
+            .map { resolve(output, pair: $0, table: table) }
+    }
+
+    /// The engine settings for an output's additional pairs (invalid pairs left out; they are in ``resolvePairs(_:)``).
+    public func pairSettings(_ output: Output) -> [CorrectionEngine.PairSetting] {
+        Self.settings(resolvePairs(output))
+    }
+
+    static func settings(_ ds: [PairDecision]) -> [CorrectionEngine.PairSetting] {
+        ds.filter { !$0.isInvalidPair }
+            .map { CorrectionEngine.PairSetting(channels: $0.pair.channels, enabled: $0.enabled, profile: $0.profile,
+                                                bypassed: $0.bypassed) }
     }
 
     /// Called with every decision applied to the attached engine. Returns a token for ``removeDecisionHandler(_:)``.
@@ -91,7 +171,9 @@ public final class ProfileResolver: @unchecked Sendable {
     public func apply(for output: Output, to engine: CorrectionEngine) throws -> Decision {
         let d = resolve(output)
         try engine.apply(profile: d.profile, assignmentBypassed: d.bypassed)
-        let hs: [@Sendable (Decision) -> Void] = lock.withLock { last = d; return Array(callbacks.values) }
+        let pairs = resolvePairs(output)
+        engine.setPairs(Self.settings(pairs))
+        let hs: [@Sendable (Decision) -> Void] = lock.withLock { last = d; lastPairs = pairs; return Array(callbacks.values) }
         for h in hs { h(d) }
         return d
     }
@@ -108,6 +190,12 @@ public final class ProfileResolver: @unchecked Sendable {
             if !hs.isEmpty { DispatchQueue.global(qos: .utility).async { for h in hs { h(d) } } }
             return (d.profile, d.bypassed)
         }
+        engine.setPairProvider { [weak self] info in
+            guard let self else { return [] }
+            let ds = self.resolvePairs(Output(info))
+            self.lock.withLock { self.lastPairs = ds }
+            return Self.settings(ds)
+        }
         let token = store.addObserver { [weak self] _ in
             guard let self, let e = self.lock.withLock({ self.engine }) else { return }
             e.refreshProfile()
@@ -123,5 +211,6 @@ public final class ProfileResolver: @unchecked Sendable {
         }
         if let t { store.removeObserver(t) }
         e?.setProfileProvider(nil)
+        e?.setPairProvider(nil)
     }
 }

@@ -228,6 +228,11 @@ private struct AssignmentsTab: View {
                 .frame(width: 160)
                 Spacer()
             }
+            let multi = manager.app.outputs.filter(\.hasMultiplePairs)
+            if !multi.isEmpty {
+                Divider()
+                ChannelPairsSection(manager: manager, devices: multi)
+            }
             Divider()
             Picker("Default profile (outputs without a rule)", selection: Binding<UUID?>(
                 get: { table.defaultProfileID }, set: { manager.setDefaultProfile($0) })) {
@@ -239,6 +244,51 @@ private struct AssignmentsTab: View {
             Spacer()
         }
         .padding(12)
+    }
+}
+
+/// Stereo pairs of devices with more than two outputs (T25): the default pair plus every other pair with an on/off
+/// toggle, a profile picker and bypass. System audio is duplicated to every pair that is on.
+private struct ChannelPairsSection: View {
+    @Bindable var manager: ProfileManagerModel
+    let devices: [DeviceSummary]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Channel pairs").font(.headline)
+            Text("Send the corrected sound to more than one pair of outputs, each with its own profile — e.g. monitors on outputs 1–2 and headphones on 3–4.")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(devices) { d in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(d.name) — \(d.outputChannels) outputs").font(.callout.weight(.medium))
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                        GridRow { Text("Outputs").bold(); Text("On").bold(); Text("Profile").bold(); Text("Bypass").bold(); Text("") }
+                            .font(.caption)
+                        ForEach(manager.pairRows(for: d)) { row in
+                            GridRow {
+                                Text(row.pair.displayName + (row.isDefault ? " (main)" : "")).monospacedDigit()
+                                Toggle("", isOn: Binding(get: { row.enabled },
+                                                         set: { manager.setPairEnabled($0, pair: row.pair, of: d) }))
+                                    .labelsHidden()
+                                    .disabled(row.isDefault || row.problem != nil)
+                                    .help(row.isDefault ? "The main pair always plays" : "Play the corrected sound on outputs \(row.pair.displayName)")
+                                Picker("", selection: Binding<UUID?>(get: { row.profileID },
+                                                                     set: { manager.setPairProfile($0, pair: row.pair, of: d) })) {
+                                    Text("No correction").tag(UUID?.none)
+                                    ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
+                                }
+                                .labelsHidden().frame(width: 220)
+                                Toggle("", isOn: Binding(get: { row.bypassed },
+                                                         set: { manager.setPairBypass($0, pair: row.pair, of: d) }))
+                                    .labelsHidden()
+                                Text(row.problem ?? row.reason).font(.caption2)
+                                    .foregroundStyle(row.problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

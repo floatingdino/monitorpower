@@ -19,7 +19,7 @@ Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `Render
 | `CorrectionEngine` | Owns the tap backend + aggregate + IOProc; output selection (`.followDefault` / `.device(uid:)`); rebuilds on device events; status/observability; permission watchdog; safety guards. |
 | `RenderInsert` | Dependency-free C-callback hook for a pre-EQ and a post-EQ insert (MPHost's plug-in chains). See "Inserts" below. |
 | `TapBackend` (internal) | `SystemTapBackend` wraps MPAudio's `SystemAudioTap` for every source: `SystemAudioTap.Options` with `includedPIDs` / `deviceUID` / `stream` (T20) describes global, device-scoped and include-list taps, and `start(bufferFrameSize:)` sets the IO buffer before `AudioDeviceStart`. (`DescribedTapBackend` and the duplicated HAL helpers were deleted in T22; preferred stereo channels and the hog-mode owner come from `AudioDevice.preferredStereoChannels` / `hogModeOwnerPID`.) |
-| `ProfileResolver` | `ProfileStore` + `AssignmentTable` → profile + bypass for an output (uid / name / data source); installs itself as the engine's profile provider and re-resolves on store changes. |
+| `ProfileResolver` | `ProfileStore` + `AssignmentTable` → profile + bypass for an output (uid / name / data source) and, per additional stereo pair, `PairDecision`s (T25); installs itself as the engine's profile and pair provider and re-resolves on store changes. |
 
 Tap sources (`CorrectionEngine.TapSource`):
 
@@ -146,6 +146,52 @@ debug: 0 allocations, 2 balanced retain/release pairs per cycle on closure conte
 `EngineInsertTests` run real Apple AUs (AUPeakLimiter pre, AUNBandEQ post) through this IOProc body: −3.00 dB at
 1 kHz as composed, insert latency 96 frames.
 
+## Several stereo pairs on one device (T25)
+
+A multi-output interface (e.g. Scarlett outs 1–2 = monitors, 3–4 = headphone amp) can get system audio on several
+stereo pairs at once, each pair with its own profile.
+
+```
+ tap (stereo) ──► EQRenderer (main, configuration.outputChannels / preferred pair) ──► post insert ──► meter ──► outs 1–2
+              ├─► lane EQRenderer (2 ch) ──► fade gain ──► lane meter ──► outs 3–4
+              └─► lane EQRenderer (2 ch) ──► …                           ──► outs 5–6
+```
+
+* **Main pair** = the existing single-pair path (`renderer`, `outputChannels` or the device's preferred stereo
+  channels, `ProfileProvider`, `apply(profile:)`, inserts, `Status.outputLevel`). Unchanged; with no lanes the IO
+  cycle is bit-identical (`testMainPairUnchangedByAdditionalPairs`).
+* **Additional pairs**: `CorrectionEngine.PairSetting { channels, enabled, profile, bypassed }`, set with
+  `setPairs(_:)` or a `PairProvider` (`setPairProvider`, installed by `ProfileResolver.attach`). Each pair has its
+  own 2-channel `EQRenderer` (preamp, limiter, NaN guard, crossfaded program swaps, ramped bypass); the user
+  `bypass` applies to every pair. The pre insert's output (or the raw tap) feeds every pair; the post insert and
+  `Status.outputLevel` cover the main pair only. `Status.pairs` (`PairStatus`: channels, enabled, profile, bypass,
+  peak meter) and `Status.pairProblems` report them.
+* **Lanes** are allocated at every (re)build on the engine queue: the valid requested pairs first, then the device's
+  other aligned pairs (2–3, 4–5, …), up to `Configuration.maxAdditionalPairs` (default 8), never overlapping the main
+  pair or each other. Lane renderers are cached per pair across rebuilds. So profile changes (crossfade), bypass
+  (ramp) and **enable/disable** never restart the stream: enable is a per-lane target (plain word store) that the
+  IO thread follows with a 20 ms linear fade; a fully disabled lane is skipped and its channels are not written.
+  Only a newly requested pair without a lane (non-aligned, or beyond the cap at the last build) triggers one
+  debounced rebuild ("channel pairs changed").
+* **Validation**: `CorrectionEngine.pairProblem(_:deviceOutputChannels:primary:)` refuses non-pairs, channels beyond
+  the device's output count (`OutputInfo.deviceOutputChannels`, new) and overlaps with the main pair; refused
+  settings are listed in `Status.pairProblems` and never rendered.
+* **Resolution**: `ProfileResolver.resolvePairs(_:)` returns a `PairDecision` per additional pair named by a rule
+  (`AssignmentTable.additionalPairs`), enabled only for an enabled rule on a pair the device has (`isInvalidPair`
+  + `problem` otherwise; a missing profile plays flat with a problem). `ProfileResolver.Output` carries
+  `defaultPair` and `outputChannels` (from `OutputInfo` / `AudioDevice`). Rules: `docs/user-guide.md` and
+  `MPProfile/DeviceAssignment.swift` (schema 2; schema-1 rules mean "the default pair").
+* **Realtime**: lane state is raw preallocated memory (renderer refs as `Unmanaged`, channels, target, gain, meter);
+  `testIOCycleWithPairsIsRealtimeSafe` runs the IOProc body with two lanes ×2000 while another thread swaps a
+  lane's program, toggles a lane's bypass and its enable target: 0 allocations (and 0 retain/release in release).
+* **Measured offline** (`testEachPairGetsItsOwnResponse`): impulse on the tap, main pair = speakers EQ, outs 3–4 =
+  headphone EQ, outs 5–6 = per-channel EQ (10-band left, band-limit right): every channel equals its own analytic
+  cascade within 0.01 dB (20 Hz–20 kHz). The enable fade is monotonic with no step larger than one fade increment,
+  and the main pair is unaffected (`testPairEnableTogglesFadeWithoutTouchingTheMainPair`).
+* **Unverified live**: rendering several pairs on a real multi-output interface (needs the System Audio Recording
+  permission and someone at the outputs). Per-pair *measurement* in the wizard is not built; measure each pair with
+  the wizard's output channel selection and assign the result to the pair.
+
 ## Latency budget (48 kHz)
 
 | Stage | Frames | Notes |
@@ -247,6 +293,12 @@ terminal it is attributed to the terminal and will report `permissionMissing`. E
 Permissions: the microphone prompt comes first (needed to record the Wing input; skipped when already decided), then
 starting the tap triggers the System Audio Recording prompt; the engine start is retried (3 s first-cycle watchdog
 per attempt) until the permission arrives or the wait runs out. Denied → `permissionMissing` immediately.
+
+First passing run (T29, both permissions granted to the "MonitorPower (Dev)"-signed bundle): ch0 0.022 dB, ch1 0.035 dB.
+Two fixes were needed (details in `docs/process-tap.md` → Gotchas): the tap aggregate is created without
+`kAudioAggregateDeviceTapAutoStartKey` (with it the IOProc never ran while nothing tapped was playing — the
+"IOProc never ran … permission reads granted" failure), and the self-test keeps a silent IOProc running on X32 before
+the engine starts, because a device-stream tap only captures output that was already running when it started.
 
 JSON (`LiveSelfTest.Result`, pretty-printed, sorted keys, ISO-8601 date):
 

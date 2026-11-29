@@ -225,6 +225,63 @@ public final class ProfileManagerModel {
         }
     }
 
+    // MARK: Channel pairs (T25)
+
+    /// One stereo pair of a multi-output device in the Devices tab.
+    public struct PairRow: Identifiable, Equatable, Sendable {
+        public var id: ChannelPair { pair }
+        public var pair: ChannelPair
+        /// The device's default pair: always rendered (its toggle is fixed on); resolved like any device rule.
+        public var isDefault: Bool
+        public var enabled: Bool
+        /// The rule's profile (kept while bypassed / disabled).
+        public var profileID: UUID?
+        public var bypassed: Bool
+        public var reason: String
+        public var problem: String?
+    }
+
+    /// The rule key for `pair` of `device` (device-wide, any data source; nil pair for the default pair).
+    public static func pairMatch(_ device: DeviceSummary, _ pair: ChannelPair) -> DeviceMatch {
+        DeviceMatch(deviceUID: device.uid, deviceName: device.name, pair: pair == device.defaultPair ? nil : pair)
+    }
+
+    /// Rows for every stereo pair of `device` (default pair first).
+    public func pairRows(for device: DeviceSummary) -> [PairRow] {
+        let t = app.assignments
+        let pairs = device.stereoPairs + t.additionalPairs(uid: device.uid, name: device.name, dataSource: device.outputDataSource,
+                                                            defaultPair: device.defaultPair).filter { !device.stereoPairs.contains($0) }
+        return pairs.map { p in
+            let isDefault = p == device.defaultPair
+            let r = t.resolve(uid: device.uid, name: device.name, dataSource: device.outputDataSource,
+                              pair: isDefault ? nil : p, defaultPair: device.defaultPair)
+            var problem: String?
+            if !p.fits(outputChannels: device.outputChannels) {
+                problem = "Outputs \(p.displayName) are not on this device (\(device.outputChannels) outputs)"
+            }
+            let profileID = r.assignment?.profileID ?? (r.reason == .globalDefault ? r.profileID : nil)
+            return PairRow(pair: p, isDefault: isDefault, enabled: isDefault || (r.active && problem == nil),
+                           profileID: profileID, bypassed: r.assignment?.bypassed ?? false,
+                           reason: isDefault ? AppModel.describe(r.reason) : (r.assignment == nil ? "Not used" : "Assigned to these outputs"),
+                           problem: problem)
+        }
+    }
+
+    /// Turns an additional pair on/off (the default pair can't be turned off).
+    public func setPairEnabled(_ on: Bool, pair: ChannelPair, of device: DeviceSummary) {
+        guard pair != device.defaultPair else { return }
+        app.updateAssignments { $0.setEnabled(on, for: Self.pairMatch(device, pair)) }
+    }
+
+    /// Picks the profile for a pair (nil = flat). On an additional pair without a rule this also turns it on.
+    public func setPairProfile(_ id: UUID?, pair: ChannelPair, of device: DeviceSummary) {
+        app.updateAssignments { $0.assign(id, to: Self.pairMatch(device, pair)) }
+    }
+
+    public func setPairBypass(_ on: Bool, pair: ChannelPair, of device: DeviceSummary) {
+        app.updateAssignments { $0.setBypassed(on, for: Self.pairMatch(device, pair)) }
+    }
+
     // MARK: Targets & mic calibrations
 
     public func importTarget(from url: URL) {

@@ -92,6 +92,12 @@ extension EngineStatus {
                   addedLatencyFrames: s.latency?.addedFrames, restarts: s.restarts, lastRebuildReason: s.lastRebuildReason,
                   outputPeakDBFS: s.outputLevel?.maxPeakDBFS, outputRMSDBFS: s.outputLevel?.maxRMSDBFS,
                   effectsActive: s.hasPreInsert || s.hasPostInsert, effectsLatencyFrames: s.latency?.insertFrames ?? 0)
+        pairs = s.pairs.compactMap { p in
+            ChannelPair(channels: p.channels).map {
+                EnginePairStatus(pair: $0, enabled: p.enabled, profileID: p.profileID, bypassed: p.bypassed,
+                                 peakDBFS: s.phase == .running ? p.peakDBFS : nil)
+            }
+        }
     }
 }
 
@@ -142,7 +148,8 @@ extension DeviceSummary {
         self.init(uid: d.uid, name: d.name, transport: d.transportType.rawValue, isVirtual: d.isVirtual,
                   inputChannels: d.inputChannels, outputChannels: d.outputChannels, sampleRate: d.nominalSampleRate,
                   outputDataSource: d.outputDataSourceName, inputDataSource: d.inputDataSourceName,
-                  isDefaultOutput: d.isDefaultOutput, isDefaultInput: d.isDefaultInput)
+                  isDefaultOutput: d.isDefaultOutput, isDefaultInput: d.isDefaultInput,
+                  defaultPair: d.outputChannels >= 2 ? (ChannelPair(channels: d.preferredStereoChannels) ?? .front) : .front)
     }
 }
 

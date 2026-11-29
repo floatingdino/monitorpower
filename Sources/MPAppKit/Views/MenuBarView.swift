@@ -78,6 +78,26 @@ public struct MenuBarView: View {
 
     // MARK: Output / profile
 
+    /// Additional pairs that are on (T25): outputs, profile, bypass.
+    private var pairsList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Also playing on").font(.caption).foregroundStyle(.secondary)
+            ForEach(model.activePairs) { p in
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.split.2x1").foregroundStyle(.secondary)
+                    Text("Outputs \(p.pair.displayName)").monospacedDigit()
+                    Text(p.bypassed ? "bypassed" : (p.profile?.name ?? "no correction"))
+                        .foregroundStyle(.secondary).lineLimit(1)
+                    if let problem = p.problem {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(problem)
+                    }
+                }
+                .font(.caption)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private var outputSection: some View {
         if let out = model.currentOutput {
@@ -93,6 +113,7 @@ public struct MenuBarView: View {
                 if let info = model.activeProfile {
                     Text(info.reason + (info.problem.map { " — \($0)" } ?? "")).font(.caption2).foregroundStyle(.secondary)
                 }
+                if !model.activePairs.isEmpty { pairsList }
                 Toggle("Bypass (compare with uncorrected)", isOn: Binding(get: { model.bypass }, set: { model.bypass = $0 }))
                     .disabled(!model.engineStatus.isRunning)
                     .font(.callout)

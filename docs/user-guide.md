@@ -252,6 +252,51 @@ shape, not verified against a reference). The parsers have been tested on hand-w
 Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`. Manage them in
 More → Microphones.
 
+## Calibrating a mic from a reference
+
+No cal file for a mic (a second measurement mic, a lavalier, an interface input)? Derive one by comparing it with
+something already known. This is command-line only for now (`mpcal miccal`, see the
+[CLI reference](cli.md#miccal)); the app imports the resulting file like any vendor file.
+
+**Methods**
+
+- **Reference mic, substitution**: measure the speaker with your calibrated mic, then put the uncalibrated mic (the
+  "DUT") at exactly the same spot and measure again. `mpcal measure` twice, then
+  `mpcal miccal derive --method substitution --dut dut.json --reference ref.json --reference-cal ref-cal.txt`.
+- **Reference mic, side by side**: both mics on two inputs of the same interface, recorded by one sweep:
+  `mpcal miccal measure --method side-by-side --reference-channel … --dut-channel … --reference-cal …`.
+- **Loopback** (line/interface inputs): a cable from an output to the input; the source is electrically flat, so the
+  result is the input chain's own response.
+- **Known source**: a speaker whose response you measured earlier with a calibrated mic (keep that measurement JSON):
+  measure it again with the DUT at the same position and level, `--method known-response --known speaker.json`.
+
+**What it computes.** DUT response = DUT measurement minus the reference measurement corrected by the reference's cal
+file (or minus the known response). The curve is smoothed (1/12 octave, finer at the bottom), set to 0 dB at 1 kHz and
+written in the usual convention (the mic's own response, subtracted when used). The level difference at 1 kHz goes in
+the file's `*1000Hz` header; it is the DUT's sensitivity *relative to the reference in your setup* (gain included), not
+an absolute figure, and like every sensitivity header it is not applied.
+
+**Trustworthy range.** A transfer calibration is only as good as both measurements. MonitorPower takes the range where
+both measurements' usable range and combined effective SNR (≥ 20 dB) are good and the reference cal has data. Outside
+it the file just repeats the edge value (flat), and the report marks those points. Typical limits: the bottom octave
+(speaker output and room noise) and the very top (reference cal coverage, speaker roll-off). Use measurement JSON files
+rather than exported text: only they carry the quality data.
+
+**Getting a good result**
+
+- Same position, same orientation (both on-axis, or both 90°), nothing moved between the two measurements. A jig or a
+  marked stand helps for substitution; for side by side, capsules as close together as possible and equidistant from
+  the speaker, then swap them and repeat to average out the position difference.
+- Measure close to the speaker (e.g. 30–50 cm) and keep surfaces away from the mics. Reflections that reach the two mics
+  differently show up as ripple in the result; the report warns (`reflectionRipple`) when the unsmoothed comparison
+  ripples by more than 1 dB. Gating the impulse response shorter or moving closer fixes it.
+- Same gain, a healthy level and several repeats (`--repeats`, or several `--dut` files). The report warns when the
+  levels differ a lot (`levelMismatch`) or repeats disagree (`inconsistentRepeats`).
+- The result can never be better than the reference's own cal file, and only covers what the reference covers.
+
+Verified only on simulated mics and rooms (the derived curve matches the simulated DUT within 0.15 dB inside the
+trustworthy range); not yet tried with real microphones.
+
 ---
 
 ## Profiles and per-device assignment
@@ -274,6 +319,21 @@ More → **Devices** (`more-devices.png`) holds the **assignment rules**:
 - Remove a rule with its trash icon. Add one with "Add output".
 
 `mpcal profile resolve --device …` explains which rule wins for a device.
+
+**Channel pairs** (`more-devices-pairs.png`): for an interface with more than two outputs the Devices tab lists its
+stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp on outputs 3–4.
+
+- The **main** pair (the device's default stereo outputs, usually 1–2) always plays and uses the rules above.
+- Every other pair has an **On** switch, its own **profile** and **Bypass**. Switch a pair on and the corrected Mac
+  audio also plays there, through that pair's profile. Picking a profile for a pair that has none also switches it on.
+  Switching it off fades it out and keeps the profile choice for next time.
+- The default profile is never used for an extra pair; "No correction" plays the plain Mac audio there.
+- Changes apply while playing, without a dropout on the other pairs. The menu (`menu-pairs.png`) lists the extra pairs
+  that are on under "Also playing on".
+- Measuring: measure each pair separately in the wizard (pick that pair's output channels in Setup) and assign the
+  saved profile to the pair here.
+- From the command line: `mpcal profile assign <profile> --device <device> --pair 2,3` (0-based channels; see
+  `docs/cli.md`).
 
 ---
 

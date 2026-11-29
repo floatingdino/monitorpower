@@ -48,11 +48,14 @@ public struct DeviceSummary: Identifiable, Equatable, Hashable, Sendable {
     public var inputDataSource: String?
     public var isDefaultOutput: Bool
     public var isDefaultInput: Bool
+    /// The device's default (preferred) stereo output pair; the engine's main pair (T25).
+    public var defaultPair: ChannelPair
 
     public init(uid: String, name: String, transport: String = "usb", isVirtual: Bool = false,
                 inputChannels: Int = 0, outputChannels: Int = 0, sampleRate: Double = 48_000,
                 outputDataSource: String? = nil, inputDataSource: String? = nil,
-                isDefaultOutput: Bool = false, isDefaultInput: Bool = false) {
+                isDefaultOutput: Bool = false, isDefaultInput: Bool = false, defaultPair: ChannelPair = .front) {
+        self.defaultPair = defaultPair
         self.uid = uid; self.name = name; self.transport = transport; self.isVirtual = isVirtual
         self.inputChannels = inputChannels; self.outputChannels = outputChannels; self.sampleRate = sampleRate
         self.outputDataSource = outputDataSource; self.inputDataSource = inputDataSource
@@ -61,6 +64,35 @@ public struct DeviceSummary: Identifiable, Equatable, Hashable, Sendable {
 
     public var outputIdentity: OutputIdentity {
         OutputIdentity(uid: uid, name: name, dataSource: outputDataSource, isVirtual: isVirtual)
+    }
+
+    /// More than one stereo pair: the Devices tab lists its pairs (T25).
+    public var hasMultiplePairs: Bool { outputChannels > 2 }
+
+    /// The device's stereo pairs: the default pair first, then the other aligned pairs not overlapping it.
+    public var stereoPairs: [ChannelPair] {
+        let others = ChannelPair.pairs(outputChannels: outputChannels).filter {
+            ![$0.left, $0.right].contains(defaultPair.left) && ![$0.left, $0.right].contains(defaultPair.right)
+        }
+        return (defaultPair.fits(outputChannels: outputChannels) ? [defaultPair] : []) + others
+    }
+
+    /// Resolver key with the pair information (default pair + channel count).
+    public var resolverOutput: ProfileResolver.Output {
+        .init(uid: uid, name: name, dataSource: outputDataSource, defaultPair: defaultPair, outputChannels: outputChannels)
+    }
+}
+
+/// One additional stereo pair as the engine reports it (T25).
+public struct EnginePairStatus: Equatable, Sendable {
+    public var pair: ChannelPair
+    public var enabled: Bool
+    public var profileID: UUID?
+    public var bypassed: Bool
+    public var peakDBFS: Double?
+
+    public init(pair: ChannelPair, enabled: Bool, profileID: UUID? = nil, bypassed: Bool = false, peakDBFS: Double? = nil) {
+        self.pair = pair; self.enabled = enabled; self.profileID = profileID; self.bypassed = bypassed; self.peakDBFS = peakDBFS
     }
 }
 
@@ -118,6 +150,8 @@ public struct EngineStatus: Equatable, Sendable {
     public var effectsActive: Bool
     /// Latency of the effects, frames (part of `addedLatencyFrames`).
     public var effectsLatencyFrames: Int
+    /// Additional stereo pairs with a setting (T25).
+    public var pairs: [EnginePairStatus] = []
 
     public init(phase: EnginePhase = .stopped, output: OutputIdentity? = nil, sampleRate: Double = 0,
                 activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0, callbackLoad: Double = 0,

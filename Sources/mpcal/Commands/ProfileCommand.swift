@@ -10,13 +10,22 @@ struct DeviceSelector: ParsableArguments {
     @Option(help: "Address an output by UID without looking it up (works for absent devices).") var matchUid: String?
     @Option(help: "Address an output by name (fallback rule, case-insensitive; no lookup).") var matchName: String?
     @Option(help: "Data-source qualifier, e.g. \"Headphones\" vs \"Internal Speakers\".") var dataSource: String?
+    @Option(help: ArgumentHelp("Stereo pair of 0-based output channels the rule is for, e.g. 2,3 (= app outputs 3–4). Omit for the device's default pair.",
+                               valueName: "l,r"))
+    var pair: String?
 
     var isEmpty: Bool { device == nil && matchUid == nil && matchName == nil }
 
     func validate() throws {
         let n = [device, matchUid, matchName].compactMap { $0 }.count
         if n > 1 { throw ValidationError("Use only one of --device, --match-uid, --match-name") }
+        if let pair, ChannelPair.parse(pair) == nil {
+            throw ValidationError("--pair needs two distinct 0-based channels, e.g. --pair 2,3")
+        }
+        if pair != nil && isEmpty { throw ValidationError("--pair needs --device, --match-uid or --match-name") }
     }
+
+    var channelPair: ChannelPair? { pair.flatMap(ChannelPair.parse) }
 
     /// The rule key plus the identity used for resolution.
     struct Selection {
@@ -25,22 +34,29 @@ struct DeviceSelector: ParsableArguments {
         var name: String?
         var dataSource: String?
         var description: String
+        /// Explicit pair (nil = default pair).
+        var pair: ChannelPair? = nil
     }
 
     func select() throws -> Selection {
+        let p = channelPair
+        let pairText = p.map { " outputs \($0.displayName) (channels \($0))" } ?? ""
         if let device {
             let d = try DeviceResolver.resolve(device, among: try MPCalEnvironment.deviceProvider.devices(), direction: .output)
-            return Selection(match: DeviceMatch(deviceUID: d.uid, deviceName: d.name, dataSource: dataSource),
+            if let p, !p.fits(outputChannels: d.outputChannels) {
+                throw CLIError.usage("--pair \(p): \(d.name) has \(d.outputChannels) output channel(s) (0…\(max(0, d.outputChannels - 1)))")
+            }
+            return Selection(match: DeviceMatch(deviceUID: d.uid, deviceName: d.name, dataSource: dataSource, pair: p),
                              uid: d.uid, name: d.name, dataSource: dataSource ?? d.outputDataSource,
-                             description: "\(d.name) [\(d.uid)]" + (dataSource.map { " / \($0)" } ?? ""))
+                             description: "\(d.name) [\(d.uid)]" + (dataSource.map { " / \($0)" } ?? "") + pairText, pair: p)
         }
         if let matchUid {
-            return Selection(match: .uid(matchUid, dataSource: dataSource), uid: matchUid, name: nil, dataSource: dataSource,
-                             description: "uid \(matchUid)" + (dataSource.map { " / \($0)" } ?? ""))
+            return Selection(match: .uid(matchUid, dataSource: dataSource, pair: p), uid: matchUid, name: nil, dataSource: dataSource,
+                             description: "uid \(matchUid)" + (dataSource.map { " / \($0)" } ?? "") + pairText, pair: p)
         }
         if let matchName {
-            return Selection(match: .name(matchName, dataSource: dataSource), uid: nil, name: matchName, dataSource: dataSource,
-                             description: "name \"\(matchName)\"" + (dataSource.map { " / \($0)" } ?? ""))
+            return Selection(match: .name(matchName, dataSource: dataSource, pair: p), uid: nil, name: matchName, dataSource: dataSource,
+                             description: "name \"\(matchName)\"" + (dataSource.map { " / \($0)" } ?? "") + pairText, pair: p)
         }
         throw CLIError.usage("Specify an output with --device, --match-uid or --match-name")
     }
@@ -78,6 +94,7 @@ struct ProfileCommand: ParsableCommand {
         var s = m.deviceUID.map { "uid \($0)" } ?? m.deviceName.map { "name \"\($0)\"" } ?? "?"
         if let n = m.deviceName, m.deviceUID != nil { s += " (\(n))" }
         if let d = m.dataSource { s += " / \(d)" }
+        if let p = m.pair { s += " pair \(p)" }
         return s
     }
 
@@ -375,6 +392,10 @@ struct ProfileCommand: ParsableCommand {
             var bypassed: Bool
             var reason: String
             var rule: ProfileAssignment?
+            /// The explicit pair asked for (nil = default pair).
+            var pair: ChannelPair?
+            /// Whether the pair is rendered (always true for the default pair).
+            var active: Bool
         }
 
         static func reasonText(_ r: AssignmentTable.Resolution.Reason) -> String {
@@ -397,14 +418,15 @@ struct ProfileCommand: ParsableCommand {
             let sel = try selector.select()
             let (table, issue) = store.loadAssignments()
             if let issue { io.warn(issue.description) }
-            let r = table.resolve(uid: sel.uid, name: sel.name, dataSource: sel.dataSource)
+            let r = table.resolve(uid: sel.uid, name: sel.name, dataSource: sel.dataSource, pair: sel.pair, defaultPair: .front)
             var name: String?
             if let id = r.profileID {
                 do { name = try store.load(id: id).name } catch { io.warn("assigned profile \(id) cannot be loaded: \(error.localizedDescription)") }
             }
             let out = Output(output: sel.description, profileID: r.profileID, profileName: name, bypassed: r.bypassed,
-                             reason: Self.reasonText(r.reason), rule: r.assignment)
+                             reason: Self.reasonText(r.reason), rule: r.assignment, pair: sel.pair, active: r.active)
             try io.emit(out) {
+                if !r.active { return "\(sel.description): not rendered (no enabled rule for this pair)" }
                 if r.bypassed { return "\(sel.description): bypassed (\(out.reason))" }
                 guard let id = r.profileID else { return "\(sel.description): no correction (\(out.reason))" }
                 return "\(sel.description): \"\(name ?? "?")\" (\(id.uuidString)) via \(out.reason)"

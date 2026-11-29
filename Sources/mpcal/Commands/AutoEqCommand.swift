@@ -1,5 +1,8 @@
 import ArgumentParser
 import Foundation
+import MPCore
+import MPCurves
+import MPFit
 import MPProfile
 
 /// Options shared by the AutoEq commands.
@@ -57,6 +60,42 @@ enum AutoEqSupport {
         do { return try runBlocking { try await catalog.loadIndex() } } catch {
             throw CLIError.failure("Cannot load the AutoEq index: \(error.localizedDescription)", code: "autoeq-error")
         }
+    }
+
+    /// Refit summary for `import --refit-target`.
+    struct RefitInfo: Encodable {
+        var target: String
+        var filters: Int
+        var preampDB: Double
+        var bandMin: Double
+        var bandMax: Double
+        var before: ErrorStats
+        var after: ErrorStats
+        var warnings: [String]
+    }
+
+    /// "Refit to my target" (T23): fits `PEQFitter`'s headphone preset to AutoEq's raw measurement curve
+    /// against `target` instead of using AutoEq's own filters. Keeps the profile's name, attribution and
+    /// raw snapshot; replaces filters, preamp, target and the predicted curve. Throws when the result had
+    /// no measurement curves.
+    static func refit(_ fetched: AutoEqProfileFetch, to target: TargetCurve,
+                      config: FitConfig = .headphone) throws -> (Profile, FitResult) {
+        guard let raw = fetched.result.curves?.raw else {
+            throw CLIError.failure("\(fetched.result.entry.name): AutoEq's raw measurement curve is unavailable, so it can't be refitted "
+                                   + "(import without --refit-target to use AutoEq's own filters)", code: "autoeq-error")
+        }
+        let targetResponse = target.response(on: raw.frequencies)
+        let fit = PEQFitter.fit(measurement: raw, target: targetResponse, config: config)
+        var p = fetched.profile
+        p.filters = fit.filters
+        p.preampDB = fit.preampDB
+        p.channelOverrides = nil
+        p.targetID = target.id
+        p.targetCurve = targetResponse
+        if !p.measurements.isEmpty { p.measurements[0].predictedCorrected = fit.predicted }
+        p.notes += "\nRefitted by MonitorPower to \(target.displayName) [\(target.id)] from AutoEq's raw measurement "
+            + "(\(fit.filters.count) filters, RMS error \(Fmt.num(fit.before.rmsDB)) → \(Fmt.num(fit.after.rmsDB)) dB); AutoEq's own filters are not used."
+        return (p, fit)
     }
 
     struct EntryInfo: Encodable {
@@ -131,6 +170,8 @@ struct AutoEqCommand: ParsableCommand {
         @Option(help: "Profile name (default \"<Model> (<source>)\").") var name: String?
         @Option(help: "Also assign the profile to this output device (name or UID of a present device).") var assignDevice: String?
         @Option(help: "Data-source qualifier for --assign-device, e.g. \"Headphones\".") var dataSource: String?
+        @Option(help: "Refit AutoEq's raw measurement to this MonitorPower target (id or file) with the headphone preset, instead of using AutoEq's own filters.")
+        var refitTarget: String?
 
         struct Output: Encodable {
             var profile: ProfileCommand.Summary
@@ -139,6 +180,7 @@ struct AutoEqCommand: ParsableCommand {
             var notice: String
             var warnings: [String]
             var assignedTo: String?
+            var refit: AutoEqSupport.RefitInfo?
         }
 
         /// Chooses the index entry for `model`/`source`.
@@ -164,6 +206,11 @@ struct AutoEqCommand: ParsableCommand {
             let device = try assignDevice.map {
                 try DeviceResolver.resolve($0, among: try MPCalEnvironment.deviceProvider.devices(), direction: .output)
             }
+            // Resolve the refit target before any download, too.
+            let refitCurve = try refitTarget.map { try context.targets.resolve($0) }
+            if let c = refitCurve, c.category != .headphoneOverEar, c.category != .headphoneInEar {
+                io.warn("\(c.displayName) is not a headphone target; refitting to it anyway")
+            }
             let catalog = autoEq.catalog()
             let index = try AutoEqSupport.loadIndex(catalog)
             if case .staleCache(let reason) = index.origin { io.warn("offline (\(reason)); using a cached index at \(index.commit)") }
@@ -177,8 +224,16 @@ struct AutoEqCommand: ParsableCommand {
                                        code: "autoeq-error")
             }
             let result = fetched.result
+            var toSave = fetched.profile
+            var refitInfo: AutoEqSupport.RefitInfo?
+            if let curve = refitCurve {
+                let (p, fit) = try AutoEqSupport.refit(fetched, to: curve)
+                toSave = p
+                refitInfo = .init(target: curve.id, filters: fit.filters.count, preampDB: fit.preampDB, bandMin: fit.bandMin,
+                                  bandMax: fit.bandMax, before: fit.before, after: fit.after, warnings: fit.warnings)
+            }
             let saved: Profile
-            do { saved = try store.save(fetched.profile) } catch {
+            do { saved = try store.save(toSave) } catch {
                 throw CLIError.failure("Cannot save profile: \(error.localizedDescription)", code: "io-error")
             }
             var assigned: String?
@@ -189,9 +244,11 @@ struct AutoEqCommand: ParsableCommand {
             fetched.warnings.forEach { io.warn($0) }
             let summary = ProfileCommand.summary(saved, table: store.loadAssignments().table)
             try io.emit(Output(profile: summary, entry: .init(entry), attribution: result.attribution,
-                               notice: AutoEqAttribution.notice, warnings: fetched.warnings, assignedTo: assigned)) {
+                               notice: AutoEqAttribution.notice, warnings: fetched.warnings, assignedTo: assigned,
+                               refit: refitInfo)) {
                 var lines = ["Imported \"\(saved.name)\" (\(saved.id.uuidString)): \(saved.filters.count) filters, "
-                             + "preamp \(Fmt.db(saved.preampDB, 2)) dB",
+                             + "preamp \(Fmt.db(saved.preampDB, 2)) dB"
+                             + (refitInfo.map { " — refitted to \($0.target) from AutoEq's raw measurement (RMS error \(Fmt.num($0.before.rmsDB)) → \(Fmt.num($0.after.rmsDB)) dB)" } ?? ""),
                              ProfileSupport.filterRows(saved.filters),
                              "Attribution:", result.attribution.notesText]
                 if let assigned { lines.append("Assigned to \(assigned)") }

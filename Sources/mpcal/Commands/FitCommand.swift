@@ -9,6 +9,14 @@ import MPProfile
 struct SmoothingArgument: ExpressibleByArgument, Equatable {
     var value: FitSmoothing
     init(_ v: FitSmoothing) { value = v }
+    /// How a default is shown in `--help` (the value you would type: `6`, `variable`, `none`).
+    var defaultValueDescription: String {
+        switch value {
+        case .none: return "none"
+        case .variable: return "variable"
+        case .fractionalOctave(let n): return "\(n) (1/\(n) octave)"
+        }
+    }
     init?(argument: String) {
         switch argument.lowercased() {
         case "none", "0": value = .none
@@ -37,12 +45,27 @@ struct FitCommand: CalCommand {
         The correction band is clamped to the measurement's usable range (where its effective SNR \
         is high enough, from the quality report; a note is printed when this narrows --fmin/--fmax) \
         so noise is never "corrected". --ignore-usable-range fits the full band anyway.
+
+        Left/right: --measurement-left and --measurement-right (instead of --measurement) fit each \
+        speaker on its own measurement and save one profile with per-channel EQ; --link averages \
+        both and fits one linked correction instead. Either way the channels are level-matched in \
+        --level-match-band (default 300:3000 Hz; --no-level-match to skip), the measured difference \
+        is reported, and the preamps share one headroom figure so neither channel can clip. The \
+        band is clamped to the intersection of both usable ranges.
         """)
 
     enum Preset: String, ExpressibleByArgument, CaseIterable { case room, headphone, generic }
 
     @OptionGroup var global: GlobalOptions
-    @Option(help: "Measurement JSON (or a response table file).") var measurement: String
+    @Option(help: "Measurement JSON (or a response table file). Required unless --measurement-left/--measurement-right are given.")
+    var measurement: String?
+    @Option(help: "Left speaker's measurement (with --measurement-right): per-channel fit.") var measurementLeft: String?
+    @Option(help: "Right speaker's measurement (with --measurement-left): per-channel fit.") var measurementRight: String?
+    @Flag(help: "With --measurement-left/-right: average both and fit one linked correction instead of one per channel.")
+    var link = false
+    @Flag(help: "With --measurement-left/-right: don't level-match the channels.") var noLevelMatch = false
+    @Option(help: "Band whose mean level is matched between left and right, lo:hi Hz.")
+    var levelMatchBand: FrequencyBand = FrequencyBand(low: 300, high: 3000)
     @Option(help: "Target id (see `targets list`) or a target file.") var target: String
     @Option(help: "room | headphone | generic (default: from the target's category).") var preset: Preset?
     @Option(help: "Maximum number of filters.") var maxFilters: Int?
@@ -65,7 +88,21 @@ struct FitCommand: CalCommand {
     @Flag(help: "Fit the full band even where the measurement's quality report says the SNR is too low.")
     var ignoreUsableRange = false
 
+    /// True for the left/right path.
+    var isStereo: Bool { measurementLeft != nil || measurementRight != nil }
+
     func validate() throws {
+        if isStereo {
+            guard measurementLeft != nil, measurementRight != nil else {
+                throw ValidationError("--measurement-left and --measurement-right go together")
+            }
+            guard measurement == nil else {
+                throw ValidationError("Use either --measurement or --measurement-left/--measurement-right, not both")
+            }
+        } else {
+            guard measurement != nil else { throw ValidationError("Missing expected argument '--measurement <measurement>'") }
+            if link || noLevelMatch { throw ValidationError("--link and --no-level-match need --measurement-left/--measurement-right") }
+        }
         if let m = maxFilters, !(1...64).contains(m) { throw ValidationError("--max-filters must be 1…64") }
         if let b = maxBoost, !(0...24).contains(b) { throw ValidationError("--max-boost must be 0…24 dB") }
         if let c = maxCut, !(0...40).contains(c) { throw ValidationError("--max-cut must be 0…40 dB (a positive magnitude)") }
@@ -159,6 +196,37 @@ struct FitCommand: CalCommand {
         var warnings: [String]
         var profileID: UUID?
         var exports: [String]
+        /// Left/right details (per-channel path only).
+        var stereo: StereoOutput?
+    }
+
+    /// Per-channel result of the left/right path.
+    struct ChannelOutput: Encodable {
+        var channel: String
+        var measurement: String
+        var filters: [PEQFilter]
+        var preampDB: Double
+        var fitPreampDB: Double
+        var levelTrimDB: Double
+        var bandMin: Double
+        var bandMax: Double
+        var before: ErrorStats
+        var after: ErrorStats
+    }
+
+    struct StereoOutput: Encodable {
+        var mode: String
+        var linked: Bool
+        var levelMatch: Bool
+        var levelMatchBandMin: Double
+        var levelMatchBandMax: Double
+        /// Mean level left − right over the level-match band, as measured, dB.
+        var measuredLevelDifferenceDB: Double
+        /// After correction, before the trim, dB.
+        var correctedLevelDifferenceDB: Double
+        var sharedHeadroomDB: Double
+        var left: ChannelOutput
+        var right: ChannelOutput
     }
 
     /// Runs the fit and builds the (unsaved) profile.
@@ -177,7 +245,111 @@ struct FitCommand: CalCommand {
         return (result, profile)
     }
 
+    /// Builds the per-channel profile from a stereo fit.
+    static func stereoProfile(left: MeasurementDocument, right: MeasurementDocument, target: TargetCurve,
+                              result r: StereoFit.Result, profileName: String, kind: Profile.Kind) -> Profile {
+        let targetResponse = target.response(on: left.response.frequencies)
+        let snapL = MeasurementSnapshot(label: left.label ?? "Left speaker", date: left.createdAt, channel: .left,
+                                        raw: left.response, predictedCorrected: r.left.predicted)
+        let snapR = MeasurementSnapshot(label: right.label ?? "Right speaker", date: right.createdAt, channel: .right,
+                                        raw: right.response, predictedCorrected: r.right.predicted)
+        let modeText = r.mode == .linked ? "one linked correction from the L/R average" : "separate left/right corrections"
+        var p = Profile(name: profileName, kind: kind, targetID: target.id, targetCurve: targetResponse,
+                        measurements: [snapL, snapR],
+                        notes: "Fitted to \(target.displayName), \(modeText); L−R level \(Fmt.db(r.measuredLevelDifferenceDB, 2)) dB measured "
+                            + "(\(Fmt.hz(r.levelMatchBandMin))–\(Fmt.hz(r.levelMatchBandMax)) Hz), trims L \(Fmt.num(r.leftTrimDB, 2)) / R \(Fmt.num(r.rightTrimDB, 2)) dB.",
+                        source: .measured)
+        p.stereoEQ = StereoEQ(left: EQSettings(preampDB: r.leftPreampDB, filters: r.left.filters),
+                              right: EQSettings(preampDB: r.rightPreampDB, filters: r.right.filters))
+        return p
+    }
+
+    /// Left/right path of `execute`.
+    private func executeStereo(_ io: CommandIO, leftPath: String, rightPath: String) throws {
+        let ctx = context
+        let left = try MeasurementDocument.load(leftPath)
+        let right = try MeasurementDocument.load(rightPath)
+        let curve = try ctx.targets.resolve(target)
+        let p = effectivePreset(for: curve)
+        var cfg = fitConfig(preset: p)
+        var clamp: BandClamp?
+        if !ignoreUsableRange {
+            let ranges = [left.quality?.usableClosedRange, right.quality?.usableClosedRange].compactMap { $0 }
+            if let first = ranges.first {
+                let lo = ranges.map(\.lowerBound).max() ?? first.lowerBound, hi = ranges.map(\.upperBound).min() ?? first.upperBound
+                guard hi > lo else {
+                    throw CLIError.failure("The left and right usable ranges don't overlap; re-measure or pass --ignore-usable-range",
+                                           code: "unusable-measurement")
+                }
+                clamp = try Self.clamp(&cfg, to: lo...hi)
+                if let c = clamp {
+                    io.note("Fit band clamped to both measurements' usable range: \(Fmt.hz(c.requestedMin))–\(Fmt.hz(c.requestedMax)) Hz → "
+                            + "\(Fmt.hz(c.fittedMin))–\(Fmt.hz(c.fittedMax)) Hz (--ignore-usable-range to fit the full band)")
+                }
+            }
+        }
+        let options = StereoFit.Options(mode: link ? .linked : .separate, levelMatch: !noLevelMatch,
+                                        levelMatchBand: levelMatchBand.range)
+        let r = StereoFit.fit(left: left.response, right: right.response, target: { curve.response(on: $0) },
+                              config: cfg, options: options)
+        let defaultKind: Profile.Kind = p == .headphone ? .headphones : (p == .room ? .speakers : .other)
+        var profile = Self.stereoProfile(left: left, right: right, target: curve, result: r,
+                                         profileName: name ?? "\(curve.displayName) L/R fit", kind: kind ?? defaultKind)
+        var savedID: UUID?
+        if saveProfile {
+            do { profile = try ctx.profileStore.save(profile) } catch {
+                throw CLIError.failure("Cannot save profile: \(error.localizedDescription)", code: "io-error")
+            }
+            savedID = profile.id
+        }
+        var exported: [String] = []
+        for spec in export {
+            let w = try ProfileSupport.export(profile, format: spec.format, to: fileURL(spec.path),
+                                              sampleRate: sampleRate, firLength: firLength)
+            w.forEach { io.warn($0) }
+            exported.append("\(spec.format.rawValue):\(spec.path)")
+        }
+        func channel(_ name: String, _ path: String, _ f: FitResult, _ pre: Double, _ trim: Double) -> ChannelOutput {
+            ChannelOutput(channel: name, measurement: path, filters: f.filters, preampDB: pre, fitPreampDB: f.preampDB,
+                          levelTrimDB: trim, bandMin: f.bandMin, bandMax: f.bandMax, before: f.before, after: f.after)
+        }
+        let stereo = StereoOutput(mode: r.mode.rawValue, linked: profile.isStereoLinked, levelMatch: options.levelMatch,
+                                  levelMatchBandMin: r.levelMatchBandMin, levelMatchBandMax: r.levelMatchBandMax,
+                                  measuredLevelDifferenceDB: r.measuredLevelDifferenceDB,
+                                  correctedLevelDifferenceDB: r.correctedLevelDifferenceDB, sharedHeadroomDB: r.sharedHeadroomDB,
+                                  left: channel("left", leftPath, r.left, r.leftPreampDB, r.leftTrimDB),
+                                  right: channel("right", rightPath, r.right, r.rightPreampDB, r.rightTrimDB))
+        let out = Output(target: curve.id, preset: p.rawValue, config: cfg, usableRangeClamp: clamp, filters: r.left.filters,
+                         preampDB: r.leftPreampDB, maxCascadeGainDB: r.left.maxCascadeGainDB,
+                         bandMin: r.left.bandMin, bandMax: r.left.bandMax, targetOffsetDB: r.left.targetOffsetDB,
+                         before: r.left.before, after: r.left.after, warnings: r.warnings,
+                         profileID: savedID, exports: exported, stereo: stereo)
+        try io.emit(out) {
+            var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), "
+                         + (r.mode == .linked ? "one linked correction from the left/right average" : "separate left/right corrections")
+                         + ", band \(Fmt.hz(r.left.bandMin))–\(Fmt.hz(r.left.bandMax)) Hz" + (clamp != nil ? " (clamped to the usable range)" : ""),
+                         "Level L − R (\(Fmt.hz(r.levelMatchBandMin))–\(Fmt.hz(r.levelMatchBandMax)) Hz): measured \(Fmt.db(r.measuredLevelDifferenceDB, 2)) dB, "
+                         + "after correction \(Fmt.db(r.correctedLevelDifferenceDB, 2)) dB"
+                         + (options.levelMatch ? "; matched by trimming \(r.leftTrimDB > r.rightTrimDB ? "left" : "right") \(Fmt.num(max(r.leftTrimDB, r.rightTrimDB), 2)) dB"
+                            : " (not level-matched)")]
+            let channels: [(String, FitResult, Double)] = r.mode == .linked
+                ? [("Both (linked)", r.left, r.leftPreampDB)] : [("Left", r.left, r.leftPreampDB), ("Right", r.right, r.rightPreampDB)]
+            for (label, f, pre) in channels {
+                lines.append("\(label):")
+                lines.append(ProfileSupport.filterRows(f.filters))
+                lines.append("  error RMS \(Fmt.num(f.before.rmsDB)) → \(Fmt.num(f.after.rmsDB)) dB, max \(Fmt.num(f.before.maxAbsDB)) → \(Fmt.num(f.after.maxAbsDB)) dB")
+            }
+            lines.append("Preamp: left \(Fmt.db(r.leftPreampDB, 2)) dB, right \(Fmt.db(r.rightPreampDB, 2)) dB (shared headroom \(Fmt.db(r.sharedHeadroomDB, 2)) dB)")
+            for w in r.warnings { lines.append("warning: \(w)") }
+            if let savedID { lines.append("Saved profile \"\(profile.name)\" (\(savedID.uuidString))") }
+            for e in exported { lines.append("Exported \(e)") }
+            return lines.joined(separator: "\n")
+        }
+    }
+
     func execute(_ io: CommandIO) throws {
+        if let l = measurementLeft, let r = measurementRight { return try executeStereo(io, leftPath: l, rightPath: r) }
+        guard let measurement else { throw CLIError.usage("Missing --measurement") }
         let ctx = context
         let doc = try MeasurementDocument.load(measurement)
         let curve = try ctx.targets.resolve(target)
@@ -218,7 +390,7 @@ struct FitCommand: CalCommand {
                          preampDB: result.preampDB, maxCascadeGainDB: result.maxCascadeGainDB,
                          bandMin: result.bandMin, bandMax: result.bandMax, targetOffsetDB: result.targetOffsetDB,
                          before: result.before, after: result.after, warnings: result.warnings,
-                         profileID: savedID, exports: exported)
+                         profileID: savedID, exports: exported, stereo: nil)
         try io.emit(out) {
             var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), band \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz"
                             + (clamp != nil ? " (clamped to the usable range)" : ""),

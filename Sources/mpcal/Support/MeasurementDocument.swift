@@ -105,6 +105,8 @@ struct MicCalSummary: Codable, Equatable {
     var sensitivityDB: Double?
     var sensitivityFrequencyHz: Double?
     var serialNumber: String?
+    /// True when the file was applied as a correction (added) instead of a response (T23, `--mic-cal-invert`).
+    var inverted: Bool?
 
     init(path: String, cal: MicCalibration) {
         self.path = path
@@ -113,6 +115,7 @@ struct MicCalSummary: Codable, Equatable {
         sensitivityDB = cal.sensitivityDB
         sensitivityFrequencyHz = cal.sensitivityFrequencyHz
         serialNumber = cal.serialNumber
+        inverted = cal.inverted ? true : nil
     }
 }
 
@@ -120,6 +123,8 @@ struct MicCalSummary: Codable, Equatable {
 struct CaptureInfo: Codable, Equatable {
     var output: DeviceInfo
     var outputChannel: Int
+    /// Every driven output channel (T23; absent in older files = just `outputChannel`).
+    var outputChannels: [Int]?
     var input: DeviceInfo
     var inputChannel: Int
     var loopbackChannel: Int?
@@ -225,11 +230,11 @@ enum MeasurementPipeline {
         var document: MeasurementDocument
     }
 
-    /// Loads a mic calibration file.
-    static func loadMicCal(_ path: String?) throws -> (MicCalibration, MicCalSummary)? {
+    /// Loads a mic calibration file (`inverted`: the file stores the correction, see `MicCalibration.inverted`).
+    static func loadMicCal(_ path: String?, inverted: Bool = false) throws -> (MicCalibration, MicCalSummary)? {
         guard let path else { return nil }
         do {
-            let cal = try MicCalibration.load(contentsOf: fileURL(path))
+            let cal = try MicCalibration.load(contentsOf: fileURL(path)).withInversion(inverted)
             return (cal, MicCalSummary(path: path, cal: cal))
         } catch {
             throw CLIError.failure("Cannot read mic calibration \(path): \(error.localizedDescription)", code: "parse-error")
@@ -350,7 +355,7 @@ enum MeasurementPipeline {
                          + (c.sweepBoostDB.map { ", sweep +\(Fmt.num($0, 2)) dB" } ?? ""))
         }
         if let c = doc.micCalibration {
-            lines.append("Mic calibration: \(c.path) (\(c.format), \(c.points) points)")
+            lines.append("Mic calibration: \(c.path) (\(c.format), \(c.points) points" + (c.inverted == true ? ", inverted: added as a correction" : "") + ")")
         }
         let r = doc.response.smoothed(octaveFraction: 3)
         if let range = r.range {

@@ -1,4 +1,5 @@
 import Foundation
+import MPAudio
 import MPCore
 import MPCurves
 import MPEngine
@@ -159,6 +160,14 @@ public final class AppModel {
             return
         }
         guard !engineBusy else { return }
+        // T23: never try to correct "into" the driver's own virtual output (its fallback consumer isn't built).
+        if let d = environment.devices.defaultOutput(), Self.isUncorrectableVirtualOutput(uid: d.uid) {
+            engineEnabled = false
+            settings.update { $0.engineEnabled = false }
+            error = ErrorMapper.virtualOutputSelected(name: d.name)
+            refreshCurrentOutput()
+            return
+        }
         engineBusy = true
         engineStatus.phase = .starting
         let engine = environment.engine
@@ -225,6 +234,18 @@ public final class AppModel {
     }
 
     // MARK: Devices and profiles
+
+    /// True for the driver's visible "MonitorPower Output" (`MonitorPowerVirtualDevice.outputUID`): audio sent to it
+    /// is not processed by anything yet (the fallback path is not built), so the engine must not correct into it.
+    public static func isUncorrectableVirtualOutput(uid: String) -> Bool {
+        CorrectionEngine.outputRefusalReason(forUID: uid) != nil
+    }
+
+    /// A warning while the current output is "MonitorPower Output" (nil otherwise).
+    public var virtualOutputNotice: String? {
+        guard let out = currentOutput, Self.isUncorrectableVirtualOutput(uid: out.uid) else { return nil }
+        return "The output is “\(out.name)”, MonitorPower's own virtual device. Nothing processes audio sent to it yet (the fallback path is not built), so you may hear nothing. Pick your real output in System Settings → Sound."
+    }
 
     public func refreshDevices() {
         outputs = environment.devices.devices().filter { $0.outputChannels > 0 }

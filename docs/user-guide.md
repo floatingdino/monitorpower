@@ -8,7 +8,8 @@ to be checked with you present, start with [first-run-checklist.md](first-run-ch
 > Audio Recording permission). This guide describes what the code does. Where behaviour is unverified, it says so.
 
 Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
-`menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
+`menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
+`wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`). That directory is git-ignored. Regenerate it with
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
@@ -48,13 +49,24 @@ The wizard has seven steps: **Setup → Level → Measure → Result → Fit →
 
 ### 1. Setup (`wizard-1-setup.png`)
 
-- **Output device and channel(s).** The sweep plays on every ticked channel at once. Channels are numbered from 1.
-  For a physical device you must tick "sound will play through …, volume is down". The tick clears whenever you change
-  device.
+- **Output device.** For a physical device you must tick "sound will play through …, volume is down". The tick clears
+  whenever you change device. Channels are numbered from 1.
+- **Calibrate**:
+  - *All ticked channels together (one correction)*: the sweep plays on every ticked channel at once, e.g. a loopback
+    output and a speaker output together. One fit, applied to both channels.
+  - *Left and right speakers separately* (`wizard-lr-1-setup.png`): pick the **Left speaker** and **Right speaker**
+    output channels and, optionally, the **Loopback output** (the output wired to the loopback cable). Each speaker is
+    swept on its own, together with the loopback output, so the loopback reference works for both. Each gets its own
+    correction (or one linked correction, chosen at the Fit step), and the two are level-matched.
 - **Input device, mic channel**, optional **loopback reference** channel (must differ from the mic channel).
-- **Mic calibration**: None, or Import… a file. It is remembered per input device. See [Mic calibration files](#mic-calibration-files).
+- **Mic calibration**: None, or Import… a file. It is remembered per input device. **Invert** (shown once a file is
+  selected) is for files that store the correction rather than the mic's response; it is remembered with that file.
+  See [Mic calibration files](#mic-calibration-files).
 - **Target** ([Targets](#targets)), with bass/tilt sliders for the parametric room targets.
-- **Sweep length** 3, 6 or 12 s (longer means better low-frequency SNR), and **microphone positions** 1–9.
+- **Sweep**: length 3, 6, 12, 20 or 30 s, **repeats per sweep** 1–8 (back-to-back sweeps, synchronously averaged;
+  each doubling adds about 3 dB SNR), and **microphone positions** 1–9. The estimated total playback time
+  (positions × passes × sweep, e.g. "≈ 54 s of playback (left + right, 2 × 12 s)") is shown here and on the Level step,
+  before anything plays.
 
 Both devices must already run at the same sample rate. MonitorPower won't change it. Set it in Audio MIDI Setup.
 
@@ -71,27 +83,31 @@ and shows the input peak and RMS with a verdict:
 | Low | −60 to −40 dBFS | usable, bass may be noisy; raise level or mic gain | yes |
 | No signal | below −60 dBFS | check cable, phantom power (48 V), channel | no |
 
-Raise the level with **+** (3 dB steps, never above the ceiling). Raise the ceiling with **Allow 6 dB louder** (up to
-the hard maximum of −6 dBFS). Any change to the level or the signal path invalidates the reading, so you have to play
+Raise the level with **+** in 3 dB steps, or switch the step to **1 dB** to hit values such as −12 dBFS exactly. The
+level never goes above the ceiling. Raise the ceiling with **Allow 6 dB louder** (up to the hard maximum of −6 dBFS).
+In left/right mode the test signal plays on both speakers (and the loopback output) at once, so it reads at least as
+hot as either speaker's own sweep. Any change to the level or the signal path invalidates the reading, so you have to play
 the test signal again. **Show live input level** meters the mic (and loopback) without playing anything. It may ask
 for the Microphone permission once.
 
 ### 3. Measure (`wizard-3-measure.png`)
 
-One click per microphone position, with a prompt between positions. Analysis uses a 125 ms / 500 ms room gate,
-applies the mic calibration, and (with a loopback) reports the acoustic delay. Positions are **power-averaged**.
+One click per microphone position, with a prompt between positions (in left/right mode one click sweeps the left
+speaker, then the right). Analysis averages the repeats, uses a 125 ms / 500 ms room gate, applies the mic calibration,
+and (with a loopback) reports the acoustic delay. Positions are **power-averaged**, per speaker.
 
 <a id="reading-the-result"></a>
 
 ### 4. Result: reading the messages (`wizard-4-result.png`)
 
-The plot shades the trusted range. The messages, and what to do about them:
+The plot shades the trusted range (in left/right mode it shows both speakers; messages are prefixed "Left:"/"Right:").
+The messages, and what to do about them:
 
 | Message | Meaning |
 |---|---|
 | "Trustworthy from X to Y." | The band where the effective (post-deconvolution) SNR is high enough. With "Only correct the trustworthy range" on, the fit stays inside it. |
 | "Too noisy around … — the correction leaves those alone." | Octave bands below the SNR threshold. They are not corrected. |
-| "To clean up …: use N repeats of a T s sweep / a T s sweep, or play X dB louder." | What it would take to make the noisy bands usable. The wizard only offers up to 12 s and no repeats. For more, use `mpcal measure --duration/--repeats`. "… can't be reached this way" means the speaker or the noise sets the limit. |
+| "To clean up …: use N repeats of a T s sweep / a T s sweep, or play X dB louder." | What it would take to make the noisy bands usable. When the measurement is marginal the step also offers **Use suggested settings (…)**: it picks the cheapest offered length × repeats (up to 30 s × 8) with that much sweep energy and starts over at the level check. It never changes the level; nothing plays until you click. "… can't be reached this way" means the speaker or the noise sets the limit. |
 | "Mains hum at 50/60 Hz …" | Electrical hum (ground loop, nearby power supply). |
 | "A steady tone at X Hz and its harmonics … likely a fan, pump or air-conditioning." | Rotating machinery. Switch it off for the measurement if you can. On this Mac's rig this is a 27 Hz series. |
 | "The audio interface reported a dropout …" | Measure again. |
@@ -107,6 +123,13 @@ Choices: **Type** (room or headphones; the default comes from the target's categ
 default 10), **Boost** (cuts only, +3, +6, or for headphones +12 dB; room default +3), and **Only correct the
 trustworthy range** (default on; turning it off fits noise). The step shows the predicted curve, the RMS error before
 → after, the preamp, and fitter warnings.
+
+In left/right mode (`wizard-lr-5-fit.png`) there is also **Left/right**: *Separate correction per speaker* or *Average
+both, one linked correction*. The band is clamped to both speakers' trustworthy range. The step shows each channel's
+error and preamp, and the level match: the mean left − right level over 300 Hz–3 kHz as measured, and how much the
+louder channel is turned down. The preamps share one headroom figure (each channel at or below what its own fit
+needs), so neither channel can clip. The saved profile stores left and right EQ separately (per-channel overrides);
+the engine and the Equalizer APO export (`Channel: L` / `Channel: R`) apply them per channel.
 
 **What the room fitter will do and won't do** (the `room` preset):
 
@@ -138,12 +161,14 @@ immediately.
 ### 7. Verify (`wizard-7-verify.png`, optional)
 
 Plays the same sweep and applies the fitted filters **offline** (the same biquad code as the engine), compensating for
-the preamp. **Pass** means every octave in the fit band is within ±3 dB of the level-aligned target. It also shows how
+the preamp. **Pass** means every assessed octave in the fit band is within ±3 dB of the level-aligned target. Octaves
+outside the verification sweep's own trustworthy range are listed as **not assessed** and never fail. In left/right
+mode each speaker is verified with its own correction. It also shows how
 well the result agrees with the prediction. This is not yet a measurement through the live system tap (task T16 is not
 built). For that, see the manual procedure in the [first-run checklist](first-run-checklist.md#verify-step).
 
-**Limitations:** one fit covers all selected output channels, and profiles apply the same filters to left and right.
-Separate left/right correction is not supported end to end.
+**Limitations:** "together" mode fits one response for all ticked channels. Left/right mode measures each speaker
+alone at the same mic positions; it has not been run on real speakers.
 
 ---
 
@@ -157,10 +182,12 @@ Menu → **Headphones…** (`headphone-library.png`):
    and caches it in `~/Library/Caches/MonitorPower/AutoEq`. Offline, it shows the cached list and its date.
 2. Filter by form factor and pick a **measurer** (oratory1990, crinacle, Rtings, …). The preview shows AutoEq's raw
    measurement, AutoEq's target and the predicted result.
-3. **Import** creates a headphone profile from AutoEq's `ParametricEQ.txt` (AutoEq's own fit to its own target; it is
-   not re-fitted by MonitorPower). The profile records the attribution. The measurement data belongs to the measurer
-   and is not licensed for redistribution.
-4. **Assign** it to the output and data source the headphones use.
+3. **Correction**: *AutoEq's own filters* (default: AutoEq's `ParametricEQ.txt`, its fit to its own target) or
+   *Refit to <target>*: MonitorPower's headphone fitter applied to AutoEq's raw measurement against one of its own
+   headphone targets (needs AutoEq's result CSV; the preview then shows raw, your target and the refit's prediction).
+4. **Import** creates a headphone profile. The profile records the attribution either way. The measurement data
+   belongs to the measurer and is not licensed for redistribution.
+5. **Assign** it to the output and data source the headphones use.
 
 **Auto-switching** happens per output device and data source. Plugging headphones into the Mac's jack (data source
 change), or switching to USB or Bluetooth headphones (device change), switches profiles automatically before audio
@@ -168,8 +195,8 @@ starts on the new output. The menu should update within about 0.5 s (unverified 
 jack that mirrors its main outputs (the Scarlett 2i4) look identical to the speakers, so pick the profile manually in
 the menu there.
 
-To fit a headphone measurement to MonitorPower's own targets instead: download a measurement CSV yourself and run
-`mpcal fit --measurement <file.csv> --target headphone.harman-oe-2018` (the CLI accepts AutoEq-style CSV tables).
+CLI equivalent of the refit: `mpcal profile autoeq import "<Model>" --refit-target headphone.harman-oe-2018`. Or fit
+a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> --target headphone.harman-oe-2018`.
 
 ---
 
@@ -211,10 +238,16 @@ The serial number and orientation (0° vs 90°) are picked up from the file cont
 them from the measurement. A +2 dB entry at 10 kHz lowers the measurement by 2 dB there. This is REW's convention.
 The sensitivity figure is read and shown but not applied. Absolute SPL is not used.
 
-Caveats: some Dayton files are reported to use the opposite sign. No vendor spec settles it, and there is **no
-"invert" toggle** yet (it was recommended in docs/research.md but not built). If the corrected treble looks mirrored
-around flat compared with the uncalibrated measurement, suspect the sign. The parsers have been tested on hand-written
-fixtures plus this Mac's real EMM-6 file (parsing only; whether its sign is right is not verified).
+**Invert** (the wizard's mic-cal row; `mpcal measure|analyze --mic-cal-invert`): for files that store the
+*correction* to add instead of the mic's response. The values are then added. It is remembered per calibration file.
+
+**How to tell which convention a file uses.** A measurement mic's own response typically rolls off at the very bottom
+(negative values below about 20–30 Hz) and has a small capsule rise somewhere in 5–15 kHz (positive values). A file
+with that shape lists the response: leave Invert off. A file with the mirror image (positive at the bottom, a dip in
+the treble) lists the correction: turn Invert on. If unsure, the right setting is the one that makes a known-flat
+source (or a second, trusted mic) look flatter in the treble, not worse. This Mac's EMM-6 file (−1.8 dB at 20 Hz,
++2.7 dB around 8 kHz) has the response shape, so it most plausibly needs Invert **off** (a judgement from the curve's
+shape, not verified against a reference). The parsers have been tested on hand-written fixtures plus that file.
 
 Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`. Manage them in
 More → Microphones.
@@ -315,7 +348,9 @@ effects. Other apps then record "MonitorPower Mic" with your processing applied.
 - While MonitorPower isn't feeding it, MonitorPower Mic delivers **silence**.
 - The route doesn't restart itself at launch. Click Send again.
 - "MonitorPower Output" (the driver's other visible device) is **not used by the app yet**. Don't select it as your
-  output.
+  output. If it is the default output anyway, the menu shows a warning, correction refuses to start ("Pick your real
+  output", with a button to Sound settings), and a running engine stops with the same message instead of correcting
+  into it: the fallback path that would process audio sent there is not built.
 
 The driver is built and tested offline only. It has never been installed on this Mac, so everything here is
 unverified.

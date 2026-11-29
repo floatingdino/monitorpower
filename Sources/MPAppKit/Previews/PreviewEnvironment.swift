@@ -50,14 +50,19 @@ final class PreviewDevices: AudioDeviceProviding, @unchecked Sendable {
 }
 
 /// A small simulated room: two modes and a treble droop, −14 dB loop gain, 60-sample delay, light noise.
+/// Output 3 (channel 2) played without output 2 is a second, slightly quieter speaker with its bass mode
+/// elsewhere (the left/right previews).
 struct PreviewAudioRunner: MeasurementAudioRunning {
     func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
+        let secondSpeaker = r.outputChannels.contains(2) && !r.outputChannels.contains(1)
         let ceiling = Float(pow(10, r.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }
         let scale: Float = peak > ceiling ? ceiling / peak : 1
         let n = signal.count + Int(r.tailSeconds * r.sampleRate)
-        var x = [signal.map { $0 * scale * 0.2 } + [Float](repeating: 0, count: n - signal.count)]
-        let room = [PEQFilter(kind: .peaking, frequency: 55, gainDB: 9, q: 5), PEQFilter(kind: .peaking, frequency: 140, gainDB: -7, q: 3),
+        let g: Float = secondSpeaker ? 0.17 : 0.2
+        var x = [signal.map { $0 * scale * g } + [Float](repeating: 0, count: n - signal.count)]
+        let room = [PEQFilter(kind: .peaking, frequency: secondSpeaker ? 72 : 55, gainDB: 9, q: 5),
+                    PEQFilter(kind: .peaking, frequency: secondSpeaker ? 180 : 140, gainDB: -7, q: 3),
                     PEQFilter(kind: .peaking, frequency: 2_500, gainDB: 2.5, q: 1.2), PEQFilter(kind: .highShelf, frequency: 9_000, gainDB: -3, q: 0.7),
                     PEQFilter(kind: .highPass, frequency: 45, gainDB: 0, q: 0.7)]
         BiquadProcessor(channelCount: 1, filters: room, preampDB: 0, sampleRate: r.sampleRate).process(&x)

@@ -22,6 +22,9 @@ public struct MenuBarView: View {
                     ErrorBanner(error: e, onRecover: { a in Task { await model.performRecovery(a) } },
                                 onDismiss: { model.error = nil })
                 }
+                if let notice = model.virtualOutputNotice {
+                    NoticeText(text: notice, systemImage: "exclamationmark.triangle")
+                }
                 outputSection
                 Divider()
                 SidetoneSection(model: model.sidetone, compact: true)

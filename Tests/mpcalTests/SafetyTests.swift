@@ -35,11 +35,16 @@ final class SafetyTests: MPCalTestCase {
     }
 
     func testRefusesLevelAboveMinus6() {
+        // T23: an over-limit level is an audio-safety refusal (exit 3), not a usage error.
         for level in ["-5.9", "0", "6", "-3"] {
             let r = mpcal(measureArgs(output: "Fake Loop", level: level))
-            XCTAssertEqual(r.code, MPCalExit.usage, "level \(level)")
+            XCTAssertEqual(r.code, MPCalExit.safetyRefusal, "level \(level)")
             XCTAssertTrue(r.err.contains("safety limit"), r.err)
+            XCTAssertFalse(r.out.contains("About to play"))
         }
+        let j = mpcal(measureArgs(output: "Fake Loop", level: "-3", extra: ["--json", "--dry-run"]))
+        XCTAssertEqual(j.code, MPCalExit.safetyRefusal)
+        XCTAssertTrue(j.err.contains("\"safety-refusal\""), j.err)
         XCTAssertEqual(mpcal(measureArgs(output: "Fake Loop", level: "nan")).code, MPCalExit.usage)
         XCTAssertTrue(audio.calls.isEmpty)
     }

@@ -11,15 +11,28 @@ import Observation
 ///
 /// Safety rules enforced here (and again by the audio runner / `PlayRecordSession`):
 /// - nothing plays except from an explicit call (`playLevelCheck`, `measureNextPosition`, `runVerification`);
-/// - every play uses the current level, capped by the ceiling (default −40 dBFS, raised by the user
-///   in 6 dB steps up to the −6 dBFS hard maximum), passed as `maxOutputGainDB`;
+/// - every play uses the current level (changed in 3 dB or, optionally, 1 dB steps), capped by the ceiling
+///   (default −40 dBFS, raised by the user in 6 dB steps up to the −6 dBFS hard maximum), passed as `maxOutputGainDB`;
 /// - a physical (non-virtual) output requires `physicalOutputConfirmed`; only then is
 ///   `allowPhysicalOutput` set on the request;
 /// - a clipping or silent level check blocks the sweep; an unusable measurement blocks the fit;
 /// - the fit band is clamped to the measurement's trustworthy range unless the user turns that off.
+///
+/// T23: sweeps up to 30 s with 1–8 synchronously averaged repeats; separate left/right calibration
+/// (each speaker channel swept on its own, plus an optional loopback output that is always driven), fitted
+/// per channel or as one linked correction, level-matched, saved as one profile with per-channel EQ.
 @MainActor
 @Observable
 public final class MeasurementWizardModel {
+    /// One correction for the ticked channels, or each speaker measured and corrected on its own.
+    public enum CalibrationMode: String, CaseIterable, Identifiable, Sendable {
+        case together, leftRight
+        public var id: String { rawValue }
+        public var displayName: String {
+            self == .together ? "All ticked channels together (one correction)" : "Left and right speakers separately"
+        }
+    }
+
     public enum Step: Int, CaseIterable, Comparable, Sendable {
         case setup, levelCheck, measure, result, fit, save, verify
         public static func < (a: Step, b: Step) -> Bool { a.rawValue < b.rawValue }
@@ -54,18 +67,32 @@ public final class MeasurementWizardModel {
     /// Optional cable loopback input channel used as a timing reference.
     public var loopbackChannel: Int? { didSet { invalidateLevel() } }
     public var micCalID: String? { didSet { rememberMicCal() } }
+    /// The selected calibration file stores the correction rather than the response (remembered per file).
+    public var micCalInverted = false { didSet { rememberInversion() } }
+    /// Together (the ticked `outputChannels`) or left/right separately (`leftSpeakerChannel`/`rightSpeakerChannel`).
+    public var calibrationMode: CalibrationMode = .together { didSet { if calibrationMode != oldValue { invalidateLevel() } } }
+    /// Output channel of the left speaker (left/right mode).
+    public var leftSpeakerChannel: Int = 0 { didSet { invalidateLevel() } }
+    /// Output channel of the right speaker (left/right mode).
+    public var rightSpeakerChannel: Int = 1 { didSet { invalidateLevel() } }
+    /// Output channel wired to the loopback cable; driven together with each speaker in left/right mode.
+    public var loopbackOutputChannel: Int? { didSet { invalidateLevel() } }
     public var targetID: String = TargetCurve.harmanInRoom.id { didSet { targetChanged() } }
     /// Parametric controls applied when the selected target is a parametric room target.
     public var roomBassShelfDB: Double = 4
     public var roomTiltDBPerOctave: Double = -0.8
     public var positions: Int = 1
     public var sweepDuration: Double = 6
+    /// Back-to-back sweeps per pass, synchronously averaged (1…8).
+    public var sweepRepeats: Int = 1
     public var physicalOutputConfirmed = false
 
     // MARK: Level
     public private(set) var levelDBFS: Double = AudioSafety.defaultCeilingDBFS
     public private(set) var ceilingDBFS: Double = AudioSafety.defaultCeilingDBFS
     public private(set) var lastReading: LevelReading?
+    /// Level buttons move in 1 dB (on) or 3 dB (off) steps. The ceiling and the −6 dBFS hard maximum are unchanged.
+    public var fineLevelSteps = false
     /// Continuous input meter (level step): mic channel first, then the loopback channel if any.
     public private(set) var liveInput: [InputLevelMeter.Level] = []
     public private(set) var liveMeterRunning = false
@@ -74,15 +101,24 @@ public final class MeasurementWizardModel {
 
     // MARK: Measure / result
     public private(set) var completed: [PositionMeasurement] = []
+    /// The (left speaker's, in left/right mode) combined measurement.
     public private(set) var outcome: MeasurementOutcome?
+    /// Right speaker's positions and combined measurement (left/right mode only).
+    public private(set) var completedRight: [PositionMeasurement] = []
+    public private(set) var rightOutcome: MeasurementOutcome?
 
     // MARK: Fit
     public var preset: FitPreset = .room
     public var maxFilters: Int = 10
     public var maxBoostDB: Double = 3
     public var limitToUsableRange = true
+    /// The fit (the left channel's in left/right mode).
     public private(set) var fit: FitResult?
     public private(set) var fitTarget: TargetCurve?
+    /// Left/right mode: one fit per channel, or one linked fit from their average.
+    public var stereoFitMode: StereoFit.Mode = .separate
+    /// Left/right mode: both channels' fits, level match and shared preamp.
+    public private(set) var stereoFit: StereoFit.Result?
 
     // MARK: Save
     public var profileName = ""
@@ -97,10 +133,13 @@ public final class MeasurementWizardModel {
     // MARK: Verify
     public var verificationToleranceDB: Double = 3
     public private(set) var verification: VerificationOutcome?
+    /// Right speaker's verification (left/right mode).
+    public private(set) var rightVerification: VerificationOutcome?
 
     public init(app: AppModel) {
         self.app = app
         sweepDuration = app.settings.settings.sweepDuration
+        sweepRepeats = min(max(app.settings.settings.sweepRepeats, WizardAnalysis.sweepRepeatRange.lowerBound), WizardAnalysis.sweepRepeatRange.upperBound)
         refreshDevices()
         let s = app.settings.settings
         if let o = s.lastMeasurementOutputUID, outputs.contains(where: { $0.uid == o }) { outputUID = o }
@@ -122,7 +161,12 @@ public final class MeasurementWizardModel {
 
     private func outputChanged() {
         physicalOutputConfirmed = false
-        if let d = outputDevice { outputChannels = outputChannels.filter { $0 < d.outputChannels } }
+        if let d = outputDevice {
+            outputChannels = outputChannels.filter { $0 < d.outputChannels }
+            if leftSpeakerChannel >= d.outputChannels { leftSpeakerChannel = 0 }
+            if rightSpeakerChannel >= d.outputChannels { rightSpeakerChannel = min(1, max(d.outputChannels - 1, 0)) }
+            if let l = loopbackOutputChannel, l >= d.outputChannels { loopbackOutputChannel = nil }
+        }
         if outputChannels.isEmpty { outputChannels = [0] }
         invalidateLevel()
     }
@@ -135,8 +179,54 @@ public final class MeasurementWizardModel {
     }
 
     private func rememberMicCal() {
+        micCalInverted = micCalID.map { app.settings.settings.invertedMicCalibrations.contains($0) } ?? false
         guard let uid = inputUID else { return }
         app.settings.update { $0.micCalibrationByInputUID[uid] = micCalID }
+    }
+
+    private func rememberInversion() {
+        guard let id = micCalID else { return }
+        let on = micCalInverted
+        app.settings.update { s in
+            s.invertedMicCalibrations.removeAll { $0 == id }
+            if on { s.invertedMicCalibrations.append(id) }
+        }
+    }
+
+    /// The selected calibration with the invert option applied.
+    public var effectiveMicCalibration: MicCalibration? {
+        app.micCals.entry(id: micCalID)?.calibration.withInversion(micCalInverted)
+    }
+
+    // MARK: Channels and timing
+
+    public var isLeftRight: Bool { calibrationMode == .leftRight }
+
+    /// Output channels of each sweep pass at one position: the ticked channels, or left (+ loopback output)
+    /// then right (+ loopback output).
+    public var sweepPasses: [[Int]] {
+        guard isLeftRight else { return [outputChannels.sorted()] }
+        let lb = loopbackOutputChannel.map { [$0] } ?? []
+        return [Array(Set([leftSpeakerChannel] + lb)).sorted(), Array(Set([rightSpeakerChannel] + lb)).sorted()]
+    }
+
+    /// Channels the level-check burst plays on. Left/right mode plays both speakers at once (+ loopback output),
+    /// which reads at least as hot as either speaker alone, so the chosen level is safe for each single-speaker sweep.
+    public var levelCheckChannels: [Int] { Array(Set(sweepPasses.flatMap { $0 })).sorted() }
+
+    /// Estimated playback time of all sweeps still to come for a full measurement (positions × passes), seconds.
+    public var estimatedTotalSeconds: Double {
+        Double(positions * sweepPasses.count)
+            * WizardAnalysis.passSeconds(duration: sweepDuration, repeats: sweepRepeats, sampleRate: outputDevice?.sampleRate ?? 48_000)
+    }
+
+    /// "≈ 1 min 10 s of sweeps (2 positions × left + right, 6 s × 3)".
+    public var estimatedTimeText: String {
+        let t = Int(estimatedTotalSeconds.rounded())
+        let time = t >= 60 ? "\(t / 60) min \(t % 60) s" : "\(t) s"
+        let what = (positions > 1 ? "\(positions) positions × " : "") + (isLeftRight ? "left + right, " : "")
+            + SweepSettings(duration: sweepDuration, repeats: sweepRepeats).label + (sweepRepeats > 1 ? "" : " sweep")
+        return "≈ \(time) of playback (\(what))"
     }
 
     private func targetChanged() {
@@ -192,9 +282,22 @@ public final class MeasurementWizardModel {
         var out: [WizardRefusal] = []
         guard let o = outputDevice else { return [.noOutputSelected] }
         guard let i = inputDevice else { return [.noInputSelected] }
-        if outputChannels.isEmpty { out.append(.noOutputChannels) }
-        if let bad = outputChannels.first(where: { $0 >= o.outputChannels }) {
-            out.append(.channelOutOfRange("Output channel \(bad + 1) doesn't exist on \(o.name)."))
+        if isLeftRight {
+            for (label, c) in [("Left speaker", leftSpeakerChannel), ("Right speaker", rightSpeakerChannel)] + (loopbackOutputChannel.map { [("Loopback output", $0)] } ?? [])
+            where c >= o.outputChannels || c < 0 {
+                out.append(.channelOutOfRange("\(label) channel \(c + 1) doesn't exist on \(o.name)."))
+            }
+            if leftSpeakerChannel == rightSpeakerChannel {
+                out.append(.channelOutOfRange("The left and right speakers must be on different output channels."))
+            }
+            if let l = loopbackOutputChannel, l == leftSpeakerChannel || l == rightSpeakerChannel {
+                out.append(.channelOutOfRange("The loopback output must differ from the speaker channels."))
+            }
+        } else {
+            if outputChannels.isEmpty { out.append(.noOutputChannels) }
+            if let bad = outputChannels.first(where: { $0 >= o.outputChannels }) {
+                out.append(.channelOutOfRange("Output channel \(bad + 1) doesn't exist on \(o.name)."))
+            }
         }
         if inputChannel >= i.inputChannels { out.append(.channelOutOfRange("Input channel \(inputChannel + 1) doesn't exist on \(i.name).")) }
         if let l = loopbackChannel {
@@ -217,7 +320,7 @@ public final class MeasurementWizardModel {
         case .levelCheck: guard canLeaveSetup else { return refuse(setupProblems.first ?? .noOutputSelected) }
         case .measure: guard canStartMeasuring else { return refuse(levelRefusal ?? .levelNotChecked) }
         case .result: guard outcome != nil else { return }
-        case .fit: guard outcome?.isUsable == true else { return refuse(.measurementUnusable(outcome?.refusalReason ?? "no measurement")) }
+        case .fit: guard measurementsUsable else { return refuse(.measurementUnusable(unusableReason)) }
         case .save, .verify: guard fit != nil else { return refuse(.noFit) }
         }
         error = nil
@@ -283,8 +386,10 @@ public final class MeasurementWizardModel {
     public var canRaiseLevel: Bool { levelDBFS < ceilingDBFS }
     public var canRaiseCeiling: Bool { ceilingDBFS < AudioSafety.hardMaxDBFS }
 
-    public func raiseLevel() { levelDBFS = AudioSafety.raisedLevel(levelDBFS, ceiling: ceilingDBFS); lastReading = nil }
-    public func lowerLevel() { levelDBFS = AudioSafety.loweredLevel(levelDBFS); lastReading = nil }
+    /// The current level step, dB (1 with `fineLevelSteps`, else 3).
+    public var levelStepDB: Double { fineLevelSteps ? AudioSafety.fineLevelStep : AudioSafety.levelStep }
+    public func raiseLevel() { levelDBFS = AudioSafety.raisedLevel(levelDBFS, ceiling: ceilingDBFS, step: levelStepDB); lastReading = nil }
+    public func lowerLevel() { levelDBFS = AudioSafety.loweredLevel(levelDBFS, step: levelStepDB); lastReading = nil }
     /// Explicitly allow louder playback (does not change the level itself).
     public func raiseCeiling() { ceilingDBFS = AudioSafety.raisedCeiling(ceilingDBFS) }
 
@@ -303,13 +408,13 @@ public final class MeasurementWizardModel {
     public var canStartMeasuring: Bool { canLeaveSetup && levelRefusal == nil }
 
     /// Builds the guarded play request for the current setup and level.
-    func makeRequest(tail: Double = 0.5) throws -> (PlayRecordRequest, DeviceSummary) {
+    func makeRequest(tail: Double = 0.5, outputChannels channels: [Int]? = nil) throws -> (PlayRecordRequest, DeviceSummary) {
         if let p = setupProblems.first { throw p }
         guard let o = outputDevice, let i = inputDevice else { throw WizardRefusal.noOutputSelected }
         let ceiling = AudioSafety.sessionCeiling(level: levelDBFS, ceiling: ceilingDBFS)
         guard ceiling <= AudioSafety.hardMaxDBFS else { throw WizardRefusal.levelAboveHardMaximum }
         let inputs = [inputChannel] + (loopbackChannel.map { [$0] } ?? [])
-        let req = PlayRecordRequest(outputUID: o.uid, outputChannels: outputChannels.sorted(), inputUID: i.uid,
+        let req = PlayRecordRequest(outputUID: o.uid, outputChannels: channels ?? levelCheckChannels, inputUID: i.uid,
                                     inputChannels: inputs, sampleRate: o.sampleRate, maxOutputGainDB: ceiling,
                                     allowPhysicalOutput: !o.isVirtual && physicalOutputConfirmed, tailSeconds: tail)
         return (req, o)
@@ -350,38 +455,75 @@ public final class MeasurementWizardModel {
     public var nextPosition: Int { completed.count + 1 }
     public var allPositionsDone: Bool { completed.count >= positions }
 
-    /// Explicit user action: sweep the next microphone position. When all positions are done the
-    /// result is combined and the wizard moves to `.result`.
+    /// Both (or, in together mode, the one) combined measurements can be fitted.
+    public var measurementsUsable: Bool {
+        guard outcome?.isUsable == true else { return false }
+        return !isLeftRight || rightOutcome?.isUsable == true
+    }
+
+    private var unusableReason: String {
+        if let r = outcome?.refusalReason { return isLeftRight ? "left speaker: \(r)" : r }
+        if isLeftRight, let r = rightOutcome?.refusalReason { return "right speaker: \(r)" }
+        return "no measurement"
+    }
+
+    private func passLabel(_ pass: Int) -> String {
+        isLeftRight ? (pass == 0 ? "left speaker" : "right speaker") : ""
+    }
+
+    /// Explicit user action: sweep the next microphone position (left/right mode: the left speaker, then the
+    /// right). When all positions are done the result is combined and the wizard moves to `.result`.
     public func measureNextPosition() async {
         guard !busy else { return }
         guard canStartMeasuring else { return refuse(levelRefusal ?? setupProblems.first ?? .levelNotChecked) }
         if step < .measure { step = .measure }
         do {
-            let (req, o) = try makeRequest(tail: 0.5)
+            let passes = sweepPasses
+            let requests = try passes.map { try makeRequest(tail: 0.5, outputChannels: $0) }
             try await ensureMicrophone()
             stopLiveMeter()
-            let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS, duration: sweepDuration))
+            guard let o = outputDevice else { throw WizardRefusal.noOutputSelected }
+            let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
+                                                                    duration: sweepDuration, repeats: sweepRepeats))
             busy = true
-            statusText = positions > 1 ? "Measuring position \(nextPosition) of \(positions)…" : "Measuring…"
             defer { busy = false; statusText = nil; progress = 0 }
-            let seconds = Double(sweep.playback.count) / o.sampleRate + req.tailSeconds
-            let ticker = startProgress(seconds: seconds)
-            defer { ticker.cancel() }
-            let take = try await audio.playRecord(req, signal: sweep.playback)
-            let micCal = app.micCals.entry(id: micCalID)?.calibration
-            let measured = try await Task.detached(priority: .userInitiated) {
-                try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
-            }.value
-            completed.append(measured)
+            let micCal = effectiveMicCalibration
+            var measured: [PositionMeasurement] = []
+            for (k, (req, _)) in requests.enumerated() {
+                let where_ = positions > 1 ? "position \(nextPosition) of \(positions)" : ""
+                let what = [where_, passLabel(k)].filter { !$0.isEmpty }.joined(separator: " — ")
+                statusText = what.isEmpty ? "Measuring…" : "Measuring \(what)…"
+                let seconds = Double(sweep.playback.count) / o.sampleRate + req.tailSeconds
+                let ticker = startProgress(seconds: seconds)
+                defer { ticker.cancel() }
+                let take = try await audio.playRecord(req, signal: sweep.playback)
+                measured.append(try await Task.detached(priority: .userInitiated) {
+                    try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
+                }.value)
+            }
+            // Append only after every pass of this position succeeded, so left and right stay paired.
+            completed.append(measured[0])
+            if isLeftRight, measured.count > 1 { completedRight.append(measured[1]) }
             app.settings.update {
                 $0.lastMeasurementOutputUID = o.uid
                 $0.lastMeasurementInputUID = self.inputUID
                 $0.sweepDuration = self.sweepDuration
+                $0.sweepRepeats = self.sweepRepeats
             }
             if allPositionsDone {
-                let positionsDone = completed
-                outcome = try await Task.detached { try WizardAnalysis.combine(positionsDone, sampleRate: o.sampleRate) }.value
-                fit = nil; savedProfile = nil; verification = nil
+                let settings = SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
+                let left = completed, right = completedRight, lr = isLeftRight
+                var combined = try await Task.detached { try WizardAnalysis.combine(left, sampleRate: o.sampleRate) }.value
+                combined.sweep = settings
+                outcome = combined
+                if lr {
+                    var r = try await Task.detached { try WizardAnalysis.combine(right, sampleRate: o.sampleRate) }.value
+                    r.sweep = settings
+                    rightOutcome = r
+                } else {
+                    rightOutcome = nil
+                }
+                fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
                 step = .result
             }
             error = nil
@@ -393,9 +535,30 @@ public final class MeasurementWizardModel {
     /// Discards the measurements and returns to the level step.
     public func measureAgain() {
         guard !busy else { return }
-        completed = []; outcome = nil; fit = nil; savedProfile = nil; verification = nil
+        completed = []; completedRight = []; outcome = nil; rightOutcome = nil
+        fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
         step = .levelCheck
         lastReading = nil
+    }
+
+    // MARK: Suggested settings
+
+    /// The analyser's recommendation for a marginal measurement, as offered sweep settings (nil = none needed).
+    public var suggestedSweep: (settings: SweepSettings, reaches: Bool, bands: [Double])? {
+        let outs = [outcome, rightOutcome].compactMap { $0 }
+        guard let o = outs.first else { return nil }
+        let measured = o.sweep ?? SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
+        return WizardAnalysis.suggestedSettings(for: outs, measuredWith: measured)
+    }
+
+    /// One-click "use suggested settings": adopts the suggested length/repeats and starts over at the level
+    /// step (the level and ceiling are unchanged; nothing plays until the user clicks again).
+    public func applySuggestedSettings() {
+        guard !busy, let s = suggestedSweep?.settings else { return }
+        sweepDuration = s.duration
+        sweepRepeats = s.repeats
+        app.settings.update { $0.sweepDuration = s.duration; $0.sweepRepeats = s.repeats }
+        measureAgain()
     }
 
     private func startProgress(seconds: Double) -> Task<Void, Never> {
@@ -412,31 +575,61 @@ public final class MeasurementWizardModel {
 
     // MARK: Fit
 
+    /// The trustworthy range the fit may use (left/right: both channels' intersection).
+    public var usableRangeForFit: ClosedRange<Double>? {
+        guard let o = outcome else { return nil }
+        guard isLeftRight else { return o.usableRange }
+        guard let a = o.usableRange, let b = rightOutcome?.usableRange else { return nil }
+        let lo = max(a.lowerBound, b.lowerBound), hi = min(a.upperBound, b.upperBound)
+        return hi > lo ? lo...hi : nil
+    }
+
     /// The configuration the fit will use (band clamped to the usable range by default).
     public var fitConfig: FitConfig? {
         guard let o = outcome else { return nil }
         return WizardAnalysis.fitConfig(preset: preset, maxFilters: maxFilters, maxBoostDB: maxBoostDB,
-                                        sampleRate: o.sampleRate, usableRange: o.usableRange,
+                                        sampleRate: o.sampleRate, usableRange: usableRangeForFit,
                                         clampToUsable: limitToUsableRange)
     }
 
     public func runFit() async {
         guard !busy else { return }
-        guard let o = outcome, o.isUsable else { return refuse(.measurementUnusable(outcome?.refusalReason ?? "no measurement")) }
+        guard measurementsUsable, let o = outcome else { return refuse(.measurementUnusable(unusableReason)) }
         guard let target = effectiveTarget, let cfg = fitConfig else { return }
         busy = true; statusText = "Fitting…"
         defer { busy = false; statusText = nil }
         let measurement = o.response
-        let targetResponse = target.response(on: measurement.frequencies)
-        fit = await Task.detached(priority: .userInitiated) {
-            PEQFitter.fit(measurement: measurement, target: targetResponse, config: cfg)
-        }.value
+        if isLeftRight, let r = rightOutcome {
+            let right = r.response, mode = stereoFitMode
+            let result = await Task.detached(priority: .userInitiated) {
+                StereoFit.fit(left: measurement, right: right, target: { target.response(on: $0) }, config: cfg,
+                              options: StereoFit.Options(mode: mode))
+            }.value
+            stereoFit = result
+            fit = result.left
+        } else {
+            let targetResponse = target.response(on: measurement.frequencies)
+            fit = await Task.detached(priority: .userInitiated) {
+                PEQFitter.fit(measurement: measurement, target: targetResponse, config: cfg)
+            }.value
+            stereoFit = nil
+        }
         fitTarget = target
-        savedProfile = nil; verification = nil
+        savedProfile = nil; verification = nil; rightVerification = nil
         if profileName.isEmpty || profileName.hasSuffix(" (measured)") {
             profileName = "\(outputDevice?.name ?? "Speakers") (measured)"
         }
         if step < .fit { step = .fit }
+    }
+
+    /// Plain-language summary of the left/right level match (nil outside left/right mode or before the fit).
+    public var levelMatchSummary: String? {
+        guard let r = stereoFit else { return nil }
+        let measured = Fmt.db(r.measuredLevelDifferenceDB)
+        let louder = r.correctedLevelDifferenceDB >= 0 ? "left" : "right"
+        let trim = max(r.leftTrimDB, r.rightTrimDB)
+        return "Left − right level, \(Fmt.range(r.levelMatchBandMin...r.levelMatchBandMax)): \(measured) measured. "
+            + (trim < 0.05 ? "Already matched." : "The \(louder) channel is turned down \(Fmt.db(trim, unit: " dB").replacingOccurrences(of: "+", with: "")) to match.")
     }
 
     // MARK: Save
@@ -445,15 +638,36 @@ public final class MeasurementWizardModel {
     public func saveProfile() {
         guard let fit, let o = outcome, let target = fitTarget else { return refuse(.noFit) }
         let targetResponse = target.response(on: o.response.frequencies)
-        let snapshot = MeasurementSnapshot(label: o.positions.count > 1 ? "\(o.positions.count)-position average" : "Listening position",
-                                           date: app.environment.now(), raw: o.response, predictedCorrected: fit.predicted)
-        var notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error \(Fmt.db(fit.before.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.after.rmsDB, decimals: 2, unit: "")) dB."
-        if let mic = app.micCals.entry(id: micCalID) { notes += " Mic calibration: \(mic.id)." }
-        var profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
+        let positionsText = o.positions.count > 1 ? "\(o.positions.count)-position average" : "Listening position"
+        var notes: String
+        var profile: Profile
+        if let st = stereoFit, let r = rightOutcome {
+            let snapL = MeasurementSnapshot(label: "Left speaker, \(positionsText.lowercased())", date: app.environment.now(),
+                                            channel: .left, raw: o.response, predictedCorrected: st.left.predicted)
+            let snapR = MeasurementSnapshot(label: "Right speaker, \(positionsText.lowercased())", date: app.environment.now(),
+                                            channel: .right, raw: r.response, predictedCorrected: st.right.predicted)
+            notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)), "
+                + (st.mode == .linked ? "one linked correction from the left/right average" : "separate left/right corrections")
+                + "; L−R level \(Fmt.db(st.measuredLevelDifferenceDB, decimals: 2)) measured, trims L \(Fmt.db(st.leftTrimDB, decimals: 2)) / R \(Fmt.db(st.rightTrimDB, decimals: 2))."
+            profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
+                              targetID: target.id, targetCurve: targetResponse, measurements: [snapL, snapR],
+                              notes: notes, source: .measured)
+            profile.stereoEQ = StereoEQ(left: EQSettings(preampDB: st.leftPreampDB, filters: st.left.filters),
+                                        right: EQSettings(preampDB: st.rightPreampDB, filters: st.right.filters))
+        } else {
+            let snapshot = MeasurementSnapshot(label: positionsText, date: app.environment.now(), raw: o.response,
+                                               predictedCorrected: fit.predicted)
+            notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error \(Fmt.db(fit.before.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.after.rmsDB, decimals: 2, unit: "")) dB."
+            profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
                               filters: fit.filters, preampDB: fit.preampDB, targetID: target.id,
                               targetCurve: targetResponse, measurements: [snapshot], notes: notes, source: .measured)
+        }
+        if let mic = app.micCals.entry(id: micCalID) {
+            profile.notes += " Mic calibration: \(mic.id)\(micCalInverted ? " (inverted)" : "")."
+        }
         // The worst position's quality report (Codable since T20), kept with the profile for later review.
-        if let worst = o.positions.max(by: { $0.quality.verdict < $1.quality.verdict })?.quality,
+        let allPositions = o.positions + (rightOutcome?.positions ?? [])
+        if let worst = allPositions.max(by: { $0.quality.verdict < $1.quality.verdict })?.quality,
            let json = try? JSONValue(encoding: worst) {
             profile.unknownFields[Self.qualityFieldKey] = json
         }
@@ -469,30 +683,41 @@ public final class MeasurementWizardModel {
 
     // MARK: Verify
 
-    /// Explicit user action: play the sweep with the correction applied and compare with the target.
+    /// Explicit user action: play the sweep with the correction applied and compare with the target
+    /// (left/right mode: each speaker with its own correction).
     public func runVerification() async {
         guard !busy else { return }
-        guard let fit, let target = fitTarget, let o = outcome else { return refuse(.noFit) }
+        guard let fit, let target = fitTarget, outcome != nil else { return refuse(.noFit) }
         do {
-            let (req, dev) = try makeRequest(tail: 0.5)
+            let passes = sweepPasses
+            let requests = try passes.map { try makeRequest(tail: 0.5, outputChannels: $0) }
             try await ensureMicrophone()
-            let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: dev.sampleRate, levelDBFS: levelDBFS, duration: sweepDuration))
-            let signal = WizardAnalysis.correctedPlayback(sweep, eq: EQSettings(preampDB: fit.preampDB, filters: fit.filters))
-            busy = true; statusText = "Verifying through the correction…"
+            guard let dev = outputDevice else { throw WizardRefusal.noOutputSelected }
+            let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: dev.sampleRate, levelDBFS: levelDBFS,
+                                                                    duration: sweepDuration, repeats: sweepRepeats))
+            let fits: [FitResult] = stereoFit.map { [$0.left, $0.right] } ?? [fit]
+            busy = true
             defer { busy = false; statusText = nil; progress = 0 }
-            let ticker = startProgress(seconds: Double(signal.count) / dev.sampleRate + req.tailSeconds)
-            defer { ticker.cancel() }
-            let take = try await audio.playRecord(req, signal: signal)
-            let micCal = app.micCals.entry(id: micCalID)?.calibration
+            let micCal = effectiveMicCalibration
             let tolerance = verificationToleranceDB
-            let band = fit.band
-            let predicted = fit.predicted
-            verification = try await Task.detached(priority: .userInitiated) {
-                let m = try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
-                return WizardAnalysis.verify(response: m.response, target: target, band: band, predicted: predicted,
-                                             toleranceDB: tolerance, quality: m.quality.verdict)
-            }.value
-            _ = o
+            var results: [VerificationOutcome] = []
+            for (k, (req, _)) in requests.enumerated() {
+                let f = fits[min(k, fits.count - 1)]
+                statusText = isLeftRight ? "Verifying the \(passLabel(k)) through its correction…" : "Verifying through the correction…"
+                let signal = WizardAnalysis.correctedPlayback(sweep, eq: EQSettings(preampDB: f.preampDB, filters: f.filters))
+                let ticker = startProgress(seconds: Double(signal.count) / dev.sampleRate + req.tailSeconds)
+                defer { ticker.cancel() }
+                let take = try await audio.playRecord(req, signal: signal)
+                let band = f.band, predicted = f.predicted
+                results.append(try await Task.detached(priority: .userInitiated) {
+                    let m = try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
+                    return WizardAnalysis.verify(response: m.response, target: target, band: band, predicted: predicted,
+                                                 toleranceDB: tolerance, quality: m.quality.verdict,
+                                                 usableRange: m.quality.usableRange)
+                }.value)
+            }
+            verification = results.first
+            rightVerification = isLeftRight && results.count > 1 ? results[1] : nil
             step = .verify
             error = nil
         } catch {
@@ -505,16 +730,29 @@ public final class MeasurementWizardModel {
     public var resultPlot: PlotModel? {
         guard let o = outcome else { return nil }
         let t = effectiveTarget?.response(on: o.response.frequencies)
+        if isLeftRight, let r = rightOutcome {
+            return .stereoResponse(left: o.response, right: r.response, target: t, usableRange: usableRangeForFit)
+        }
         return .response(raw: o.response, target: t, predicted: nil, usableRange: o.usableRange)
     }
 
     public var fitPlot: PlotModel? {
         guard let o = outcome, let fit else { return nil }
+        if let st = stereoFit, let r = rightOutcome {
+            return .stereoResponse(left: o.response, right: r.response, target: fit.alignedTarget,
+                                   predictedLeft: st.left.predicted, predictedRight: st.right.predicted, usableRange: fit.band)
+        }
         return .response(raw: o.response, target: fit.alignedTarget, predicted: fit.predicted, usableRange: fit.band)
     }
 
     public var verificationPlot: PlotModel? {
         guard let v = verification, let fit else { return nil }
         return .response(raw: nil, target: fit.alignedTarget, predicted: fit.predicted, verification: v.response, usableRange: v.band)
+    }
+
+    /// Right speaker's verification plot (left/right mode).
+    public var rightVerificationPlot: PlotModel? {
+        guard let v = rightVerification, let f = stereoFit?.right else { return nil }
+        return .response(raw: nil, target: f.alignedTarget, predicted: f.predicted, verification: v.response, usableRange: v.band)
     }
 }

@@ -94,6 +94,8 @@ public struct MeasurementOutcome: Sendable {
     /// Why a correction can't be fitted (nil = usable).
     public var refusalReason: String?
     public var sampleRate: Double
+    /// Sweep length and repeats the positions were measured with (set by the wizard, T23).
+    public var sweep: SweepSettings?
 
     public var isUsable: Bool { refusalReason == nil }
 
@@ -117,7 +119,10 @@ public struct VerificationOutcome: Sendable {
         public var centerFrequency: Double
         public var maxAbsDB: Double
         public var rmsDB: Double
+        /// False only for an assessed band out of tolerance.
         public var pass: Bool
+        /// False when the octave lies outside the verification measurement's usable range (T23): listed, not judged.
+        public var assessed: Bool = true
     }
     public var response: FrequencyResponse
     public var band: ClosedRange<Double>
@@ -130,10 +135,13 @@ public struct VerificationOutcome: Sendable {
     public var predictionRMSDB: Double?
     public var quality: QualityVerdict
 
-    public var pass: Bool { !bands.isEmpty && bands.allSatisfy(\.pass) }
+    public var pass: Bool { bands.contains(where: \.assessed) && bands.filter(\.assessed).allSatisfy(\.pass) }
+    /// Octave centres outside the usable range (not judged).
+    public var notAssessedBands: [Double] { bands.filter { !$0.assessed }.map(\.centerFrequency) }
     public var headline: String {
-        pass ? "Pass — within ±\(Fmt.db(toleranceDB, decimals: 0, unit: "")) dB of the target in every octave."
-             : "Fail — \(bands.filter { !$0.pass }.count) octave band(s) deviate more than ±\(Fmt.db(toleranceDB, decimals: 0, unit: "")) dB."
+        let skipped = notAssessedBands.isEmpty ? "" : " (\(notAssessedBands.count) octave(s) too noisy to assess)"
+        return pass ? "Pass — within ±\(Fmt.db(toleranceDB, decimals: 0, unit: "").replacingOccurrences(of: "+", with: "")) dB of the target in every assessed octave\(skipped)."
+             : "Fail — \(bands.filter { $0.assessed && !$0.pass }.count) octave band(s) deviate more than ±\(Fmt.db(toleranceDB, decimals: 0, unit: "").replacingOccurrences(of: "+", with: "")) dB\(skipped)."
     }
 }
 
@@ -151,8 +159,73 @@ public enum FitPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Sweep length + repeats the wizard can offer, e.g. from the analyser's recommendation (T23).
+public struct SweepSettings: Equatable, Sendable {
+    public var duration: Double
+    public var repeats: Int
+    public init(duration: Double, repeats: Int) { self.duration = duration; self.repeats = repeats }
+    /// Sweep energy relative to one 1 s sweep (duration × repeats).
+    public var energy: Double { duration * Double(repeats) }
+    /// "20 s" or "3 × 12 s".
+    public var label: String {
+        let d = duration == duration.rounded() ? "\(Int(duration)) s" : String(format: "%.1f s", duration)
+        return repeats > 1 ? "\(repeats) × \(d)" : d
+    }
+}
+
 /// Pure measurement → fit → verify helpers used by the wizard (no I/O, no state).
 public enum WizardAnalysis {
+    /// Sweep lengths the wizard offers, seconds (T23: up to 30 s).
+    public static let sweepDurations: [Double] = [3, 6, 12, 20, 30]
+    /// Repeats the wizard offers (synchronously averaged).
+    public static let sweepRepeatRange: ClosedRange<Int> = 1...8
+    /// Silences of the wizard's measurement sweep (see ``sweepConfig(sampleRate:levelDBFS:duration:repeats:)``), seconds.
+    static let leadSeconds = 0.5, trailSeconds = 1.0, gapSeconds = 1.0, sessionTailSeconds = 0.5
+
+    /// Playback (+ capture tail) time of one sweep pass, seconds — the layout `LogSweep` uses (including its
+    /// synchronised-sweep length adjustment), without generating the signal.
+    public static func passSeconds(duration: Double, repeats: Int, sampleRate: Double = 48_000) -> Double {
+        let f1 = 20.0, f2 = min(22_000, sampleRate / 2 * 0.95), ln = log(f2 / f1)
+        let actual = max(1, (f1 * duration / ln).rounded()) / f1 * ln
+        return leadSeconds + Double(repeats) * actual + Double(max(repeats - 1, 0)) * gapSeconds + trailSeconds + sessionTailSeconds
+    }
+
+    /// The cheapest offered setting (least playback time, then fewest repeats) whose energy reaches
+    /// `requiredEnergy` (duration × repeats); the largest offered setting when none does.
+    public static func cheapestSettings(reaching requiredEnergy: Double) -> (settings: SweepSettings, reaches: Bool) {
+        var best: SweepSettings?
+        for d in sweepDurations {
+            for r in sweepRepeatRange where d * Double(r) >= requiredEnergy - 1e-9 {
+                let s = SweepSettings(duration: d, repeats: r)
+                if let b = best {
+                    let tb = passSeconds(duration: b.duration, repeats: b.repeats), ts = passSeconds(duration: d, repeats: r)
+                    if ts < tb - 1e-9 || (abs(ts - tb) < 1e-9 && r < b.repeats) { best = s }
+                } else { best = s }
+            }
+        }
+        if let best { return (best, true) }
+        return (SweepSettings(duration: sweepDurations.last!, repeats: sweepRepeatRange.upperBound), false)
+    }
+
+    /// The analyser's own `recommendation` turned into offered sweep settings: the largest energy scale over
+    /// `outcomes`' positions, applied to the settings `measuredWith`. Nil when nothing needs changing
+    /// (verdict pass, no recommended bands, or already at least that much energy).
+    public static func suggestedSettings(for outcomes: [MeasurementOutcome], measuredWith current: SweepSettings)
+        -> (settings: SweepSettings, reaches: Bool, bands: [Double])? {
+        let recs = outcomes.flatMap { $0.positions.compactMap(\.quality.recommendation) }.filter { !$0.bands.isEmpty && $0.energyScale > 1 }
+        guard outcomes.contains(where: { $0.verdict != .pass }), let scale = recs.map(\.energyScale).max() else { return nil }
+        let (s, reaches) = cheapestSettings(reaching: scale * current.energy)
+        guard s.energy > current.energy + 1e-9 else { return nil }
+        return (s, reaches, Array(Set(recs.flatMap(\.bands))).sorted())
+    }
+
+    /// Measurement sweep with `repeats` back-to-back sweeps (1 s gaps), synchronously averaged by the analyser.
+    public static func sweepConfig(sampleRate: Double, levelDBFS: Double, duration: Double, repeats: Int) -> SweepConfig {
+        var c = sweepConfig(sampleRate: sampleRate, levelDBFS: levelDBFS, duration: duration)
+        c.repeats = max(1, repeats)
+        return c
+    }
+
     /// Room-fitting window recommended by the conformance study (docs/conformance.md, "Windowing
     /// decision"): 125 ms half-Hann left, 500 ms Tukey(0.5) right.
     public static let roomWindowing: IRWindowing = .gate(FixedGate(leftWidth: 0.125, rightWidth: 0.5,
@@ -163,8 +236,8 @@ public enum WizardAnalysis {
     /// Measurement sweep: 20 Hz to 22 kHz (or just under Nyquist), `duration` s, peak = `level`.
     public static func sweepConfig(sampleRate: Double, levelDBFS: Double, duration: Double) -> SweepConfig {
         SweepConfig(startFrequency: 20, endFrequency: min(22_000, sampleRate / 2 * 0.95), duration: duration,
-                    sampleRate: sampleRate, amplitudeDBFS: levelDBFS, leadingSilence: 0.5, trailingSilence: 1.0,
-                    repeats: 1, interSweepGap: 1.0)
+                    sampleRate: sampleRate, amplitudeDBFS: levelDBFS, leadingSilence: leadSeconds, trailingSilence: trailSeconds,
+                    repeats: 1, interSweepGap: gapSeconds)
     }
 
     /// Level-check burst: a 1 s sweep 50 Hz–10 kHz with short silences.
@@ -301,9 +374,16 @@ public enum WizardAnalysis {
     }
 
     /// Compares a verification response with the target over `band` (1/6-octave smoothing, target
-    /// level-aligned over 200 Hz–2 kHz ∩ band), per octave.
-    public static func verify(response: FrequencyResponse, target: TargetCurve, band: ClosedRange<Double>,
-                              predicted: FrequencyResponse?, toleranceDB: Double, quality: QualityVerdict) -> VerificationOutcome {
+    /// level-aligned over 200 Hz–2 kHz ∩ band), per octave. With `usableRange` (the verification
+    /// measurement's own, T23) only `band ∩ usableRange` is judged; octaves outside it are listed as not assessed.
+    public static func verify(response: FrequencyResponse, target: TargetCurve, band requested: ClosedRange<Double>,
+                              predicted: FrequencyResponse?, toleranceDB: Double, quality: QualityVerdict,
+                              usableRange: ClosedRange<Double>? = nil) -> VerificationOutcome {
+        var band = requested
+        if let u = usableRange {
+            let lo = max(band.lowerBound, u.lowerBound), hi = min(band.upperBound, u.upperBound)
+            if hi > lo * 1.01 { band = lo...hi }
+        }
         let smoothed = response.smoothed(.fractionalOctave(6))
         let t = target.response(on: smoothed.frequencies)
         var aLo = max(200, band.lowerBound), aHi = min(2000, band.upperBound)
@@ -311,9 +391,16 @@ public enum WizardAnalysis {
         let offset = (smoothed.meanLevel(in: aLo...aHi) ?? 0) - (t.meanLevel(in: aLo...aHi) ?? 0)
         let aligned = t.offset(by: offset)
         let stats = ErrorStats.compute(response: smoothed, target: aligned, band: band)
-        let bands = stats.octaveBands.map {
+        var bands = stats.octaveBands.map {
             VerificationOutcome.Band(centerFrequency: $0.centerFrequency, maxAbsDB: $0.maxAbsDB, rmsDB: $0.rmsDB,
                                      pass: $0.maxAbsDB <= toleranceDB)
+        }
+        if band != requested {
+            let judged = Set(bands.map(\.centerFrequency))
+            for b in ErrorStats.compute(response: smoothed, target: aligned, band: requested).octaveBands where !judged.contains(b.centerFrequency) {
+                bands.append(.init(centerFrequency: b.centerFrequency, maxAbsDB: b.maxAbsDB, rmsDB: b.rmsDB, pass: true, assessed: false))
+            }
+            bands.sort { $0.centerFrequency < $1.centerFrequency }
         }
         var predRMS: Double?
         if let p = predicted?.smoothed(.fractionalOctave(6)) {

@@ -244,7 +244,7 @@ See the coordinator's first report. Track answers here:
 
 ## T17 outcomes and T23 gap list (README.md, docs/first-run-checklist.md, docs/user-guide.md, docs/cli.md, LICENSES.md)
 
-T23 (doing) — gaps found while documenting:
+T23 (done 2026-11-30) — gaps found while documenting, all nine closed:
 1. `mpcal measure` drives one output channel only → cannot feed the loopback (out 1) and the monitor (out 2) together; add multi-channel output.
 2. Wizard sweeps limited to 3/6/12 s, no repeats; level steps cannot hit −12 → add longer sweeps (up to 30 s), repeats, 1 dB fine steps.
 3. No separate left/right measurement and fit (Profile supports per-channel overrides) → wizard + mpcal per-channel flow.
@@ -255,3 +255,17 @@ T23 (doing) — gaps found while documenting:
 8. AutoEq imports use AutoEq's own fit; optional "refit to my target" using the fetched raw curve.
 9. Stale text: T11 row mentions `simulate` (never built); LF advice now 23 s / 8×3.2 s for the 62.5 Hz band; docs/conformance.md "Not verified" section.
 - Not fixable in software: Scarlett headphones share outputs 1–2 with the monitors (same device, no data source) → manual profile pick there.
+
+## State at loop stop (2026-11-30)
+
+Full suite on a clean build: **603 tests, 0 failures, 5 gated skips** (live AutoEq, two live-engine tests, two MP_HW_TESTS). Conformance: 36 pass / 3 refused / 2 expected failures (D5, D6).
+
+T23 added: multi-channel `mpcal measure`; wizard sweeps 3–30 s × 1–8 repeats, 1 dB level steps, "use suggested settings"; separate L/R calibration (`MPFit.StereoFit`, per-channel EQ in one profile; Profiles editor keeps the right channel but only edits the left → follow-up: right-channel PEQ editor); `verify` clamps to usable range; `--level` > −6 exits 3; mic-cal invert (`MicCalibration.inverted`; judgement: the EMM-6 file 29652.txt stores the mic *response*, invert off — shape reasoning only); guard against correcting into "MonitorPower Output"; AutoEq `--refit-target`. Current LF advice for this room: 23 s sweep or 8×3.2 s for the 62.5 Hz band (older "15 s / 5×3 s" notes above are superseded).
+
+Everything remaining needs the user (see docs/first-run-checklist.md):
+1. Allow System Audio Recording → run `swift test --filter LiveEngineTests`, then first launch of `dist/MonitorPower.app` and the tap coverage matrix (T16).
+2. Real calibration run: multi-position, 20–30 s sweeps, L and R separately, verify step.
+3. `Driver/install.sh` (admin) → post-install checklist → processed mic (S05).
+4. Sidetone with headphones (monitors off first: Scarlett shares outputs 1–2), third-party Audio Units.
+5. Decisions: Developer ID signing; project licence; whether to push to origin.
+Open software follow-ups (not blocking): D5/D6 conformance near-misses; right-channel PEQ editor; driver fallback output path; VST3 host (S04); replace bundled Harman CSVs with fetch-on-demand before any distribution.

@@ -474,7 +474,7 @@ final class LiveMeterAndT20Tests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let out = await PreviewRenderer.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
-        XCTAssertGreaterThanOrEqual(out.files.count, 18)
+        XCTAssertGreaterThanOrEqual(out.files.count, 23)
         for f in out.files {
             let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int) ?? 0
             XCTAssertGreaterThan(size, 10_000, f.lastPathComponent)

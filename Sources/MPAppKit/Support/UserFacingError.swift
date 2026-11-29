@@ -137,6 +137,8 @@ public enum ErrorMapper {
         case .outputNotFound:
             return UserFacingError(title: "Output disconnected",
                                    message: "The output device went away. Correction resumes when it (or another default output) is back.")
+        case let .unsupportedOutput(name, reason) where reason == CorrectionEngine.virtualOutputRefusalReason:
+            return virtualOutputSelected(name: name)
         case let .unsupportedOutput(name, reason):
             return UserFacingError(title: "Can't correct \(name)",
                                    message: "This output type isn't supported (\(reason)). Multi-output and aggregate devices can't be corrected; pick the real device as output.",
@@ -151,6 +153,13 @@ public enum ErrorMapper {
         case let .other(s):
             return UserFacingError(title: "Correction stopped", message: s, recovery: .retryEngine)
         }
+    }
+
+    /// The default output is the driver's "MonitorPower Output" (T23): correction refuses to run into it.
+    public static func virtualOutputSelected(name: String) -> UserFacingError {
+        UserFacingError(title: "Pick your real output",
+                        message: "“\(name)” is MonitorPower's own virtual output. The fallback path that would process audio sent to it is not built yet, so correction can't run there and you may hear nothing. Select your audio interface or speakers in System Settings → Sound, then turn correction on.",
+                        recovery: .openSoundSettings)
     }
 
     static func map(_ e: MPAudioError, title: String) -> UserFacingError {

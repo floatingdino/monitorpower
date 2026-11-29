@@ -108,9 +108,15 @@ public final class ProfileManagerModel {
         return f
     }
 
+    /// Saves the draft. The editor edits the base (left) EQ; a right-channel override (separate left/right
+    /// calibration, T23) is kept unchanged, and a left override is dropped so the edited base is what plays on the left.
     public func saveDraft() {
         guard var d = draft else { return }
-        if !d.isStereoLinked { d.channelOverrides = nil }
+        if let right = d.channelOverrides?.right, right != d.baseEQ {
+            d.channelOverrides = ChannelOverrides(left: nil, right: right)
+        } else {
+            d.channelOverrides = nil
+        }
         perform("Couldn't save") {
             draft = try app.save(d)
             isDirty = false

@@ -72,6 +72,30 @@ public struct PlotModel: Equatable, Sendable {
         return PlotModel(traces: traces, usableRange: usableRange)
     }
 
+    /// Left and right measurements on one plot (T23 separate L/R): both 1/6-octave smoothed and shifted by the
+    /// left channel's 200 Hz–2 kHz mean (so a level difference stays visible), plus the target and optional
+    /// predicted curves for each channel.
+    public static func stereoResponse(left: FrequencyResponse, right: FrequencyResponse, target: FrequencyResponse?,
+                                      predictedLeft: FrequencyResponse? = nil, predictedRight: FrequencyResponse? = nil,
+                                      usableRange: ClosedRange<Double>? = nil) -> PlotModel {
+        let band: ClosedRange<Double> = 200...2000
+        let l = left.count > 2 ? left.smoothed(octaveFraction: 6) : left
+        let r = right.count > 2 ? right.smoothed(octaveFraction: 6) : right
+        let ref = l.meanLevel(in: band) ?? 0
+        var traces = [PlotTrace(label: "Left", role: .measurement, response: l.offset(by: -ref)),
+                      PlotTrace(label: "Right", role: .reference, response: r.offset(by: -ref))]
+        if let t = target { traces.append(PlotTrace(label: "Target", role: .target, response: t.offset(by: -(t.meanLevel(in: band) ?? 0)))) }
+        if let p = predictedLeft {
+            let pp = p.count > 2 ? p.smoothed(octaveFraction: 6) : p
+            traces.append(PlotTrace(label: "Predicted L", role: .predicted, response: pp.offset(by: -ref)))
+        }
+        if let p = predictedRight {
+            let pp = p.count > 2 ? p.smoothed(octaveFraction: 6) : p
+            traces.append(PlotTrace(label: "Predicted R", role: .verification, response: pp.offset(by: -ref)))
+        }
+        return PlotModel(traces: traces, usableRange: usableRange)
+    }
+
     /// A plot of just an EQ curve (e.g. a profile without a stored measurement).
     public static func correctionOnly(_ eq: FrequencyResponse, label: String = "Correction") -> PlotModel {
         PlotModel(traces: [PlotTrace(label: label, role: .correction, response: eq)],

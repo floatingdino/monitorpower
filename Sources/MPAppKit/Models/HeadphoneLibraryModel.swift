@@ -1,7 +1,37 @@
 import Foundation
 import MPCore
+import MPCurves
+import MPFit
 import MPProfile
 import Observation
+
+/// "Refit to my target" (T23): `PEQFitter`'s headphone preset on AutoEq's raw measurement curve against a
+/// MonitorPower target, instead of AutoEq's own filters. Attribution and the raw snapshot are kept.
+public enum HeadphoneRefit {
+    /// Fits `curves.raw` to `target` (nil when there is no raw curve).
+    public static func fit(_ curves: AutoEqMeasurementCurves?, to target: TargetCurve, config: FitConfig = .headphone) -> FitResult? {
+        guard let raw = curves?.raw, raw.count >= 2 else { return nil }
+        return PEQFitter.fit(measurement: raw, target: target.response(on: raw.frequencies), config: config)
+    }
+
+    /// `profile` (an AutoEq import) with the refit's filters, preamp, target and predicted curve; notes say so.
+    public static func apply(_ fit: FitResult, target: TargetCurve, to profile: Profile) -> Profile {
+        var p = profile
+        p.filters = fit.filters
+        p.preampDB = fit.preampDB
+        p.channelOverrides = nil
+        p.targetID = target.id
+        if let raw = p.measurements.first?.raw {
+            p.targetCurve = target.response(on: raw.frequencies)
+            p.measurements[0].predictedCorrected = fit.predicted
+        } else {
+            p.targetCurve = fit.alignedTarget
+        }
+        p.notes += "\nRefitted by MonitorPower to \(target.displayName) [\(target.id)] from AutoEq's raw measurement "
+            + "(\(fit.filters.count) filters, RMS error \(String(format: "%.2f", fit.before.rmsDB)) → \(String(format: "%.2f", fit.after.rmsDB)) dB); AutoEq's own filters are not used."
+        return p
+    }
+}
 
 /// Search AutoEq's headphone results, preview one, import it as a profile and assign it.
 ///
@@ -35,6 +65,17 @@ public final class HeadphoneLibraryModel {
     public private(set) var previewPlot: PlotModel?
     public private(set) var fetching = false
     public var error: UserFacingError?
+
+    // Refit (T23)
+    /// MonitorPower target to refit AutoEq's raw measurement to (nil = use AutoEq's own filters).
+    public var refitTargetID: String? { didSet { if refitTargetID != oldValue { updateRefit() } } }
+    /// The refit for the current preview (nil when not refitting or no raw curve).
+    public private(set) var refitResult: FitResult?
+
+    /// Headphone targets offered for the refit.
+    public var refitTargets: [TargetCurve] {
+        app.targets.all.filter { $0.category == .headphoneOverEar || $0.category == .headphoneInEar }
+    }
 
     // Import options
     public var profileName = ""
@@ -107,6 +148,7 @@ public final class HeadphoneLibraryModel {
             preview = r
             profileName = r.suggestedProfileName
             previewPlot = Self.plot(for: r)
+            updateRefit()
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Couldn't load \(entry.name)")
@@ -122,6 +164,23 @@ public final class HeadphoneLibraryModel {
             return .response(raw: c.raw, target: c.target, predicted: predicted)
         }
         return .correctionOnly(eq)
+    }
+
+    /// Recomputes the refit and the preview plot for the current target choice.
+    func updateRefit() {
+        refitResult = nil
+        guard let r = preview else { return }
+        guard let id = refitTargetID, let target = app.targets.curve(id: id) else {
+            previewPlot = Self.plot(for: r)
+            return
+        }
+        guard let f = HeadphoneRefit.fit(r.curves, to: target) else {
+            previewPlot = Self.plot(for: r)
+            error = UserFacingError(title: "Can't refit", message: "AutoEq has no raw measurement for this result, so only its own filters can be used.")
+            return
+        }
+        refitResult = f
+        previewPlot = .response(raw: r.curves?.raw, target: f.alignedTarget, predicted: f.predicted)
     }
 
     /// "Enter" in the search field: picks the model whose name matches the query exactly (or the only hit),
@@ -152,6 +211,9 @@ public final class HeadphoneLibraryModel {
     public func importSelected() -> Profile? {
         guard let r = preview else { return nil }
         var p = previewFetch?.profile ?? r.makeProfile(now: app.environment.now())
+        if let f = refitResult, let id = refitTargetID, let target = app.targets.curve(id: id) {
+            p = HeadphoneRefit.apply(f, target: target, to: p)
+        }
         if !profileName.isEmpty { p.name = profileName }
         let warnings = previewFetch?.warnings ?? r.warnings
         if !warnings.isEmpty { p.notes += "\nImport notes: " + warnings.joined(separator: "; ") }

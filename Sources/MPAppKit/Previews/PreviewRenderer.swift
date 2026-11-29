@@ -46,6 +46,10 @@ public enum PreviewRenderer {
         wizard.physicalOutputConfirmed = true
         wizard.positions = 2
         wizard.sweepDuration = 3
+        // A Dayton-style calibration file so the setup shows the mic-cal row with its invert toggle.
+        let calURL = scratch.appendingPathComponent("EMM-6 1234567.txt")
+        try? "*1000Hz\t-39.3\n20\t-1.8\n100\t0.3\n1000\t0.0\n8000\t2.3\n20000\t0.8\n".write(to: calURL, atomically: true, encoding: .utf8)
+        wizard.importMicCal(from: calURL)
         let wizardSize = CGSize(width: 700, height: 760)
         save("wizard-1-setup", WizardView(wizard: wizard), size: wizardSize)
         wizard.goTo(.levelCheck)
@@ -67,6 +71,40 @@ public enum PreviewRenderer {
         await wizard.runVerification()
         save("wizard-7-verify", WizardView(wizard: wizard), size: CGSize(width: 700, height: 900))
         if let e = wizard.error { problems.append("wizard: \(e.title): \(e.message)") }
+
+        // Separate left/right calibration (T23): loopback on output 1, speakers on outputs 2 and 3.
+        let lr = app.makeWizard()
+        lr.outputUID = PreviewDevices.interface.uid
+        lr.inputUID = PreviewDevices.interface.uid
+        lr.inputChannel = 1
+        lr.loopbackChannel = 0
+        lr.calibrationMode = .leftRight
+        lr.loopbackOutputChannel = 0
+        lr.leftSpeakerChannel = 1
+        lr.rightSpeakerChannel = 2
+        lr.physicalOutputConfirmed = true
+        lr.positions = 1
+        lr.sweepDuration = 12
+        lr.sweepRepeats = 2
+        save("wizard-lr-1-setup", WizardView(wizard: lr), size: CGSize(width: 700, height: 1400))
+        lr.goTo(.levelCheck)
+        lr.fineLevelSteps = true
+        for _ in 0..<5 { lr.raiseCeiling() }
+        for _ in 0..<27 { lr.raiseLevel() }
+        await lr.playLevelCheck()
+        save("wizard-lr-2-level", WizardView(wizard: lr), size: wizardSize)
+        // Keep the preview fast: the 2 × 12 s settings above are only shown, a 3 s sweep is measured.
+        lr.sweepDuration = 3
+        lr.sweepRepeats = 1
+        await lr.measureNextPosition()
+        save("wizard-lr-4-result", WizardView(wizard: lr), size: CGSize(width: 700, height: 900))
+        await lr.runFit()
+        lr.profileName = "Studio monitors L/R"
+        save("wizard-lr-5-fit", WizardView(wizard: lr), size: CGSize(width: 700, height: 1100))
+        lr.saveProfile()
+        await lr.runVerification()
+        save("wizard-lr-7-verify", WizardView(wizard: lr), size: CGSize(width: 700, height: 1300))
+        if let e = lr.error { problems.append("wizard L/R: \(e.title): \(e.message)") }
 
         // Headphone library (invented index served from memory).
         let c = app.catalog

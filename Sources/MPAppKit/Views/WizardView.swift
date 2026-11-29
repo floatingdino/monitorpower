@@ -81,7 +81,7 @@ public struct WizardView: View {
             Button("Next: Level check") { wizard.goTo(.levelCheck) }
                 .disabled(!wizard.canLeaveSetup).keyboardShortcut(.defaultAction)
         case .levelCheck:
-            Button(wizard.positions > 1 ? "Start: measure position 1" : "Start measurement") {
+            Button(wizard.positions > 1 ? "Start: measure position 1" : (wizard.isLeftRight ? "Start: measure left, then right" : "Start measurement")) {
                 Task { await wizard.measureNextPosition() }
             }
             .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
@@ -90,7 +90,7 @@ public struct WizardView: View {
                 .disabled(wizard.busy || wizard.allPositionsDone).keyboardShortcut(.defaultAction)
         case .result:
             Button("Next: Fit correction") { Task { await wizard.runFit() } }
-                .disabled(wizard.outcome?.isUsable != true || wizard.busy).keyboardShortcut(.defaultAction)
+                .disabled(!wizard.measurementsUsable || wizard.busy).keyboardShortcut(.defaultAction)
         case .fit:
             Button("Save profile") { wizard.saveProfile() }
                 .disabled(wizard.fit == nil || wizard.busy).keyboardShortcut(.defaultAction)
@@ -116,7 +116,28 @@ private struct SetupStep: View {
                     ForEach(wizard.outputs) { d in Text(d.name + (d.isVirtual ? " (virtual)" : "")).tag(Optional(d.uid)) }
                 }
                 if let o = wizard.outputDevice {
-                    channelToggles(count: o.outputChannels, selection: $wizard.outputChannels)
+                    Picker("Calibrate", selection: $wizard.calibrationMode) {
+                        ForEach(MeasurementWizardModel.CalibrationMode.allCases) { Text($0.displayName).tag($0) }
+                    }
+                    if wizard.isLeftRight {
+                        Picker("Left speaker", selection: $wizard.leftSpeakerChannel) {
+                            ForEach(0..<max(o.outputChannels, 1), id: \.self) { Text("Output \($0 + 1)").tag($0) }
+                        }
+                        Picker("Right speaker", selection: $wizard.rightSpeakerChannel) {
+                            ForEach(0..<max(o.outputChannels, 1), id: \.self) { Text("Output \($0 + 1)").tag($0) }
+                        }
+                        Picker("Loopback output", selection: $wizard.loopbackOutputChannel) {
+                            Text("None").tag(Int?.none)
+                            ForEach(0..<max(o.outputChannels, 1), id: \.self) { c in Text("Output \(c + 1)").tag(Optional(c)) }
+                        }
+                        .help("Optional: the output wired to the loopback cable. It plays along with each speaker so the loopback reference works.")
+                        Text("Each speaker is swept on its own (plus the loopback output) and gets its own correction; both are level-matched.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        channelToggles(count: o.outputChannels, selection: $wizard.outputChannels)
+                        Text("The sweep plays on every ticked channel, e.g. a loopback output and a speaker together.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("\(Int(o.sampleRate)) Hz · \(o.transport)").font(.caption).foregroundStyle(.secondary)
                     if !o.isVirtual {
                         Toggle(isOn: $wizard.physicalOutputConfirmed) {
@@ -150,7 +171,11 @@ private struct SetupStep: View {
                         if let u = FilePanels.open(types: [.plainText, .commaSeparatedText, .data]) { wizard.importMicCal(from: u) }
                     }
                 }
-                Text("Remembered for this input device.").font(.caption).foregroundStyle(.secondary)
+                if wizard.micCalID != nil {
+                    Toggle("Invert (file stores the correction, not the mic's response)", isOn: $wizard.micCalInverted)
+                        .help("Most files (miniDSP, Dayton, REW) list the mic's own response, which is subtracted. Turn this on only for a file that lists the correction to add.")
+                }
+                Text("Remembered for this input device (the invert setting for this file).").font(.caption).foregroundStyle(.secondary)
             }
             Section("Target") {
                 HStack {
@@ -177,11 +202,14 @@ private struct SetupStep: View {
             }
             Section("Sweep") {
                 Picker("Length", selection: $wizard.sweepDuration) {
-                    Text("3 s").tag(3.0); Text("6 s").tag(6.0); Text("12 s").tag(12.0)
+                    ForEach(WizardAnalysis.sweepDurations, id: \.self) { Text("\(Int($0)) s").tag($0) }
                 }
+                Stepper("Repeats per sweep: \(wizard.sweepRepeats)", value: $wizard.sweepRepeats, in: WizardAnalysis.sweepRepeatRange)
+                    .help("Back-to-back sweeps averaged together: each doubling adds about 3 dB of signal-to-noise.")
                 Stepper("Microphone positions: \(wizard.positions)", value: $wizard.positions, in: 1...9)
-                Text("Several positions around the listening spot are averaged for a steadier result.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Longer sweeps or repeats clean up the bass in a noisy room. Several positions around the listening spot are averaged for a steadier result.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Label(wizard.estimatedTimeText, systemImage: "clock").font(.caption)
             }
             if !wizard.setupProblems.isEmpty {
                 Section {
@@ -224,6 +252,11 @@ private struct LevelStep: View {
                         Button { wizard.lowerLevel() } label: { Image(systemName: "minus") }
                         Text(Fmt.dbfs(wizard.levelDBFS)).font(.title3.monospacedDigit()).frame(width: 110)
                         Button { wizard.raiseLevel() } label: { Image(systemName: "plus") }.disabled(!wizard.canRaiseLevel)
+                        Picker("Step", selection: $wizard.fineLevelSteps) {
+                            Text("3 dB").tag(false); Text("1 dB").tag(true)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 100)
+                        .help("Size of one − / + step.")
                         Spacer()
                         Button("Play test signal") { Task { await wizard.playLevelCheck() } }
                             .disabled(wizard.busy || !wizard.canLeaveSetup)
@@ -288,6 +321,10 @@ private struct LevelStep: View {
                     .padding(4)
                 }
             }
+            if wizard.isLeftRight {
+                NoticeText(text: "The test signal plays on both speakers at once, so it reads a little hotter than each speaker's own sweep will.")
+            }
+            Label("Next: \(wizard.estimatedTimeText).", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
             NoticeText(text: "MonitorPower never changes your device volume or sample rate. If it's still too quiet at the ceiling, raise the speaker/amp volume or the mic preamp gain instead.")
         }
     }
@@ -323,6 +360,10 @@ struct LevelMeter: View {
 private struct MeasureStep: View {
     @Bindable var wizard: MeasurementWizardModel
 
+    static func word(_ m: PositionMeasurement) -> String {
+        m.quality.verdict == .pass ? "good" : m.quality.verdict == .warn ? "usable" : "poor"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Measure").font(.title3.weight(.semibold))
@@ -336,10 +377,12 @@ private struct MeasureStep: View {
             }
             if wizard.busy { ProgressView(value: wizard.progress) }
             ForEach(Array(wizard.completed.enumerated()), id: \.offset) { i, m in
-                Label("Position \(i + 1): \(m.quality.verdict == .pass ? "good" : m.quality.verdict == .warn ? "usable" : "poor")",
-                      systemImage: m.quality.verdict == .fail ? "exclamationmark.triangle" : "checkmark.circle")
+                let right = i < wizard.completedRight.count ? wizard.completedRight[i] : nil
+                Label("Position \(i + 1): " + (wizard.isLeftRight ? "left \(Self.word(m)), right \(right.map(Self.word) ?? "–")" : Self.word(m)),
+                      systemImage: m.quality.verdict == .fail || right?.quality.verdict == .fail ? "exclamationmark.triangle" : "checkmark.circle")
             }
-            Text("Level \(Fmt.dbfs(wizard.levelDBFS)), \(Int(wizard.sweepDuration)) s sweep.").font(.caption).foregroundStyle(.secondary)
+            Text("Level \(Fmt.dbfs(wizard.levelDBFS)), \(SweepSettings(duration: wizard.sweepDuration, repeats: wizard.sweepRepeats).label) sweep\(wizard.isLeftRight ? " per speaker" : "").")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -350,16 +393,37 @@ private struct ResultStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let o = wizard.outcome {
-                Label(o.headline, systemImage: o.isUsable ? (o.verdict == .pass ? "checkmark.seal" : "checkmark.circle") : "xmark.octagon")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(o.isUsable ? (o.verdict == .pass ? Color.green : Color.orange) : Color.red)
+                headline(o, prefix: wizard.isLeftRight ? "Left: " : "")
+                if let r = wizard.rightOutcome { headline(r, prefix: "Right: ") }
                 if let plot = wizard.resultPlot { ResponsePlotView(model: plot).frame(height: 260) }
-                ForEach(o.details, id: \.self) { NoticeText(text: $0, systemImage: "info.circle") }
-                if !o.isUsable {
+                ForEach(o.details, id: \.self) { NoticeText(text: (wizard.isLeftRight ? "Left: " : "") + $0, systemImage: "info.circle") }
+                if let r = wizard.rightOutcome {
+                    ForEach(r.details, id: \.self) { NoticeText(text: "Right: " + $0, systemImage: "info.circle") }
+                }
+                if let s = wizard.suggestedSweep {
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("The analyser suggests more sweep energy for \(s.bands.map(Fmt.hz).joined(separator: ", ")): \(s.settings.label)\(s.reaches ? "" : " (the most offered; it won't fully get there)").")
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Button("Use suggested settings (\(s.settings.label))") { wizard.applySuggestedSettings() }
+                                Text("Starts over at the level check; nothing plays until you click.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(4)
+                    }
+                }
+                if !wizard.measurementsUsable {
                     Button("Measure again") { wizard.measureAgain() }
                 }
             }
         }
+    }
+
+    private func headline(_ o: MeasurementOutcome, prefix: String) -> some View {
+        Label(prefix + o.headline, systemImage: o.isUsable ? (o.verdict == .pass ? "checkmark.seal" : "checkmark.circle") : "xmark.octagon")
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(o.isUsable ? (o.verdict == .pass ? Color.green : Color.orange) : Color.red)
     }
 }
 
@@ -372,6 +436,12 @@ private struct FitStep: View {
             Form {
                 Picker("Type", selection: $wizard.preset) {
                     ForEach(FitPreset.allCases) { Text($0.displayName).tag($0) }
+                }
+                if wizard.isLeftRight {
+                    Picker("Left/right", selection: $wizard.stereoFitMode) {
+                        Text("Separate correction per speaker").tag(StereoFit.Mode.separate)
+                        Text("Average both, one linked correction").tag(StereoFit.Mode.linked)
+                    }
                 }
                 Picker("Filters", selection: $wizard.maxFilters) {
                     ForEach([4, 6, 8, 10, 16], id: \.self) { Text("Up to \($0)").tag($0) }
@@ -390,13 +460,35 @@ private struct FitStep: View {
             .formStyle(.grouped)
             if let fit = wizard.fit {
                 if let plot = wizard.fitPlot { ResponsePlotView(model: plot).frame(height: 240) }
-                HStack(spacing: 24) {
-                    InfoRow(label: "Error before", value: Fmt.db(fit.before.rmsDB, decimals: 2, unit: " dB RMS").replacingOccurrences(of: "+", with: ""))
-                    InfoRow(label: "after", value: Fmt.db(fit.after.rmsDB, decimals: 2, unit: " dB RMS").replacingOccurrences(of: "+", with: ""))
-                    InfoRow(label: "Preamp", value: Fmt.db(fit.preampDB))
+                if let st = wizard.stereoFit {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                        GridRow { Text("").bold(); Text("Error before").bold(); Text("after").bold(); Text("Preamp").bold(); Text("Filters").bold() }
+                        ForEach(st.mode == .linked ? [("Both", st.left, st.leftPreampDB)] : [("Left", st.left, st.leftPreampDB), ("Right", st.right, st.rightPreampDB)],
+                                id: \.0) { row in
+                            GridRow {
+                                Text(row.0)
+                                Text(Fmt.db(row.1.before.rmsDB, decimals: 2, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
+                                Text(Fmt.db(row.1.after.rmsDB, decimals: 2, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
+                                Text(Fmt.db(row.2)).monospacedDigit()
+                                Text("\(row.1.filters.count)")
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    if st.mode == .linked {
+                        Text("Right preamp \(Fmt.db(st.rightPreampDB)) (same filters).").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let s = wizard.levelMatchSummary { NoticeText(text: s, systemImage: "speaker.wave.2") }
+                    ForEach(st.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
+                } else {
+                    HStack(spacing: 24) {
+                        InfoRow(label: "Error before", value: Fmt.db(fit.before.rmsDB, decimals: 2, unit: " dB RMS").replacingOccurrences(of: "+", with: ""))
+                        InfoRow(label: "after", value: Fmt.db(fit.after.rmsDB, decimals: 2, unit: " dB RMS").replacingOccurrences(of: "+", with: ""))
+                        InfoRow(label: "Preamp", value: Fmt.db(fit.preampDB))
+                    }
+                    Text("\(fit.filters.count) filters").font(.caption).foregroundStyle(.secondary)
+                    ForEach(fit.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
                 }
-                Text("\(fit.filters.count) filters").font(.caption).foregroundStyle(.secondary)
-                ForEach(fit.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
                 Form {
                     TextField("Profile name", text: $wizard.profileName)
                     Picker("Kind", selection: $wizard.profileKind) {
@@ -439,25 +531,36 @@ private struct VerifyStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let v = wizard.verification {
-                Label(v.headline, systemImage: v.pass ? "checkmark.seal.fill" : "xmark.seal")
-                    .font(.title3.weight(.semibold)).foregroundStyle(v.pass ? .green : .orange)
-                if let plot = wizard.verificationPlot { ResponsePlotView(model: plot).frame(height: 240) }
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                    GridRow { Text("Octave").bold(); Text("Max deviation").bold(); Text("").bold() }
-                    ForEach(v.bands, id: \.centerFrequency) { b in
-                        GridRow {
-                            Text(Fmt.hz(b.centerFrequency))
-                            Text(Fmt.db(b.maxAbsDB, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
-                            Image(systemName: b.pass ? "checkmark" : "xmark").foregroundStyle(b.pass ? .green : .red)
-                        }
-                    }
-                }
-                .font(.caption)
-                if let p = v.predictionRMSDB {
-                    NoticeText(text: "Matches the prediction within \(Fmt.db(p, decimals: 1, unit: " dB")) RMS.".replacingOccurrences(of: "+", with: ""))
-                }
+                section(v, plot: wizard.verificationPlot, prefix: wizard.isLeftRight ? "Left: " : "")
+                if let r = wizard.rightVerification { section(r, plot: wizard.rightVerificationPlot, prefix: "Right: ") }
                 NoticeText(text: "Verification applies the same filters offline to the sweep (identical DSP to the live engine); it does not route through the system-wide tap.")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ v: VerificationOutcome, plot: PlotModel?, prefix: String) -> some View {
+        Label(prefix + v.headline, systemImage: v.pass ? "checkmark.seal.fill" : "xmark.seal")
+            .font(.title3.weight(.semibold)).foregroundStyle(v.pass ? .green : .orange)
+        if let plot { ResponsePlotView(model: plot).frame(height: 240) }
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+            GridRow { Text("Octave").bold(); Text("Max deviation").bold(); Text("").bold() }
+            ForEach(v.bands, id: \.centerFrequency) { b in
+                GridRow {
+                    Text(Fmt.hz(b.centerFrequency))
+                    if b.assessed {
+                        Text(Fmt.db(b.maxAbsDB, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()
+                        Image(systemName: b.pass ? "checkmark" : "xmark").foregroundStyle(b.pass ? .green : .red)
+                    } else {
+                        Text("not assessed").foregroundStyle(.secondary)
+                        Text("too noisy").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        if let p = v.predictionRMSDB {
+            NoticeText(text: "Matches the prediction within \(Fmt.db(p, decimals: 1, unit: " dB")) RMS.".replacingOccurrences(of: "+", with: ""))
         }
     }
 }

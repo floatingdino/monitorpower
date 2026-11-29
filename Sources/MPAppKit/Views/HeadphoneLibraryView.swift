@@ -84,8 +84,19 @@ public struct HeadphoneLibraryView: View {
                         GroupBox("Source") { Text(a).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     }
                     if let r = library.preview {
-                        Text("\(r.imported.eq.left.filters.count) filters, preamp \(Fmt.db(r.imported.eq.left.preampDB))")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Picker("Correction", selection: $library.refitTargetID) {
+                            Text("AutoEq's own filters").tag(String?.none)
+                            ForEach(library.refitTargets) { t in Text("Refit to \(t.displayName)").tag(Optional(t.id)) }
+                        }
+                        .disabled(r.curves == nil)
+                        .help("Refit uses AutoEq's raw measurement and MonitorPower's headphone fitter against the chosen target.")
+                        if let f = library.refitResult {
+                            Text("Refitted: \(f.filters.count) filters, preamp \(Fmt.db(f.preampDB)), error \(Fmt.db(f.before.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(f.after.rmsDB, decimals: 2, unit: " dB RMS"))".replacingOccurrences(of: "+", with: ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("\(r.imported.eq.left.filters.count) filters, preamp \(Fmt.db(r.imported.eq.left.preampDB))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         ForEach(r.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
                         importForm
                     }

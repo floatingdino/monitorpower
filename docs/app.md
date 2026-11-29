@@ -53,36 +53,51 @@ headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · 
 
 **Measure** window (wizard): Setup → Level → Measure → Result → Fit → Save → Verify.
 
-1. *Setup*: output device + channel(s), input device + mic channel, optional loopback reference channel,
-   mic calibration (import; remembered per input device), target (built-ins, import, bass/tilt sliders for
-   parametric room targets), sweep length (3/6/12 s), number of mic positions. A physical output needs the
-   explicit "sound will play through X, volume is down" checkbox (cleared whenever the device changes).
+1. *Setup*: output device; **Calibrate** = all ticked channels together (the sweep plays on every ticked channel,
+   e.g. loopback output + speaker) or **left and right separately** (left speaker, right speaker and optional loopback
+   output channels; each pass drives one speaker + the loopback output); input device + mic channel, optional
+   loopback reference channel, mic calibration (import; remembered per input device; **Invert** toggle for files
+   that store the correction, remembered per file in `AppSettings.invertedMicCalibrations`), target (built-ins,
+   import, bass/tilt sliders for parametric room targets), sweep length (3/6/12/20/30 s), repeats (1–8,
+   synchronously averaged), number of mic positions, and the estimated total playback time. A physical output needs
+   the explicit "sound will play through X, volume is down" checkbox (cleared whenever the device changes).
 2. *Level*: "Play test signal" (1 s sweep 50 Hz–10 kHz) at the shown level; input peak/RMS meter with a
    verdict: clipping (blocks), no signal (blocks), low (warns), good, hot (warns). Level starts at
-   −40 dBFS; ± in 3 dB steps, never above the ceiling; "Allow 6 dB louder" raises the ceiling up to −6 dBFS.
+   −40 dBFS; ± in 3 dB or (segmented "Step" control) 1 dB steps, never above the ceiling; "Allow 6 dB louder"
+   raises the ceiling up to −6 dBFS. Left/right mode plays the burst on both speakers + loopback output at once
+   (reads at least as hot as each single-speaker sweep). The estimated playback time is repeated here.
    Any change of level or signal path invalidates the reading. "Show live input level" (explicit click; may ask for
    the microphone permission once) runs MPAudio's `InputLevelMeter` on the mic (and loopback) channel: an input-only
    IOProc, nothing is played; it stops when leaving the step, changing the input or starting a sweep.
-3. *Measure*: one click per position (prompt between positions), progress bar. Analysis uses the
+3. *Measure*: one click per position (prompt between positions; left/right mode sweeps left then right, and keeps
+   the pair only when both passes succeeded), progress bar. Analysis averages repeats, uses the
    conformance study's room gate (125 ms half-Hann / 500 ms Tukey 0.5), applies the mic calibration and,
    with a loopback channel, reports the acoustic delay. Positions are power-averaged.
 4. *Result*: plot with the trusted (usable) range shaded and a plain-language verdict: trusted range,
    noisy bands, the T19 sweep recommendation, mains hum / tonal noise (fans, HVAC), dropouts, mic distance.
    Refused (no fit possible) when the recording clipped, the sweep wasn't found, or less than two octaves
-   are above the noise.
+   are above the noise. When the verdict isn't pass and the analyser recommends more sweep energy, **Use suggested
+   settings** adopts the cheapest offered length × repeats reaching it (`WizardAnalysis.suggestedSettings`) and
+   returns to the level step; it never changes level or ceiling and plays nothing.
 5. *Fit*: type (room / headphones, from the target's category), max filters, max boost, "only correct the
-   trustworthy range" (default on → `FitConfig.fmin/fmax` clamped to `QualityReport.usableRange`, D3).
-   Shows predicted plot, RMS error before → after, preamp, fitter warnings; name/kind/assignment.
+   trustworthy range" (default on → `FitConfig.fmin/fmax` clamped to `QualityReport.usableRange`, D3; left/right:
+   the intersection of both). Left/right adds separate vs linked (`MPFit.StereoFit`), the mid-band (300 Hz–3 kHz)
+   level match and per-channel preamps sharing one headroom figure. Shows predicted plot, RMS error before → after,
+   preamp, fitter warnings; name/kind/assignment.
 6. *Save*: profile with measurement + target snapshots, assigned to the measured output (optionally only
-   for its current data source). A running engine applies it immediately via the resolver.
+   for its current data source); left/right profiles store `Profile.stereoEQ` (base = left, right override) and one
+   snapshot per channel. A running engine applies it immediately via the resolver.
 7. *Verify* (optional, explicit click): the same sweep with the fitted filters applied offline (same biquad
    DSP as the engine), renormalised to the checked level, i.e. |preamp| louder than the engine would play it
-   (keeps SNR, D3). Pass = every octave in the fit band within ±3 dB of the level-aligned target; also shows
-   RMS agreement with the prediction.
+   (keeps SNR, D3); left/right verifies each speaker with its own filters. Pass = every assessed octave in the fit
+   band within ±3 dB of the level-aligned target; octaves outside the verification sweep's own usable range are
+   "not assessed" (never fail); also shows RMS agreement with the prediction.
 
 **Headphones** window: AutoEq search (index loaded by the catalog actor; "downloaded / cached / Offline —
 showing the list cached on …" state, retry), form-factor filter, measurer picker, preview plot (raw,
-AutoEq target, predicted), attribution + licence notice, import as profile, assign to an output/data source.
+AutoEq target, predicted), **Correction**: AutoEq's own filters or "Refit to <headphone target>" (`HeadphoneRefit`:
+`PEQFitter` `.headphone` on AutoEq's raw curve; the plot then shows raw / your target / refit prediction), attribution +
+licence notice (kept either way), import as profile, assign to an output/data source.
 
 **More** window: Profiles (list, rename, duplicate, move to Trash, manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
@@ -134,6 +149,10 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
   (scales louder signals down) and re-checked by `LiveAudioRunner`.
 - **Physical outputs** need the confirmation checkbox; only then is `allowPhysicalOutput` set on the
   request. Virtual devices never set it.
+- **"MonitorPower Output" is never corrected into** (T23): when it is the default output the menu shows a warning,
+  `startEngine` refuses before calling the engine ("Pick your real output" + Sound settings), and `CorrectionEngine`
+  itself refuses it (`unsupportedOutputDevice` with `virtualOutputRefusalReason`, mapped to the same message) if
+  the default switches to it while running. The driver fallback path is not built.
 - **Microphone permission** is requested only when the user clicks a play button.
 - **System Audio Recording** prompt only after the first-run explanation and the user's "Continue".
 - **Deletes go to the Trash** (profiles, targets, mic calibrations).
@@ -180,7 +199,8 @@ stderr must list the targets with "problems: none", then SIGTERM. Last run (T22,
 with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` — no screen capture, no Screen Recording
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
-`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
+`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-lr-1-setup`, `wizard-lr-2-level`,
+`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`. `LiveMeterAndT20Tests.testPreviewRendererWritesPNGs` renders them all in tests. Offscreen
 rendering shows controls in their inactive-window look (grey switches/accents).
@@ -236,8 +256,9 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 - The processed-mic route does not restart itself at launch (it starts on the user's click); its input chain is
   edited as persisted state (no editor window for input plug-ins yet).
 - Verification applies the correction offline to the sweep (identical DSP), not through the system tap.
-- Per-channel (L/R) profiles: the PEQ editor edits the shared filters and saving makes them linked; the
-  wizard fits one response for all selected output channels.
+- Per-channel (L/R) profiles: the wizard and `mpcal fit --measurement-left/-right` create them. The More → Profiles
+  PEQ editor shows and edits only the left (base) channel; saving keeps the right channel's EQ unchanged (since T23;
+  it used to make the profile linked). There is no editor for the right channel yet.
 - FIR WAV is export-only; REW text imports but REW can't read our export (format limitation).
 - System Settings deep links are undocumented anchors (best effort).
 - Launch at login is never registered by development builds.

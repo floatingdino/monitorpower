@@ -34,15 +34,37 @@ struct SweepOptions: ParsableArguments {
     }
 }
 
+/// A comma-separated list of 0-based channels, e.g. `0,1` (T23: `--out-channel` takes one or several, and is repeatable).
+struct ChannelList: ExpressibleByArgument, Equatable {
+    var channels: [Int]
+    init(_ channels: [Int]) { self.channels = channels }
+    init?(argument: String) {
+        let parts = argument.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var out: [Int] = []
+        for p in parts {
+            guard let v = Int(p) else { return nil }
+            out.append(v)
+        }
+        guard !out.isEmpty else { return nil }
+        channels = out
+    }
+    var defaultValueDescription: String { channels.map(String.init).joined(separator: ",") }
+
+    /// Flattens repeated options into sorted unique channels.
+    static func flatten(_ lists: [ChannelList]) -> [Int] { Array(Set(lists.flatMap(\.channels))).sorted() }
+}
+
 /// Audio-safety rules for `measure`.
 enum MeasureSafety {
     /// Loudest allowed sweep peak, dBFS.
     static let maxLevelDBFS = -6.0
 
+    /// A non-finite level is a usage error (64); a level above the −6 dBFS limit is an audio-safety refusal (3).
     static func checkLevel(_ level: Double) throws {
         guard level.isFinite else { throw ValidationError("--level must be a finite dBFS value") }
         guard level <= maxLevelDBFS else {
-            throw ValidationError("--level \(Fmt.num(level, 1)) dBFS is louder than the \(Fmt.num(maxLevelDBFS, 0)) dBFS safety limit")
+            throw CLIError.safety("--level \(Fmt.num(level, 1)) dBFS is louder than the \(Fmt.num(maxLevelDBFS, 0)) dBFS safety limit; refusing to play")
         }
     }
 
@@ -67,9 +89,14 @@ struct MeasureCommand: CalCommand {
         to see that plan without playing anything. System default devices, volumes and sample \
         rates are never changed: both devices must already run at the same nominal rate.
 
-        Channels are 0-based. --loopback-channel records an extra input channel carrying a cable \
-        loopback of the output; it is analysed as a timing reference and the acoustic delay \
-        (measurement − loopback, sub-sample, immune to unreported device latency) is reported.
+        Channels are 0-based. --out-channel takes one channel, a comma-separated list (0,1) or \
+        is repeated; the same sweep plays on every listed channel at the same level. That lets a \
+        loopback cable on one output and a speaker on another be driven together. \
+        --loopback-channel records an extra input channel carrying a cable loopback of one of the \
+        driven outputs; it is analysed as a timing reference and the acoustic delay (measurement − \
+        loopback, sub-sample, immune to unreported device latency) is reported. To calibrate left \
+        and right separately, measure each speaker channel on its own (plus the loopback output, if \
+        any) and pass both files to `mpcal fit --measurement-left … --measurement-right …`.
 
         --compensate-preamp <profile> is for re-measuring with that profile live (correction \
         engine running): its preamp attenuates the sweep, so the sweep is played |preamp| dB louder \
@@ -85,7 +112,9 @@ struct MeasureCommand: CalCommand {
     @OptionGroup var global: GlobalOptions
 
     @Option(help: "Output device (name, unique part of a name, or UID).") var output: String
-    @Option(help: "0-based output channel to drive.") var outChannel: Int
+    @Option(help: ArgumentHelp("0-based output channel(s) to drive: one, a list (0,1), or repeat the option. Every listed channel plays the same sweep.",
+                               valueName: "n[,n…]"))
+    var outChannel: [ChannelList]
     @Option(help: "Input device (name, unique part of a name, or UID).") var input: String
     @Option(help: "0-based input channel to record (the microphone).") var inChannel: Int
     @Option(parsing: .unconditional, help: ArgumentHelp(
@@ -93,7 +122,9 @@ struct MeasureCommand: CalCommand {
     var level: Double
     @OptionGroup var sweep: SweepOptions
     @Option(help: "Mic calibration file (miniDSP, REW .cal/.txt, Dayton, CSV).") var micCal: String?
-    @Option(help: "0-based input channel carrying a loopback of the output, used as timing reference.")
+    @Flag(help: "The mic calibration file stores the correction (add it) rather than the mic's response (subtract it).")
+    var micCalInvert = false
+    @Option(help: "0-based input channel carrying a loopback of one driven output, used as timing reference.")
     var loopbackChannel: Int?
     @Option(help: "Profile (name/id/.mpprofile) live during this measurement: play |preamp| dB louder and add it back to the response.")
     var compensatePreamp: String?
@@ -104,9 +135,15 @@ struct MeasureCommand: CalCommand {
     var allowPhysicalOutput = false
     @Flag(help: "Resolve devices and print the plan, but do not play or record.") var dryRun = false
 
+    /// The driven output channels, sorted and unique.
+    var outChannels: [Int] { ChannelList.flatten(outChannel) }
+
     func validate() throws {
-        try MeasureSafety.checkLevel(level)
-        guard outChannel >= 0, inChannel >= 0 else { throw ValidationError("Channels are 0-based and must be ≥ 0") }
+        // The −6 dBFS limit is checked in execute() so a refusal exits 3 (audio safety), not 64.
+        guard level.isFinite else { throw ValidationError("--level must be a finite dBFS value") }
+        guard !outChannel.isEmpty else { throw ValidationError("Missing expected argument '--out-channel <n[,n…]>'") }
+        guard outChannels.allSatisfy({ $0 >= 0 }), inChannel >= 0 else { throw ValidationError("Channels are 0-based and must be ≥ 0") }
+        guard outChannels.count <= 64 else { throw ValidationError("At most 64 output channels") }
         if let l = loopbackChannel {
             guard l >= 0 else { throw ValidationError("--loopback-channel must be ≥ 0") }
             guard l != inChannel else { throw ValidationError("--loopback-channel must differ from --in-channel") }
@@ -116,7 +153,10 @@ struct MeasureCommand: CalCommand {
     /// Everything decided before any audio happens.
     struct Plan: Encodable {
         var output: DeviceInfo
+        /// First driven output channel (kept for older readers; see `outputChannels`).
         var outputChannel: Int
+        /// Every driven output channel (T23).
+        var outputChannels: [Int]
         var input: DeviceInfo
         var inputChannel: Int
         var loopbackChannel: Int?
@@ -144,8 +184,8 @@ struct MeasureCommand: CalCommand {
         let out = try DeviceResolver.resolve(output, among: devices, direction: .output)
         try MeasureSafety.checkOutput(out, allowPhysical: allowPhysicalOutput)
         let inp = try DeviceResolver.resolve(input, among: devices, direction: .input)
-        guard outChannel < out.outputChannels else {
-            throw CLIError.usage("--out-channel \(outChannel) does not exist on \(out.name) (\(out.outputChannels) output channels, 0-based)")
+        for ch in outChannels where ch >= out.outputChannels {
+            throw CLIError.usage("--out-channel \(ch) does not exist on \(out.name) (\(out.outputChannels) output channels, 0-based)")
         }
         for ch in [inChannel] + (loopbackChannel.map { [$0] } ?? []) where ch >= inp.inputChannels {
             throw CLIError.usage("Input channel \(ch) does not exist on \(inp.name) (\(inp.inputChannels) input channels, 0-based)")
@@ -164,7 +204,7 @@ struct MeasureCommand: CalCommand {
         try MeasureSafety.checkLevel(effectiveLevel)
         let cfg = try sweep.config(sampleRate: fs, levelDBFS: effectiveLevel)
         let s = LogSweep(config: cfg)
-        return Plan(output: out, outputChannel: outChannel, input: inp, inputChannel: inChannel,
+        return Plan(output: out, outputChannel: outChannels[0], outputChannels: outChannels, input: inp, inputChannel: inChannel,
                     loopbackChannel: loopbackChannel, sampleRate: fs, sweep: cfg, levelDBFS: effectiveLevel,
                     playbackSeconds: Double(s.playback.count) / fs, allowPhysicalOutput: allowPhysicalOutput,
                     preampCompensation: comp)
@@ -172,9 +212,11 @@ struct MeasureCommand: CalCommand {
 
     static func announcement(_ p: Plan) -> String {
         let kind = p.output.isVirtual ? "virtual device" : "PHYSICAL device"
-        var s = String(format: "About to play a %.1f s log sweep %@–%@ Hz (x%d) at %.1f dBFS peak on %@ \"%@\" [%@] output channel %d; ",
+        let chans = p.outputChannels.count == 1 ? "output channel \(p.outputChannels[0])"
+            : "output channels \(p.outputChannels.map(String.init).joined(separator: ", ")) (same sweep on each)"
+        var s = String(format: "About to play a %.1f s log sweep %@–%@ Hz (x%d) at %.1f dBFS peak on %@ \"%@\" [%@] %@; ",
                        p.sweep.duration, Fmt.hz(p.sweep.startFrequency), Fmt.hz(p.sweep.endFrequency), p.sweep.repeats,
-                       p.levelDBFS, kind, p.output.name, p.output.uid, p.outputChannel)
+                       p.levelDBFS, kind, p.output.name, p.output.uid, chans)
         s += "recording \"\(p.input.name)\" input channel \(p.inputChannel)"
         if let l = p.loopbackChannel { s += " (+ loopback channel \(l))" }
         s += String(format: ". Total %.1f s at %d Hz.", p.playbackSeconds, Int(p.sampleRate))
@@ -186,6 +228,7 @@ struct MeasureCommand: CalCommand {
     }
 
     func execute(_ io: CommandIO) throws {
+        try MeasureSafety.checkLevel(level)
         let devices = try MPCalEnvironment.deviceProvider.devices()
         var compensation: (preampDB: Double, profile: String)?
         if let ref = compensatePreamp {
@@ -197,7 +240,7 @@ struct MeasureCommand: CalCommand {
             io.warn(String(format: "the %.1f dB sweep boost for the preamp is capped at %.1f dB by the %.0f dBFS limit; SNR will be %.1f dB lower than uncorrected",
                            c.responseOffsetDB, boost, MeasureSafety.maxLevelDBFS, c.responseOffsetDB - boost))
         }
-        let micCal = try MeasurementPipeline.loadMicCal(micCal)
+        let micCal = try MeasurementPipeline.loadMicCal(micCal, inverted: micCalInvert)
         io.note(Self.announcement(p))
         if dryRun {
             struct DryRun: Encodable { var dryRun = true; var plan: Plan }
@@ -207,7 +250,7 @@ struct MeasureCommand: CalCommand {
         let sweepSignal = LogSweep(config: p.sweep)
         let channels = [p.inputChannel] + (p.loopbackChannel.map { [$0] } ?? [])
         let session = PlayRecordSession.Configuration(
-            outputDeviceUID: p.output.uid, outputChannels: [p.outputChannel],
+            outputDeviceUID: p.output.uid, outputChannels: p.outputChannels,
             inputDeviceUID: p.input.uid, inputChannels: channels,
             sampleRate: p.sampleRate, maxOutputGainDB: p.levelDBFS, tailSeconds: 0.5,
             allowPhysicalOutput: p.allowPhysicalOutput && p.output.isPhysical)
@@ -233,7 +276,8 @@ struct MeasureCommand: CalCommand {
             responseOffsetDB: p.preampCompensation?.responseOffsetDB ?? 0)
         outcome.document.preampCompensation = p.preampCompensation
         outcome.document.capture = CaptureInfo(
-            output: p.output, outputChannel: p.outputChannel, input: p.input, inputChannel: p.inputChannel,
+            output: p.output, outputChannel: p.outputChannel, outputChannels: p.outputChannels,
+            input: p.input, inputChannel: p.inputChannel,
             loopbackChannel: p.loopbackChannel, sampleRate: captured.sampleRate, appliedGainDB: captured.appliedGainDB,
             reportedRoundTripFrames: captured.reportedRoundTripFrames, usedPrivateAggregate: captured.usedPrivateAggregate,
             overloadCount: captured.overloadCount, discontinuityCount: captured.discontinuityCount)
@@ -275,6 +319,8 @@ struct AnalyzeCommand: CalCommand {
     var level: Double = -12
     @Option(help: "0-based channel of the WAV holding a loopback (timing reference).") var loopbackChannel: Int?
     @Option(help: "Mic calibration file.") var micCal: String?
+    @Flag(help: "The mic calibration file stores the correction (add it) rather than the mic's response (subtract it).")
+    var micCalInvert = false
     @Option(help: "Save the measurement JSON here.") var save: String?
     @Option(help: "Free-form label stored in the measurement.") var label: String?
 
@@ -311,7 +357,7 @@ struct AnalyzeCommand: CalCommand {
         if audio.frameCount < s.playback.count {
             io.warn("recording (\(audio.frameCount) frames) is shorter than the sweep playback (\(s.playback.count)); check the sweep options")
         }
-        let micCal = try MeasurementPipeline.loadMicCal(micCal)
+        let micCal = try MeasurementPipeline.loadMicCal(micCal, inverted: micCalInvert)
         var outcome = try MeasurementPipeline.analyze(
             recording: audio.channels[channel], loopback: loopbackChannel.map { audio.channels[$0] },
             sweep: s, micCal: micCal, source: "analyze", label: label)

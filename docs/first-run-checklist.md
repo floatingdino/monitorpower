@@ -168,80 +168,97 @@ The app numbers channels from 1, `mpcal` from 0.
 - If the level check says *Low*, raise the **input gain** first. The probes showed the preamp gain, not the speaker
   level, was the bottleneck.
 
-**Sweep length**
+**Sweep length and repeats**
 
 - The current analysis of the saved recording (3 s at −12 dBFS) says: trustworthy from about **70 Hz to 22 kHz**. To
   bring the 62.5 Hz band to 20 dB effective SNR it needs **about 7× the sweep energy: a 23 s sweep, 8 repeats of
-  about 3 s, or +8.6 dB level**. (BACKLOG's older figure of "~15 s or 5×3 s" predates the T20 gate change.) If you
-  silence the 27 Hz source, less will do.
-- The app's wizard offers 3, 6 or 12 s sweeps and no repeats. For 15–23 s, or repeats, use `mpcal measure`
-  (`--duration`, `--repeats`). Given 5" monitors, 12 s in the app is a reasonable compromise.
+  about 3 s, or +8.6 dB level**. If you silence the 27 Hz source, less will do.
+- The wizard now offers **3, 6, 12, 20 or 30 s** sweeps and **1–8 repeats** (synchronously averaged), and shows the
+  estimated total playback time before you click. Reasonable first choice on this rig: **20 s × 1** or **12 s × 2**
+  per speaker. If the result is still marginal, the Result step offers **Use suggested settings**, which applies the
+  analyser's own recommendation (it never changes the level).
+
+**The left monitor and the loopback.** BACKLOG records only the right monitor (output 2); output 1 carries the
+loopback cable. Since T23 both the app and `mpcal` can drive several outputs at once, so the loopback reference works
+with the right monitor on its own (outputs 1 + 2 together). For separate left/right calibration the left monitor needs
+an output of its own. The Scarlett 2i4 has four outputs (1–4; 3–4 are the rear line outputs, if your unit exposes
+them in Audio MIDI Setup), so one option is: left monitor on output 3, keep the cable on output 1. Otherwise re-patch
+for the left speaker's run (e.g. left monitor on output 1 without a loopback) and measure it at the **same mic
+positions**. Check `mpcal devices` for the output count before deciding; this wiring is your call.
 
 ### 4a. In the app (recommended for the first run)
 
 1. Menu → **Measure…**
-2. *Setup*: Output **Scarlett 2i4 USB**, tick output channels **1 and 2**. The sweep plays on every ticked channel:
-   output 1 feeds only the loopback cable, output 2 the right monitor. Tick the "sound will play through…" checkbox.
-   Input **Scarlett 2i4 USB**, Mic channel **Input 2**, Loopback reference **Input 1**. Mic calibration →
-   **Import…** → `/Users/sam/Downloads/29652.txt` (remembered for this input). Target: e.g. *Harman-style in-room
-   (approx.)* or *Flat*. Length **12 s**. Microphone positions: **5** (see below).
+2. *Setup*: Output **Scarlett 2i4 USB**. Tick the "sound will play through…" checkbox.
+   - **Right monitor only:** *Calibrate* = "All ticked channels together", tick output channels **1 and 2** (output 1
+     feeds only the loopback cable, output 2 the right monitor).
+   - **Left and right separately:** *Calibrate* = "Left and right speakers separately", **Left speaker** = the left
+     monitor's output, **Right speaker** = Output 2, **Loopback output** = Output 1. Each speaker is swept on its own,
+     with the loopback output alongside.
+
+   Input **Scarlett 2i4 USB**, Mic channel **Input 2**, Loopback reference **Input 1**. Mic calibration → **Import…** →
+   `/Users/sam/Downloads/29652.txt` (remembered for this input). Leave **Invert** off: the file has the usual
+   response shape (−1.8 dB at 20 Hz, +2.7 dB near 8 kHz), so it is most plausibly a response file (a judgement from the
+   curve; see [user guide](user-guide.md#mic-calibration-files) for how to check). Target: e.g. *Harman-style in-room
+   (approx.)* or *Flat*. Length **20 s** (or 12 s × 2 repeats). Microphone positions: **5** (see below). Read the
+   estimated playback time: with 5 positions, left + right and 20 s it is about 4 minutes of sweeps.
 3. *Level*: starts at −40 dBFS with the ceiling at −40. Click **Play test signal**. Raise the ceiling with **Allow 6 dB
-   louder** and the level with **+** (3 dB steps) until the verdict says **Good**, which should be around −13 dBFS. The
-   steps run −40, −37, … so −12 itself can't be selected. Optional: **Show live input level** shows the mic meter
-   without playing anything. Clap to check you're on the right channel.
-4. *Measure*: for each position, place the mic and click. Use positions within about 30–60 cm of the listening spot:
-   centre, left, right, forward, back, all at ear height, pointing as your cal file assumes (EMM-6 cal files are
-   usually 0°, aimed at the speaker). Positions are power-averaged.
+   louder** and the level with **+** until the verdict says **Good**. Set the step to **1 dB** to land on exactly
+   −12 dBFS. In left/right mode the test signal plays both speakers at once, so it reads a little hotter than each
+   speaker's own sweep. Optional: **Show live input level** shows the mic meter without playing anything. Clap to check
+   you're on the right channel.
+4. *Measure*: for each position, place the mic and click (left/right: one click sweeps left, then right). Use positions
+   within about 30–60 cm of the listening spot: centre, left, right, forward, back, all at ear height, pointing as your
+   cal file assumes (EMM-6 cal files are usually 0°, aimed at the speaker). Positions are power-averaged per speaker.
 5. *Result*: read the verdict lines ([user guide: what the messages mean](user-guide.md#reading-the-result)). The
    delay line ("Microphone is … ms (≈ … m) from the speaker") confirms the loopback reference worked. Earlier
-   recordings showed about 0.43 m.
-6. *Fit*: leave "Only correct the trustworthy range" **on**. Defaults: up to 10 filters, boost up to +3 dB. Check the
-   predicted curve and the RMS error before → after.
-7. *Save*: name it (e.g. "Desk R"), tick **Use for Scarlett 2i4 USB**. If correction is on, it applies immediately.
-8. *Verify* (optional): plays the same sweep with the filters applied offline. Pass means every octave in the fit
-   band is within ±3 dB of the target.
+   recordings showed about 0.43 m. If it offers **Use suggested settings**, consider taking it.
+6. *Fit*: leave "Only correct the trustworthy range" **on**. Defaults: up to 10 filters, boost up to +3 dB. In
+   left/right mode choose *Separate correction per speaker* or *Average both, one linked correction*, and read the
+   level line ("Left − right level … measured; the … channel is turned down … to match"). Check the predicted curves
+   and the RMS error before → after.
+7. *Save*: name it (e.g. "Desk L/R" or "Desk R"), tick **Use for Scarlett 2i4 USB**. If correction is on, it applies
+   immediately. A left/right profile stores separate left and right EQ.
+8. *Verify* (optional): plays the same sweep(s) with the filters applied offline. Pass means every assessed octave in
+   the fit band is within ±3 dB of the target; octaves the verification sweep can't resolve show "not assessed".
 9. Listen with Bypass A/B on familiar music.
 
-**The left monitor.** BACKLOG records only the right monitor (output 2), and output 1 is taken by the loopback cable.
-To measure the left speaker you have to re-patch, for example by moving the cable and connecting the left monitor to
-output 1 for that run, without a loopback reference. Two limitations apply:
+### 4b. With the CLI (longer sweeps, repeats, left and right)
 
-- The app and CLI fit **one** response for all selected channels, and a profile applies the same filters to both
-  channels. Separate left/right correction is not built.
-- Practical options: (a) correct with the right-speaker measurement only; or (b) measure each speaker at the same
-  positions with `mpcal measure --save`, combine all of them with `mpcal average`, and fit once ([cli.md](cli.md)).
-
-### 4b. With the CLI (longer sweeps or repeats)
-
-`mpcal measure` drives **one** output channel. On this rig the loopback cable hangs off output 1 while the speaker is
-on output 2, so `--loopback-channel 0` would record silence. Leave it out: the loopback is only a timing reference and
-the frequency response doesn't need it. Plan first, then play:
+`mpcal measure` drives every listed output channel with the same sweep, so the loopback (output 1 = `0`) and a
+monitor can play together and `--loopback-channel 0` works. Plan first, then play:
 
 ```sh
 M=.build/debug/mpcal; CAL=/Users/sam/Downloads/29652.txt
-$M measure --output "Scarlett 2i4 USB" --out-channel 1 --input "Scarlett 2i4 USB" --in-channel 1 \
-  --level -12 --duration 20 --mic-cal "$CAL" --allow-physical-output --dry-run        # prints the plan only
-# AUDIBLE — same command without --dry-run, once per mic position:
-$M measure --output "Scarlett 2i4 USB" --out-channel 1 --input "Scarlett 2i4 USB" --in-channel 1 \
-  --level -12 --duration 20 --mic-cal "$CAL" --allow-physical-output --save pos1.json --save-wav pos1.wav
-# … pos2 … pos5, then:
-$M average pos1.json pos2.json pos3.json pos4.json pos5.json --save avg.json
-$M fit --measurement avg.json --target room.harman-style --name "Desk R" --save-profile
-$M profile assign "Desk R" --device "Scarlett 2i4 USB"
+$M measure --output "Scarlett 2i4 USB" --out-channel 0,1 --input "Scarlett 2i4 USB" --in-channel 1 \
+  --loopback-channel 0 --level -12 --duration 20 --mic-cal "$CAL" --allow-physical-output --dry-run   # plan only
+# AUDIBLE — same command without --dry-run, once per mic position (right monitor = output 2 = channel 1):
+$M measure --output "Scarlett 2i4 USB" --out-channel 0,1 --input "Scarlett 2i4 USB" --in-channel 1 \
+  --loopback-channel 0 --level -12 --duration 20 --mic-cal "$CAL" --allow-physical-output --save R1.json --save-wav R1.wav
+# … R2 … R5, then the left monitor on its own output (e.g. channel 2 = output 3) at the same positions:
+$M measure --output "Scarlett 2i4 USB" --out-channel 0,2 --input "Scarlett 2i4 USB" --in-channel 1 \
+  --loopback-channel 0 --level -12 --duration 20 --mic-cal "$CAL" --allow-physical-output --save L1.json --save-wav L1.wav
+# … L2 … L5, then:
+$M average R1.json R2.json R3.json R4.json R5.json --save R.json
+$M average L1.json L2.json L3.json L4.json L5.json --save L.json
+$M fit --measurement-left L.json --measurement-right R.json --target room.harman-style --name "Desk L/R" --save-profile
+#   (add --link for one linked correction from the average of both)
+$M profile assign "Desk L/R" --device "Scarlett 2i4 USB"
 ```
 
-Alternatively use `--duration 3 --repeats 8` instead of one 20 s sweep. Profiles made by the CLI appear in the app,
-because both use the same store.
+Right monitor only: skip the L runs and use `fit --measurement R.json`. Alternatively use `--duration 3 --repeats 8`
+instead of one 20 s sweep. Add `--mic-cal-invert` only for a calibration file that stores the correction. Profiles made
+by the CLI appear in the app, because both use the same store.
 
 ### Verify step
 
-- Offline prediction: `mpcal verify --measurement avg.json --target room.harman-style --profile "Desk R" --band 70:300`.
-  Restrict the band. By default `verify` checks the whole measured range, including the unreliable bottom octaves,
-  and the room preset deliberately makes only gentle cuts above 300 Hz, so a full-band ±3 dB check will "fail" there
-  by design.
+- Offline prediction: `mpcal verify --measurement R.json --target room.harman-style --profile "Desk L/R" --channel right`
+  (and `--measurement L.json --channel left`). `verify` now clamps to the measurement's usable range by default and marks
+  octaves outside it "not assessed". The room preset deliberately makes only gentle cuts above 300 Hz, so add
+  `--band 70:300` to check what the fit was meant to achieve.
 - With the correction live (audible): re-measure with the engine running and the profile assigned, adding
-  `--compensate-preamp "Desk R"` to `mpcal measure` (it plays the sweep louder by the preamp and adds it back), then run
-  `mpcal verify --measurement remeasured.json --target room.harman-style --compensate-preamp "Desk R" --band 70:300`.
+  `--compensate-preamp "Desk L/R"` to `mpcal measure` (it plays the sweep louder by the preamp and adds it back), then run
+  `mpcal verify --measurement remeasured.json --target room.harman-style --compensate-preamp "Desk L/R" --channel right --band 70:300`.
   This is the manual form of T16, which is not built.
 
 **Worked if:** the result verdict is *pass* or *warn*, the trustworthy range starts at or below about 70 Hz, the fit
@@ -303,7 +320,9 @@ system_profiler SPAudioDataType | grep -A8 MonitorPower       # "MonitorPower Mi
   coordinator agent to run them once the driver is installed.
 
 **Do not select "MonitorPower Output" as your output.** Nothing in MonitorPower processes the audio sent to it yet
-(the fallback path is not built), so you would hear silence.
+(the fallback path is not built), so you would hear silence. If it is selected, the menu shows a warning and correction
+refuses to start ("Pick your real output"); that refusal has only been tested with fakes, since the driver isn't
+installed.
 
 Processed mic (app): More → **Monitoring** shows "Processed microphone" once the driver is detected. Choose the EMM-6
 input, click **Send to MonitorPower Mic**, optionally add an effect, then record "MonitorPower Mic" in QuickTime → New

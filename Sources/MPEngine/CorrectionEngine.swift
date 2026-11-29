@@ -604,7 +604,21 @@ public final class CorrectionEngine: @unchecked Sendable {
         }
     }
 
+    /// Reason given when the output is the driver's visible "MonitorPower Output" (T23).
+    public static let virtualOutputRefusalReason =
+        "it is MonitorPower's own virtual output; the fallback path that would process audio sent to it is not built, "
+        + "so correcting into it would only feed silence back. Select your real output device (e.g. the audio interface or speakers)"
+
+    /// Why the engine refuses to render to `uid`, for outputs refused by identity alone (currently only
+    /// `MonitorPowerVirtualDevice.outputUID`, whose fallback consumer doesn't exist yet). nil = not refused here.
+    public static func outputRefusalReason(forUID uid: String) -> String? {
+        uid == MonitorPowerVirtualDevice.outputUID ? virtualOutputRefusalReason : nil
+    }
+
     private func validate(_ dev: AudioDevice) throws {
+        if let reason = Self.outputRefusalReason(forUID: dev.uid) {
+            throw CorrectionEngineError.unsupportedOutputDevice(uid: dev.uid, reason: reason)
+        }
         guard dev.outputChannels > 0 else {
             throw CorrectionEngineError.unsupportedOutputDevice(uid: dev.uid, reason: "device has no output channels")
         }

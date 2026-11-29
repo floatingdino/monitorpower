@@ -395,5 +395,9 @@ processing + analysis ≈ 0.6 s.
   (`RolloffProtection`), validated here only on simulated rooms. Not yet run on the user's real
   recordings (`measurements/*.wav`), incl. the 14 kHz duplicate-filter case (reproduced
   synthetically instead).
-- mpcal / the app do not yet apply the usable-range clamp + preamp-compensated verification the
-  harness now uses (D3 integration, owned by T11/T14/T16).
+- The D3 integration is now in place outside the harness: `mpcal fit` and the wizard clamp the fit band to the
+  usable range, `mpcal verify` (since T23) and the wizard's verify step clamp the checked band too and report the
+  rest as "not assessed", and both compensate the preamp (`--compensate-preamp`; the wizard renormalises the
+  corrected sweep). Only the harness exercises them on simulated rooms; none has run through the live tap (T16).
+- Separate left/right fits (`MPFit.StereoFit`, T23) are tested with synthetic responses only; the matrix measures one
+  channel per case.

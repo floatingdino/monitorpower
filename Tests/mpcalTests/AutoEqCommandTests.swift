@@ -10,6 +10,9 @@ final class FakeAutoEqTransport: AutoEqTransport, @unchecked Sendable {
     private var _requests: [URL] = []
     let isOffline: Bool
 
+    /// Result CSV served for every model when set (T23 refit tests); 404 otherwise.
+    var csvText: String?
+
     init(offline: Bool = false) { isOffline = offline }
     static func offline() -> FakeAutoEqTransport { FakeAutoEqTransport(offline: true) }
 
@@ -44,6 +47,9 @@ final class FakeAutoEqTransport: AutoEqTransport, @unchecked Sendable {
         if path.hasSuffix(" ParametricEQ.txt") {
             let gain = path.contains("/crinacle/") ? -1.5 : (path.contains("Bravo") ? 1.0 : -3.0)
             return AutoEqHTTPResponse(statusCode: 200, body: Data(Self.parametricEQ(gain: gain).utf8))
+        }
+        if path.hasSuffix(".csv"), let csv = lock.withLock({ csvText }) {
+            return AutoEqHTTPResponse(statusCode: 200, body: Data(csv.utf8))
         }
         return AutoEqHTTPResponse(statusCode: 404)
     }

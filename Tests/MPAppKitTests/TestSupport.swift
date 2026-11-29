@@ -138,6 +138,10 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
 
     private let lock = NSLock()
     var behaviour: Behaviour
+    /// T23: per-output-channel "speakers" for `.loopback` (extra gain dB, optional resonance). When non-empty,
+    /// the mic hears the acoustic sum of the driven channels listed here (channels not listed are silent,
+    /// e.g. a loopback output); when empty, every request is one speaker as before.
+    var speakers: [Int: (gainDB: Double, mode: PEQFilter?)] = [:]
     private(set) var requests: [PlayRecordRequest] = []
     private(set) var signals: [[Float]] = []
 
@@ -146,7 +150,9 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
     var callCount: Int { lock.withLock { requests.count } }
 
     func playRecord(_ request: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
-        let b: Behaviour = lock.withLock { requests.append(request); signals.append(signal); return behaviour }
+        let (b, spk): (Behaviour, [Int: (gainDB: Double, mode: PEQFilter?)]) = lock.withLock {
+            requests.append(request); signals.append(signal); return (behaviour, speakers)
+        }
         // PlayRecordSession's ceiling guard.
         let ceiling = Float(pow(10, request.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }
@@ -169,6 +175,16 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
             var x = [Array(signal.map { $0 * g }) + [Float](repeating: 0, count: n - signal.count)]
             if let mode {
                 BiquadProcessor(channelCount: 1, filters: [mode], preampDB: 0, sampleRate: request.sampleRate).process(&x)
+            }
+            if !spk.isEmpty {
+                var sum = [Float](repeating: 0, count: n)
+                for c in request.outputChannels {
+                    guard let s = spk[c] else { continue }
+                    var y = [x[0].map { $0 * Float(pow(10, s.gainDB / 20)) }]
+                    if let m = s.mode { BiquadProcessor(channelCount: 1, filters: [m], preampDB: 0, sampleRate: request.sampleRate).process(&y) }
+                    for i in 0..<n { sum[i] += y[0][i] }
+                }
+                x = [sum]
             }
             // 48-sample latency.
             mic = [Float](repeating: 0, count: 48) + x[0].prefix(n - 48)

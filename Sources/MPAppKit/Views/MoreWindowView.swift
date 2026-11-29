@@ -119,7 +119,7 @@ private struct ProfilesTab: View {
                         NoticeText(text: "AutoEq: \(a.model), measured by \(a.source). \(AutoEqAttribution.notice)", systemImage: "quote.bubble")
                     }
                     if !d.isStereoLinked {
-                        NoticeText(text: "This profile has separate left/right EQ; the editor shows the shared (left) filters. Saving makes it stereo-linked.",
+                        NoticeText(text: "This profile has separate left/right EQ; the editor shows and edits the left channel. The right channel's EQ is kept as it is.",
                                    systemImage: "exclamationmark.triangle")
                     }
                     filterTable(d)

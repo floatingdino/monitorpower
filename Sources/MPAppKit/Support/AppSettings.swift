@@ -19,6 +19,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var lastMeasurementInputUID: String?
     /// Sweep length used by the wizard, seconds.
     public var sweepDuration: Double = 6
+    /// Back-to-back sweeps per measurement, synchronously averaged (T23, 1…8).
+    public var sweepRepeats: Int = 1
+    /// Mic calibrations (their `MicCalLibrary` ids) whose file stores the correction rather than the response (T23).
+    public var invertedMicCalibrations: [String] = []
     /// Sidetone ("hear yourself") configuration (T22). `allowPhysicalOutput` is never persisted as true: the
     /// model sets it per start, only for an output the user confirmed.
     public var sidetone: Sidetone.Settings = Sidetone.Settings(gainDB: -20)
@@ -40,6 +44,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastMeasurementOutputUID = try? c.decodeIfPresent(String.self, forKey: .lastMeasurementOutputUID)
         lastMeasurementInputUID = try? c.decodeIfPresent(String.self, forKey: .lastMeasurementInputUID)
         sweepDuration = (try? c.decodeIfPresent(Double.self, forKey: .sweepDuration)) ?? d.sweepDuration
+        sweepRepeats = (try? c.decodeIfPresent(Int.self, forKey: .sweepRepeats)) ?? d.sweepRepeats
+        invertedMicCalibrations = (try? c.decodeIfPresent([String].self, forKey: .invertedMicCalibrations)) ?? []
         sidetone = (try? c.decodeIfPresent(Sidetone.Settings.self, forKey: .sidetone)) ?? d.sidetone
         sidetone.allowPhysicalOutput = false
         sidetoneConfirmations = (try? c.decodeIfPresent([LoudspeakerPolicy.Confirmation].self, forKey: .sidetoneConfirmations)) ?? []

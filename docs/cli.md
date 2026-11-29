@@ -49,9 +49,9 @@ profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
 |---|---|
 | 0 | success |
 | 1 | failure (e.g. not found, analysis or I/O error) |
-| 3 | refused for audio safety (a physical output without `--allow-physical-output`) |
-| 4 | verification failed (`verify`: at least one octave band out of tolerance) |
-| 64 | usage error (bad or missing option; this includes `--level` above −6 dBFS, which is rejected as a validation error before any device is opened) |
+| 3 | refused for audio safety: a physical output without `--allow-physical-output`, or `--level` above −6 dBFS (both refused before anything plays, also with `--dry-run`) |
+| 4 | verification failed (`verify`: at least one assessed octave band out of tolerance) |
+| 64 | usage error (bad or missing option, e.g. a non-numeric or non-finite `--level`) |
 
 ## Audio safety rules (`measure`)
 
@@ -59,7 +59,8 @@ profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
 
 - It plays **only on virtual devices** (transport `virtual`, e.g. Wing Simulator) unless you pass
   `--allow-physical-output`. With that flag, **sound comes out of your speakers.**
-- `--level` is **mandatory**, given as peak dBFS, **at most −6**. Start at −40 and raise it gradually.
+- `--level` is **mandatory**, given as peak dBFS, **at most −6** (louder is refused with exit code 3). Start at −40 and
+  raise it gradually.
 - Before playing it prints the exact signal, level and device. `--dry-run` resolves everything and prints that plan
   without playing or recording.
 - It never changes default devices, volumes or sample rates. Both devices must already run at the same nominal rate.
@@ -83,7 +84,7 @@ mpcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|by
 mpcal profile autoeq search|import
 ```
 
-There is no `simulate` command, although BACKLOG's T11 row lists one.
+There is no `simulate` command (BACKLOG's T11 row notes it was dropped).
 
 ### devices
 
@@ -144,13 +145,13 @@ Play a log sweep, record it, analyse it, apply the mic calibration and save the 
 outputs.**
 
 ```
-mpcal measure [<options>] --output <output> --out-channel <n> --input <input> --in-channel <n> --level <dBFS>
+mpcal measure [<options>] --output <output> --out-channel <n[,n…]> ... --input <input> --in-channel <n> --level <dBFS>
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--output <output>` | required | Output device (name, unique part of a name, or UID). |
-| `--out-channel <n>` | required | 0-based output channel to drive. **Only this one channel plays.** |
+| `--out-channel <n[,n…]>` | required | 0-based output channel(s) to drive: one (`1`), a list (`0,1`), or repeat the option (`--out-channel 0 --out-channel 1`). **Every listed channel plays the same sweep at the same level**, so a loopback output and a speaker output can be driven together. JSON/plan: `outputChannels` (and `outputChannel` = the first, for older readers); saved in `capture.outputChannels`. |
 | `--input <input>` | required | Input device. |
 | `--in-channel <n>` | required | 0-based input channel to record (the microphone). |
 | `--level <dBFS>` | required | Sweep peak level, ≤ −6. Example: `--level -40`. |
@@ -162,7 +163,8 @@ mpcal measure [<options>] --output <output> --out-channel <n> --input <input> --
 | `--tail <s>` | 1.0 | Trailing silence. |
 | `--gap <s>` | 1.0 | Silence between repeats. |
 | `--mic-cal <file>` | — | Mic calibration file (miniDSP, REW .cal/.txt, Dayton, CSV). Subtracted from the response. |
-| `--loopback-channel <n>` | — | 0-based input channel carrying a cable loopback **of the driven output**, used as a timing reference. The acoustic delay (measurement − loopback, sub-sample, immune to unreported device latency) is reported. Must differ from `--in-channel`. |
+| `--mic-cal-invert` | off | The calibration file stores the correction, not the mic's response: add it instead. Recorded as `micCalibration.inverted`. See the [user guide](user-guide.md#mic-calibration-files) for how to tell. |
+| `--loopback-channel <n>` | — | 0-based input channel carrying a cable loopback **of one of the driven outputs**, used as a timing reference. The acoustic delay (measurement − loopback, sub-sample, immune to unreported device latency) is reported. Must differ from `--in-channel`. |
 | `--compensate-preamp <profile>` | — | For re-measuring with that profile live in the app's engine: the sweep is played \|preamp\| dB louder (never above −6 dBFS) and −preamp dB is added to the response, so levels compare with the uncorrected measurement. |
 | `--save <file>` | — | Save the measurement JSON: response (mic cal applied), uncalibrated response, quality report, device info, sweep config, calibration used. |
 | `--save-wav <file>` | — | Save the raw recording (measurement channel, then loopback) as a float WAV that `analyze` can re-process. |
@@ -170,10 +172,12 @@ mpcal measure [<options>] --output <output> --out-channel <n> --input <input> --
 | `--allow-physical-output` | off | Allow a physical (non-virtual) output. Sound will come out of it. |
 | `--dry-run` | off | Resolve devices and print the plan; don't play or record. |
 
-Note on loopback: because only `--out-channel` is driven, the loopback cable must carry that same output channel. On
-a rig where the cable hangs off a different output than the speaker (as on this Mac's Scarlett: cable on output 1,
-right monitor on output 2), the loopback channel records silence. Leave `--loopback-channel` off there, or use the app,
-which can play the sweep on several output channels at once.
+Loopback on a rig where the cable hangs off a different output than the speaker (as on this Mac's Scarlett: cable on
+output 1, right monitor on output 2): drive both, `--out-channel 0,1 --loopback-channel 0`. The cable output carries
+the same sweep as the speaker, so the timing reference works.
+
+Separate left/right calibration: measure each speaker on its own (its channel plus the loopback output, if any), at
+the same mic positions, and give the two files (or two `average` results) to `fit --measurement-left/--measurement-right`.
 
 ### analyze
 
@@ -197,6 +201,7 @@ SweepConfig JSON. The sample rate always comes from the WAV.
 | `--level <dBFS>` | −12 | Level the recording was made with. |
 | `--loopback-channel <n>` | — | WAV channel holding a loopback (timing reference); must differ from `--channel`. |
 | `--mic-cal <file>` | — | Mic calibration file. |
+| `--mic-cal-invert` | off | As for `measure`. |
 | `--save <file>` | — | Save the measurement JSON. |
 | `--label <text>` | — | Label. |
 
@@ -229,11 +234,17 @@ Fit parametric EQ that moves a measurement towards a target.
 
 ```
 mpcal fit [<options>] --measurement <file> --target <target>
+mpcal fit [<options>] --measurement-left <file> --measurement-right <file> [--link] [--no-level-match]
+          [--level-match-band <lo:hi>] --target <target>
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--measurement <file>` | required | Measurement JSON, or a REW/AutoEq/CSV response table. |
+| `--measurement <file>` | required (unless left/right) | Measurement JSON, or a REW/AutoEq/CSV response table. |
+| `--measurement-left <file>`, `--measurement-right <file>` | — | Left and right speakers' measurements (both needed, instead of `--measurement`): fit each channel and save one profile with per-channel EQ. |
+| `--link` | off | With left/right: average both (level-aligned, power average) and fit one linked correction. |
+| `--no-level-match` | off | With left/right: don't trim the louder channel. |
+| `--level-match-band lo:hi` | 300:3k | Band whose mean level is compared and matched between left and right. |
 | `--target <target>` | required | Target id or target file. |
 | `--preset room\|headphone\|generic` | from the target's category | See below. |
 | `--max-filters <n>` | preset | Maximum number of filters. |
@@ -264,6 +275,16 @@ The correction band is **clamped to the measurement's usable range** (from its q
 this narrows `--fmin/--fmax`. The output shows the filters, the preamp (set so a full-scale sweep doesn't clip), the
 error before → after, and warnings (e.g. "narrow dip at … not boosted (likely a null)").
 
+**Left/right.** The band is clamped to the intersection of both usable ranges. Each channel is fitted on its own
+(or, with `--link`, one fit of the average). The output reports the mean left − right level over the level-match band
+as measured and after correction; the louder channel is trimmed by that difference (unless `--no-level-match`). The
+preamps share one headroom figure: each channel's preamp is `S − trim`, with `S = min(fit preamp + trim)` over both
+channels, so neither is above what its own fit needs (no clipping) and the trim is preserved. The saved/exported
+profile stores left as the base EQ and right as a per-channel override; `eqapo` exports write `Channel: L` /
+`Channel: R` sections, `rew` writes one file per channel, `fir-wav` a stereo file. JSON adds `stereo` (mode, level
+differences, trims, shared headroom, per-channel filters/preamps/errors); the top-level filter fields describe the left
+channel.
+
 ### verify
 
 Check a (corrected) measurement against a target, per octave band. Offline.
@@ -271,25 +292,28 @@ Check a (corrected) measurement against a target, per octave band. Offline.
 ```
 mpcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--band <lo:hi>] [--tolerance <dB>]
              [--rms-tolerance <dB>] [--smoothing <N|variable|none>] [--align <lo:hi>] [--profile <profile>]
-             [--channel left|right] [--compensate-preamp <profile>]
+             [--channel left|right] [--compensate-preamp <profile>] [--ignore-usable-range]
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--measurement`, `--target` | required | |
-| `--band lo:hi` | the measurement's range within 20:20000 | Band to check. |
+| `--band lo:hi` | the measurement's range within 20:20000 | Band to check; intersected with the measurement's usable range (see below). |
 | `--tolerance <dB>` | 3.0 | Allowed maximum deviation per octave band. |
 | `--rms-tolerance <dB>` | — | Also require per-band RMS within this. |
-| `--smoothing` | 1/6 octave | Smoothing before comparing. (The help text prints this default as `SmoothingArgument(value: MPFit.FitSmoothing.fractionalOctave(6))`, which is a display bug.) |
+| `--smoothing` | `6` (1/6 octave) | Smoothing before comparing: N (1/N octave), `variable`, `none`. |
 | `--align lo:hi` | 200:2000 (clipped to the band) | Level-alignment band. |
 | `--profile <profile>` | — | Apply this stored profile (or `.mpprofile`) to the measurement first, i.e. predict the corrected response. |
 | `--channel left\|right` | left | Which profile channel to apply. |
 | `--compensate-preamp <profile>` | — | The measurement was taken with this profile live: add back its preamp before checking levels (reported as `targetOffsetDB`). Does **not** apply the filters (that's `--profile`). |
+| `--ignore-usable-range` | off | Judge the whole requested band, even where the quality report says the SNR is too low (a warning is printed). |
 
-Exit status 4 when any band fails. Unlike `fit`, `verify` does not clamp to the usable range: by default it judges the
-whole measured range, including noise-dominated bottom octaves. Since the room preset deliberately makes only gentle
-cuts above 300 Hz, a full-band ±3 dB check of a room fit usually fails above the transition by design. Pass `--band`
-(e.g. `--band 70:300`) to check what the fit was meant to achieve.
+Like `fit`, `verify` **clamps the checked band to the measurement's usable range** by default and prints a note when
+that narrows it. Octave bands outside it are shown as `not assessed (outside usable range)` (JSON: `status:
+"not-assessed"`, `assessed: false`, listed in `notAssessedBands`; the clamp is in `usableRangeClamp`) and never fail.
+If the band and the usable range don't overlap, it exits 1. Exit status 4 when any assessed band fails. Since the room
+preset deliberately makes only gentle cuts above 300 Hz, a ±3 dB check of a room fit above the transition can still
+fail by design. Pass `--band` (e.g. `--band 70:300`) to check what the fit was meant to achieve.
 
 ### profile
 
@@ -348,7 +372,7 @@ mpcal profile autoeq search [--json] [--store <dir>] [--cache <dir>] <query> [--
 
 ```
 mpcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--source <measurer>] [--form-factor <ff>]
-                            [--name <name>] [--assign-device <device>] [--data-source <name>]
+                            [--name <name>] [--assign-device <device>] [--data-source <name>] [--refit-target <target>]
 ```
 
 `<model>` must match one model exactly (as listed by `search`), or be the only search hit.
@@ -360,6 +384,7 @@ mpcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--
 | `--name` | `"<Model> (<source>)"` | Profile name. |
 | `--assign-device` | — | Also assign the profile to this output (name or UID of a present device). |
 | `--data-source` | — | Data-source qualifier for `--assign-device`, e.g. `"Headphones"`. |
+| `--refit-target <target>` | — | "Refit to my target": fit `PEQFitter`'s headphone preset to AutoEq's raw measurement curve (from the result CSV) against this MonitorPower target (id or file) instead of using AutoEq's own filters. The attribution and raw snapshot are kept; the notes say it was refitted. Resolved before any download; fails (exit 1) when AutoEq has no CSV for the result. JSON adds `refit` (target, filter count, preamp, band, error before/after). |
 
 ---
 
@@ -430,24 +455,26 @@ example has not been run, because it needs the network.
 > **This plays a sweep through your speakers.** It needs `--allow-physical-output`. Turn the monitors down first and
 > start low.
 
-This assumes a rig where the loopback cable carries **the same output channel** that drives the speaker, for example a
-Y-split of output 1 to both the speaker and input 1, with the mic on input 2:
+This uses this Mac's wiring (BACKLOG "Hardware rig"): Scarlett output 1 → loopback cable → input 1, output 2 → right
+monitor, EMM-6 on input 2. Both outputs play the same sweep, so the loopback reference works:
 
 ```sh
-M=.build/debug/mpcal
+M=.build/debug/mpcal; CAL=/Users/sam/Downloads/29652.txt
 $M devices                                                        # find names/UIDs, check both run at the same rate
-$M measure --output "Scarlett 2i4 USB" --out-channel 0 \
+$M measure --output "Scarlett 2i4 USB" --out-channel 0,1 \
   --input "Scarlett 2i4 USB" --in-channel 1 --loopback-channel 0 \
-  --level -40 --duration 6 --mic-cal /Users/sam/Downloads/29652.txt \
+  --level -40 --duration 6 --mic-cal "$CAL" \
   --allow-physical-output --dry-run                                # prints the plan, plays nothing
 # then the same without --dry-run (AUDIBLE); raise --level step by step (≤ −6) while the input peak stays well below 0:
-$M measure --output "Scarlett 2i4 USB" --out-channel 0 \
+$M measure --output "Scarlett 2i4 USB" --out-channel 0,1 \
   --input "Scarlett 2i4 USB" --in-channel 1 --loopback-channel 0 \
-  --level -12 --duration 6 --mic-cal /Users/sam/Downloads/29652.txt \
-  --allow-physical-output --save pos1.json --save-wav pos1.wav
+  --level -12 --duration 20 --mic-cal "$CAL" \
+  --allow-physical-output --save right-pos1.json --save-wav right-pos1.wav
 ```
 
-On this Mac's actual wiring (cable on output 1, right monitor on output 2) drop `--loopback-channel` and use
-`--out-channel 1`. See the [first-run checklist](first-run-checklist.md#4b-with-the-cli-longer-sweeps-or-repeats) for the
-full multi-position procedure (`average` → `fit` → `profile assign`). Without `--allow-physical-output` the command is
-refused with exit code 3 before anything plays.
+For left/right: repeat with the left monitor's output (plus output 0 for the loopback) and save `left-pos1.json`,
+then `mpcal fit --measurement-left left-pos1.json --measurement-right right-pos1.json --target room.harman-style`.
+(On this rig the left monitor isn't wired yet; see the checklist.) See the
+[first-run checklist](first-run-checklist.md#4b-with-the-cli-longer-sweeps-repeats-left-and-right) for the full
+multi-position procedure (`average` → `fit` → `profile assign`). Without `--allow-physical-output`, or with `--level`
+above −6, the command is refused with exit code 3 before anything plays.

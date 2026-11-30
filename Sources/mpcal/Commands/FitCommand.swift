@@ -37,8 +37,8 @@ struct FitCommand: CalCommand {
         transition, nulls and roll-offs never boosted) and headphone (peaking + shelves, ±12 dB, \
         20 Hz–16 kHz). Default: headphone for headphone targets, room otherwise. Individual options \
         override the preset. Prints filters, preamp, before/after error and warnings, the regions \
-        left alone by design (roll-off, room nulls, outside the band) with the error over the \
-        correctable band only, and a plain summary of the change.
+        left alone by design (roll-off, room nulls, outside the band, spans the boost limits left \
+        short) with the error over the correctable band only, and a plain summary of the change.
 
         --save-profile stores a profile (with snapshots of the target and the measurement) in the \
         store; --export fmt:path (repeatable; eqapo, rew, camilladsp, mpprofile, fir-wav) writes \

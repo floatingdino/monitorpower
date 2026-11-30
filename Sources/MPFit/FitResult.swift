@@ -109,8 +109,8 @@ public struct FitResult: Codable, Equatable, Sendable {
     /// `preampDB` is this or lower.
     public var steadyStatePreampDB: Double? = nil
     /// Regions the fitter protected or skipped (T32): roll-off and edge-guard regions, narrow nulls,
-    /// a no-correction zone above the transition, and the parts of 20 Hz–20 kHz outside the
-    /// correction band. Sorted by `lowHz`. nil for results decoded from older versions; use
+    /// a no-correction zone above the transition, the parts of 20 Hz–20 kHz outside the
+    /// correction band, and (T51) spans a boost limit left below the target (`.boostLimited`). Sorted by `lowHz`. nil for results decoded from older versions; use
     /// `leftAloneRegions`.
     public var regions: [FitRegion]? = nil
     /// Error of the smoothed measurement vs the aligned target over the correctable band only

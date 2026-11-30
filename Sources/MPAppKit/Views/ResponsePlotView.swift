@@ -207,10 +207,19 @@ public struct ResponsePlotView: View {
     static let regionColor = Color(red: 0.35, green: 0.40, blue: 0.55)
 
     /// Caption lines for the regions left alone: narrow dips (room nulls) share one line listing their frequencies,
-    /// every other region gets its own. Kept short so the plot never grows a long list under it.
+    /// and so do spans the boost limits left short (T51); every other region gets its own. Kept short so the plot
+    /// never grows a long list under it.
     static func regionCaptionLines(_ regions: [PlotRegion]) -> [String] {
         let nulls = regions.filter { $0.reason == .null }
-        var lines = regions.filter { $0.reason != .null }.map(\.caption)
+        let limited = regions.filter { $0.reason == .boostLimited }
+        var lines = regions.filter { $0.reason != .null && $0.reason != .boostLimited }.map(\.caption)
+        if limited.count == 1 {
+            lines.append(limited[0].caption)
+        } else if limited.count > 1 {
+            let shown = limited.prefix(6).map { FitRegion.hz($0.frequencyHz ?? ($0.lowHz * $0.highHz).squareRoot()) }.joined(separator: ", ")
+            let more = limited.count > 6 ? " and \(limited.count - 6) more" : ""
+            lines.append("\(limited.count) spans short of the target (\(shown)\(more)): they need more boost than the fit's limits allow")
+        }
         if nulls.count == 1 {
             lines.append(nulls[0].caption)
         } else if nulls.count > 1 {

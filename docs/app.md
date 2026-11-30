@@ -145,7 +145,11 @@ step.
    level match and per-channel preamps sharing one headroom figure. Shows predicted plot, RMS error before → after,
    preamp, fitter warnings; name/kind/assignment. T32 honest scoring: the RMS figures cover the **correctable band**
    only (`FitResult.correctableBefore/After`: fit band minus `FitResult.regions`, the roll-off/edge-guard regions,
-   skipped nulls, no-correction zone and parts outside the band); the full-band figure stays as a secondary caption.
+   skipped nulls, no-correction zone and parts outside the band; T51: also `.boostLimited` spans still > 1 dB below
+   the target where a boost limit — per-filter Boost, total boost, the roll-off ramp or a null's boost limit (not the
+   transition's) — is used up or well below what the target needs; `PEQFitter.boostLimitedRegions`, only on
+   `FitResult.regions`, never on `PEQFitter.regions(measurement:config:)`); the full-band figure stays as a secondary
+   caption.
    Regions are shaded on the plot (`PlotModel.withRegions`, outside-band ones excluded) with one caption line each,
    and a plain change summary (`FitResult.summary`, `ChangeSummary.make(for:)`; per channel for separate L/R) is shown
    and appended to the profile notes.
@@ -163,7 +167,10 @@ step.
    "not assessed" (never fail); also shows RMS agreement with the prediction. T32: the fit's regions are passed to
    `WizardAnalysis.verify(…, regions:)`; octaves are judged on their correctable part, and octaves less than a third
    correctable are "left alone by design" with the region's reason (`VerificationOutcome.Band.leftAlone`), never
-   "fail". The plot shades the regions; the correctable-band RMS/max is shown next to the full-band RMS.
+   "fail" (a partly lifted boost-limited span reads "left short by design"; several share one plot caption line). The
+   plot shades the regions; the correctable-band RMS/max is shown next to the full-band RMS. On the preview room the
+   62.5 Hz (ramp zone above the roll-off) and 125 Hz (dip beyond the boost limits) octaves are now judged only on
+   their correctable part and pass.
 
 **Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from More → Microphones and from the wizard's
 mic-calibration row): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.

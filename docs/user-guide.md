@@ -223,8 +223,10 @@ trustworthy range** (default on; turning it off fits noise). The step shows the 
 → after, the preamp, and fitter warnings.
 
 Some parts of the response are **left alone by design**: below the speaker's natural bass roll-off (boosting it only
-costs headroom), narrow room nulls (EQ can't fill them; moving the speaker or the listening position can), and
-anything outside the trustworthy range. They are shaded on the plot with a one-line reason each, and the error figures
+costs headroom), narrow room nulls (EQ can't fill them; moving the speaker or the listening position can),
+anything outside the trustworthy range, and dips the correction could only partly lift because they need more boost
+than its limits allow (the **Boost** setting, the total-boost limit, or just above the bass roll-off, where boost may
+only fade in). Raising Boost fills the latter if you want; otherwise they are "left short", not failed. They are shaded on the plot with a one-line reason each, and the error figures
 count only the band the correction is allowed to change (the full-band figure is shown in small print). A plain summary
 says what changed, e.g. "Bass peak at 70 Hz tamed by 4 dB; dip at 120 Hz left alone (room null — try moving the
 speaker)."
@@ -275,8 +277,8 @@ the fit, as before.
 Plays the same sweep and applies the fitted filters **offline** (the same biquad code as the engine), compensating for
 the preamp. **Pass** means every assessed octave in the fit band is within ±3 dB of the level-aligned target. Octaves
 outside the verification sweep's own trustworthy range are listed as **not assessed** and never fail. Octaves that lie
-(mostly) in a region the fit left alone by design (see Fit) are listed as **left alone by design** with the reason, and
-never fail either. In left/right
+(mostly) in a region the fit left alone by design (see Fit) are listed as **left alone by design** (or **left short by
+design** for a dip the boost limits only partly lifted) with the reason, and never fail either. In left/right
 mode each speaker is verified with its own correction. It also shows how
 well the result agrees with the prediction. This is not yet a measurement through the live system tap (task T16 is not
 built). For that, see the manual procedure in the [first-run checklist](first-run-checklist.md#verify-step).

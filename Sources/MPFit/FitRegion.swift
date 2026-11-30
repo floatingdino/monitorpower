@@ -28,6 +28,22 @@ public struct FitRegion: Codable, Equatable, Sendable {
         case outsideBandHigh = "outside-band-high"
         /// Above a transition frequency where the preset allows no correction at all.
         case aboveTransition = "above-transition"
+        /// Inside the band, still below the target after the fit because a boost limit (`BoostLimit`)
+        /// is used up there (T51). Only known after a fit: see `PEQFitter.boostLimitedRegions`.
+        case boostLimited = "boost-limited"
+    }
+
+    /// The boost constraint that leaves a `.boostLimited` region short (T51).
+    public enum BoostLimit: String, Codable, CaseIterable, Sendable {
+        /// `FitConfig.maxBoostDB`, the per-filter boost limit (the wizard's Boost setting, `--max-boost`).
+        case perFilter = "max-boost"
+        /// `FitConfig.maxTotalBoostDB`, the limit on the whole cascade's gain.
+        case total = "total-boost"
+        /// The roll-off protection's ramp (`RolloffProtection.rampDBPerOctave`): boost only fades in just above
+        /// a protected roll-off.
+        case rolloffRamp = "rolloff-ramp"
+        /// `NullProtection.maxBoostDB` around a protected null.
+        case null
     }
 
     /// Why the region was left alone.
@@ -41,14 +57,24 @@ public struct FitRegion: Codable, Equatable, Sendable {
     public var frequencyHz: Double?
     /// Depth of a null below its local median (dB, negative); nil for other reasons.
     public var depthDB: Double?
+    /// `.boostLimited` only (T51; nil otherwise and in older files): the constraint that binds at the worst point,
+    /// its allowed boost there (dB), the largest remaining shortfall below the target (dB, positive) and the
+    /// boost the correction applies at that point (dB, realised cascade gain, preamp excluded).
+    public var boostLimit: BoostLimit? = nil
+    public var boostLimitDB: Double? = nil
+    public var shortfallDB: Double? = nil
+    public var appliedBoostDB: Double? = nil
     /// One-line human explanation, e.g. "Dip at 120 Hz (−9 dB, narrow): a room null — EQ can't fill it; try moving the speaker or the listening position."
     public var explanation: String
 
     /// Creates a region; `explanation` defaults to the standard text for `reason`.
     public init(reason: Reason, lowHz: Double, highHz: Double, frequencyHz: Double? = nil, depthDB: Double? = nil,
-                explanation: String? = nil) {
+                boostLimit: BoostLimit? = nil, boostLimitDB: Double? = nil, shortfallDB: Double? = nil,
+                appliedBoostDB: Double? = nil, explanation: String? = nil) {
         self.reason = reason; self.lowHz = min(lowHz, highHz); self.highHz = max(lowHz, highHz)
         self.frequencyHz = frequencyHz; self.depthDB = depthDB
+        self.boostLimit = boostLimit; self.boostLimitDB = boostLimitDB
+        self.shortfallDB = shortfallDB; self.appliedBoostDB = appliedBoostDB
         self.explanation = ""
         self.explanation = explanation ?? standardExplanation
     }
@@ -65,6 +91,18 @@ public struct FitRegion: Codable, Equatable, Sendable {
     /// True for regions outside the correction band (as opposed to protections inside it).
     public var isOutsideBand: Bool { reason == .outsideBandLow || reason == .outsideBandHigh }
 
+    /// Boost the correction applies in a `.boostLimited` region that counts as "partly lifted" (dB): below it the
+    /// region reads "left alone".
+    public static let partlyLiftedMinimumDB = 0.5
+
+    /// True for a `.boostLimited` region the correction did lift (by at least `partlyLiftedMinimumDB`), just not
+    /// all the way: phrased "partly lifted" / "left short" rather than "left alone".
+    public var isPartlyLifted: Bool { reason == .boostLimited && (appliedBoostDB ?? 0) >= Self.partlyLiftedMinimumDB }
+
+    /// How a verdict lists the region: "left short by design" for a partly lifted boost-limited region, otherwise
+    /// "left alone by design".
+    public var verdictPhrase: String { isPartlyLifted ? "left short by design" : "left alone by design" }
+
     /// Short noun phrase naming where the region is, e.g. "dip at 120 Hz", "bass below 41 Hz".
     public var label: String {
         switch reason {
@@ -74,6 +112,12 @@ public struct FitRegion: Codable, Equatable, Sendable {
         case .outsideBandLow: return "below \(FitRegion.hz(highHz))"
         case .outsideBandHigh: return "above \(FitRegion.hz(lowHz))"
         case .aboveTransition: return "above \(FitRegion.hz(lowHz))"
+        case .boostLimited:
+            switch boostLimit {
+            case .rolloffRamp:
+                return (frequencyHz ?? lowHz) < 1000 ? "bass below \(FitRegion.hz(highHz))" : "treble above \(FitRegion.hz(lowHz))"
+            default: return "dip at \(FitRegion.hz(frequencyHz ?? (lowHz * highHz).squareRoot()))"
+            }
         }
     }
 
@@ -85,6 +129,24 @@ public struct FitRegion: Codable, Equatable, Sendable {
         case .edgeGuardLow, .edgeGuardHigh: return "not measured beyond it, so not boosted"
         case .outsideBandLow, .outsideBandHigh: return "outside the trusted range"
         case .aboveTransition: return "no correction above the room transition"
+        case .boostLimited: return boostLimitPhrase
+        }
+    }
+
+    /// "+3 dB" for the region's limit.
+    private var limitText: String {
+        let v = boostLimitDB ?? 0
+        let s = abs(v - v.rounded()) < 0.05 ? String(format: "%.0f", v) : String(format: "%.1f", v)
+        return (v >= 0 ? "+" : "−") + s.replacingOccurrences(of: "-", with: "") + " dB"
+    }
+
+    /// Short reason of a boost-limited region, naming the limit that binds.
+    private var boostLimitPhrase: String {
+        switch boostLimit {
+        case .perFilter, .none: return "more boost than the \(limitText) limit allows — raise the Boost setting to fill it"
+        case .total: return "more boost than the \(limitText) total-boost limit allows"
+        case .rolloffRamp: return "boost only fades in just above the speaker's roll-off"
+        case .null: return "next to a room null, which is not boosted"
         }
     }
 
@@ -110,6 +172,22 @@ public struct FitRegion: Codable, Equatable, Sendable {
             return "Above \(FitRegion.hz(lowHz)): outside the correction band (not trustworthy or not measured), so not corrected."
         case .aboveTransition:
             return "Above \(FitRegion.hz(lowHz)): left to the speaker; this preset makes no correction above the room transition."
+        case .boostLimited:
+            let where_ = label.prefix(1).uppercased() + label.dropFirst()
+            let short = shortfallDB.map { String(format: "%.0f dB", max($0, 0).rounded()) } ?? "some dB"
+            let lifted = isPartlyLifted ? String(format: "lifted by %.0f dB but still ", (appliedBoostDB ?? 0).rounded()) : "still "
+            let why: String
+            switch boostLimit {
+            case .perFilter, .none:
+                why = "it needs more boost than the \(limitText) per-filter limit allows. Raise the Boost setting (--max-boost) to fill it"
+            case .total:
+                why = "it needs more boost than the \(limitText) total-boost limit allows"
+            case .rolloffRamp:
+                why = "just above the speaker's roll-off boost may only fade in, so the target's bass there can't be reached"
+            case .null:
+                why = "it borders a room null, which is never boosted"
+            }
+            return "\(where_): \(lifted)\(short) below the target — \(why). It is not counted as a fail."
         }
     }
 
@@ -205,5 +283,43 @@ extension ErrorStats {
         }
         return ErrorStats(rmsDB: all.rms, maxAbsDB: all.maxAbs, maxAbsFrequency: all.maxF, meanDB: all.mean,
                           octaveBands: octaves)
+    }
+}
+
+// MARK: Lenient decoding (T51)
+
+/// Region lists and reasons decode leniently, so files written by a later version with a reason this version does
+/// not know still load: such regions are skipped, and an unknown reason or boost limit in an optional field reads as
+/// nil. Older files (without `boost-limited` or without regions at all) decode exactly as before.
+extension KeyedDecodingContainer {
+    public func decodeIfPresent(_ type: [FitRegion].Type, forKey key: Key) throws -> [FitRegion]? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return try decode(LenientFitRegions.self, forKey: key).regions
+    }
+
+    public func decode(_ type: [FitRegion].Type, forKey key: Key) throws -> [FitRegion] {
+        try decode(LenientFitRegions.self, forKey: key).regions
+    }
+
+    public func decodeIfPresent(_ type: FitRegion.Reason.Type, forKey key: Key) throws -> FitRegion.Reason? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return FitRegion.Reason(rawValue: try decode(String.self, forKey: key))
+    }
+
+    public func decodeIfPresent(_ type: FitRegion.BoostLimit.Type, forKey key: Key) throws -> FitRegion.BoostLimit? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return FitRegion.BoostLimit(rawValue: try decode(String.self, forKey: key))
+    }
+}
+
+/// An array of regions decoded element by element, skipping the ones that fail (unknown reason).
+struct LenientFitRegions: Decodable {
+    var regions: [FitRegion] = []
+    private struct Skip: Decodable { init(from decoder: Decoder) throws {} }
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            if let r = try? c.decode(FitRegion.self) { regions.append(r) } else { _ = try c.decode(Skip.self) }
+        }
     }
 }

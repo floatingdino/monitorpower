@@ -23,7 +23,8 @@ public struct ChangeSummary: Codable, Equatable, Sendable {
         public var frequencyHz: Double
         /// Level change at `frequencyHz` (dB; negative = lowered). nil for left-alone / unchanged.
         public var changeDB: Double?
-        /// Why a region was left alone (left-alone items only).
+        /// Why a region was left alone (left-alone items), or `.boostLimited` on a dip-raised item whose dip a boost
+        /// limit left short (T51).
         public var reason: FitRegion.Reason?
         /// The clause, lower-case start, no final full stop (e.g. "bass peak at 50 Hz tamed by 4 dB").
         public var text: String
@@ -40,8 +41,9 @@ public struct ChangeSummary: Codable, Equatable, Sendable {
     /// Summarises `fit`: groups adjacent filters less than 1/2 octave apart that act in the same
     /// direction, reports the largest level change each group makes (smoothed measurement vs
     /// predicted response, within the group's span ± 1/6 octave) and where, when at least
-    /// ``minimumChangeDB``, then the protected regions (nulls,
-    /// roll-off/edge guards, no-correction zone, outside-band parts at least 1/3 octave wide).
+    /// ``minimumChangeDB``, then the protected regions (nulls, boost-limited spans (T51; merged into the
+    /// clause of a dip they cut short), roll-off/edge guards, no-correction zone, outside-band parts at least
+    /// 1/3 octave wide).
     /// Pure and deterministic.
     public static func make(for fit: FitResult, maxChanges: Int = 3, maxLeftAlone: Int = 3) -> ChangeSummary {
         var changes = [Item]()
@@ -84,10 +86,34 @@ public struct ChangeSummary: Codable, Equatable, Sendable {
 
         var alone = [Item]()
         let regions = fit.leftAloneRegions
-        // Nulls, deepest first; then the edges.
+        // T51: a dip the fit lifted but a boost limit left short reads "lifted by 3 dB but left 2 dB short (…)" in
+        // the change's own clause; other boost-limited regions (and the roll-off ramp zone, whose shortfall is at
+        // its bottom edge, not at a dip) read "partly lifted, left 2 dB short (…)" or, when
+        // the correction did not lift them, "left alone (…)".
+        var limited = [Item]()
+        for r in regions.filter({ $0.reason == .boostLimited }).sorted(by: { ($0.shortfallDB ?? 0) > ($1.shortfallDB ?? 0) }) {
+            let short = String(format: "%.0f dB", max(r.shortfallDB ?? 0, 0).rounded())
+            let near = (r.lowHz * pow(2, -1.0 / 3))...(r.highHz * pow(2, 1.0 / 3))
+            if r.boostLimit != .rolloffRamp,
+               let k = changes.firstIndex(where: { $0.kind == .dipRaised && $0.reason == nil && near.contains($0.frequencyHz) }) {
+                changes[k].text += " but left \(short) short (\(r.shortReason))"
+                changes[k].reason = .boostLimited
+                continue
+            }
+            let f = r.frequencyHz ?? (r.lowHz * r.highHz).squareRoot()
+            let text = r.isPartlyLifted ? "\(r.label) partly lifted, left \(short) short (\(r.shortReason))"
+                                        : "\(r.label) left alone (\(r.shortReason))"
+            limited.append(Item(kind: .leftAlone, frequencyHz: f, changeDB: nil, reason: r.reason, text: text))
+        }
+        // Nulls, deepest first; then boost-limited spans; then the edges.
         let nulls = regions.filter { $0.reason == .null }.sorted { ($0.depthDB ?? 0) < ($1.depthDB ?? 0) }
-        let edges = regions.filter { $0.reason != .null && (!$0.isOutsideBand || $0.widthOctaves >= 1.0 / 3) }
-        for r in nulls + edges {
+        for r in nulls {
+            alone.append(Item(kind: .leftAlone, frequencyHz: r.frequencyHz ?? (r.lowHz * r.highHz).squareRoot(), changeDB: nil,
+                              reason: r.reason, text: "\(r.label) left alone (\(r.shortReason))"))
+        }
+        alone += limited
+        let edges = regions.filter { $0.reason != .null && $0.reason != .boostLimited && (!$0.isOutsideBand || $0.widthOctaves >= 1.0 / 3) }
+        for r in edges {
             alone.append(Item(kind: .leftAlone, frequencyHz: r.frequencyHz ?? (r.lowHz * r.highHz).squareRoot(), changeDB: nil,
                               reason: r.reason, text: "\(r.label) left alone (\(r.shortReason))"))
         }

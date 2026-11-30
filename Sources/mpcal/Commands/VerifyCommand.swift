@@ -29,11 +29,13 @@ struct VerifyCommand: CalCommand {
         not apply the profile's filters (that is --profile).
 
         Honest scoring (T32): regions the fitter deliberately leaves alone (the speaker's roll-off, \
-        narrow room nulls, parts outside the correction band) are not judged. Octaves at least a \
-        third correctable are judged on their correctable part; the others are listed as "left alone \
-        by design" with the reason and never fail. --regions auto (default) takes the regions from \
-        the fit of --profile's (or --compensate-preamp's) stored measurement; room, headphone or \
-        generic detect them on the given measurement with that preset; none judges every octave.
+        narrow room nulls, parts outside the correction band, and (T51) spans its boost limits left \
+        below the target) are not judged. Octaves at least a third correctable are judged on their \
+        correctable part; the others are listed as "left alone by design" (or "left short by design") \
+        with the reason and never fail. --regions auto (default) takes the regions from the fit of \
+        --profile's (or --compensate-preamp's) stored measurement; room, headphone or generic detect \
+        them on the given measurement with that preset (without a fit, so no boost-limited spans); \
+        none judges every octave.
         """)
 
     enum RegionSource: String, ExpressibleByArgument, CaseIterable { case auto, none, room, headphone, generic }
@@ -290,8 +292,10 @@ struct VerifyCommand: CalCommand {
             lines.append(Fmt.table(["OCTAVE", "RMS dB", "MAX dB", "MEAN dB", "RESULT"], out.bands.map { b -> [String] in
                 if !b.assessed { return [Fmt.hz(b.centerFrequency), "-", "-", "-", "not assessed (outside usable range)"] }
                 if b.leftAlone {
-                    let why = out.regions.first { $0.reason == b.leftAloneReason }?.shortReason ?? b.leftAloneReason?.rawValue ?? ""
-                    return [Fmt.hz(b.centerFrequency), "-", "-", "-", "left alone by design (\(why))"]
+                    let r = out.regions.first { $0.reason == b.leftAloneReason && $0.explanation == b.leftAloneExplanation }
+                        ?? out.regions.first { $0.reason == b.leftAloneReason }
+                    let why = r?.shortReason ?? b.leftAloneReason?.rawValue ?? ""
+                    return [Fmt.hz(b.centerFrequency), "-", "-", "-", "\(r?.verdictPhrase ?? "left alone by design") (\(why))"]
                 }
                 return [Fmt.hz(b.centerFrequency), Fmt.num(b.rmsDB), Fmt.num(b.maxAbsDB), Fmt.db(b.meanDB, 2), b.pass ? "pass" : "FAIL"]
             }))

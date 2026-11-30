@@ -138,7 +138,7 @@ public enum PEQFitter {
                                        fmt(null.deepest), null.depthDB, null.widthOctaves))
             }
         }
-        let regions = buildRegions(band: lo...hi, config: config, rolloff: rolloff, nulls: protectedNulls)
+        var regions = buildRegions(band: lo...hi, config: config, rolloff: rolloff, nulls: protectedNulls)
 
         // Fit.
         let fast = FastGrid(gridF, sampleRate: fs)
@@ -192,6 +192,13 @@ public enum PEQFitter {
         let predicted = FrequencyResponse(frequencies: outGrid,
                                           magnitudeDB: rawCorrected.smoothed(config.smoothing.smoothing)
                                               .resampled(to: outGrid)!.magnitudeDB)
+        // T51: what the boost limits left short (needs the fit, so only here, not in `regions(measurement:config:)`).
+        let limited = boostLimitedRegions(band: lo...hi, alignedTarget: alignedTarget, predicted: predicted, filters: filters,
+                                          config: config, rolloff: rolloff, nulls: protectedNulls.map(\.range),
+                                          protected: regions)
+        if !limited.isEmpty {
+            regions = (regions + limited).sorted { $0.lowHz != $1.lowHz ? $0.lowHz < $1.lowHz : $0.reason.rawValue < $1.reason.rawValue }
+        }
         let before = ErrorStats.compute(response: smoothedOut, target: alignedTarget, band: lo...hi)
         let after = ErrorStats.compute(response: predicted, target: alignedTarget, band: lo...hi)
         let correctableBefore = ErrorStats.compute(response: smoothedOut, target: alignedTarget, band: lo...hi, excluding: regions)
@@ -214,6 +221,11 @@ public enum PEQFitter {
     /// The regions `fit(measurement:target:config:)` would leave alone for this measurement and
     /// configuration (they depend only on the measurement's shape, the band and the protections,
     /// never on the target). Empty when the band does not overlap the measurement.
+    ///
+    /// T51: `.boostLimited` regions are not included: whether a boost limit leaves a span short depends on the
+    /// target and on the fitted filters, so they appear only on `FitResult.regions` (see
+    /// `boostLimitedRegions(measurement:alignedTarget:predicted:filters:config:)`). Callers that judge a fit's
+    /// result (the wizard's Verify step, `mpcal verify --regions auto`) take the fit's regions.
     public static func regions(measurement: FrequencyResponse, config: FitConfig) -> [FitRegion] {
         guard let mr = measurement.range, config.sampleRate > 0 else { return [] }
         let lo = max(config.fmin, mr.lowerBound)

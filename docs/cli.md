@@ -305,9 +305,15 @@ where nothing was measured beyond the band), narrow room nulls, a no-correction 
 of 20 Hz–20 kHz outside the correction band. The text output lists them under "Left alone by design" with a one-line
 reason, prints the error over the **correctable band** (band minus those regions) before the existing full-band
 "Error vs target" line, and ends with a plain summary, e.g. "Bass peak at 70 Hz tamed by 4 dB; dip at 120 Hz left alone
-(room null — try moving the speaker)". JSON adds `regions` (`reason`: `rolloff-low`, `rolloff-high`, `edge-guard-low`,
-`edge-guard-high`, `null`, `outside-band-low`, `outside-band-high`, `above-transition`; `lowHz`, `highHz`,
-`frequencyHz`, `depthDB`, `explanation`), `correctableBefore`/`correctableAfter` (same shape as `before`/`after`) and
+(room null — try moving the speaker)". T51: spans still more than 1 dB below the target because a boost limit is used
+up there (or is well below what the target needs) are `boost-limited` regions, e.g. "dip at 125 Hz lifted by 3 dB but
+left 2 dB short (more boost than the +3 dB limit allows — raise the Boost setting to fill it)"; a fit that simply left
+boost unused is still scored. They need the fit, so `verify --regions auto` (which refits the profile) includes them
+and `--regions room|headphone|generic` (detection on the measurement alone) does not. Older JSON decodes unchanged;
+regions with a reason a version does not know are skipped. JSON adds `regions` (`reason`: `rolloff-low`, `rolloff-high`, `edge-guard-low`,
+`edge-guard-high`, `null`, `outside-band-low`, `outside-band-high`, `above-transition`, `boost-limited`; `lowHz`,
+`highHz`, `frequencyHz`, `depthDB`, `explanation`; boost-limited regions add `boostLimit` (`max-boost`, `total-boost`,
+`rolloff-ramp`, `null`), `boostLimitDB`, `shortfallDB`, `appliedBoostDB`), `correctableBefore`/`correctableAfter` (same shape as `before`/`after`) and
 `summary` (`text`, `items`); left/right channels in `stereo` carry the same fields. Existing fields are unchanged.
 
 **Left/right.** The band is clamped to the intersection of both usable ranges. Each channel is fitted on its own

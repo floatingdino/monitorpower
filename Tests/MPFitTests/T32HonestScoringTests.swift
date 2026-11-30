@@ -33,7 +33,8 @@ final class T32HonestScoringTests: XCTestCase {
         XCTAssertTrue(r.warnings.contains { $0.contains("narrow dip") })
         // Sorted, inside the audible span, and the standalone detector agrees exactly.
         XCTAssertEqual(regions.map(\.lowHz), regions.map(\.lowHz).sorted())
-        XCTAssertEqual(PEQFitter.regions(measurement: roomSpeaker, config: .room), regions)
+        // (T51: boost-limited spans need the fit and only appear on the fit's regions.)
+        XCTAssertEqual(PEQFitter.regions(measurement: roomSpeaker, config: .room), regions.filter { $0.reason != .boostLimited })
     }
 
     func testCleanResponseHasNoProtectionRegions() {

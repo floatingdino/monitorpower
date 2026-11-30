@@ -580,7 +580,7 @@ private struct VerifyStep: View {
                         Text("not assessed").foregroundStyle(.secondary)
                         Text("too noisy").foregroundStyle(.secondary)
                     } else if let region = b.leftAlone {
-                        Text("left alone by design").foregroundStyle(.secondary)
+                        Text(region.verdictPhrase).foregroundStyle(.secondary)
                         Text(region.shortReason).foregroundStyle(.secondary)
                     } else {
                         Text(Fmt.db(b.maxAbsDB, unit: " dB").replacingOccurrences(of: "+", with: "")).monospacedDigit()

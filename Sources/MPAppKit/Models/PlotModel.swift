@@ -79,11 +79,13 @@ public struct PlotRegion: Identifiable, Equatable, Sendable {
     public var lowHz: Double
     public var highHz: Double
     public var reason: FitRegion.Reason
+    /// The region's characteristic frequency (deepest point of a null, worst point of a boost-limited span).
+    public var frequencyHz: Double? = nil
     /// Caption line, e.g. "Dip at 120 Hz: room null — try moving the speaker".
     public var caption: String
 
     public init(_ region: FitRegion) {
-        lowHz = region.lowHz; highHz = region.highHz; reason = region.reason
+        lowHz = region.lowHz; highHz = region.highHz; reason = region.reason; frequencyHz = region.frequencyHz
         let label = region.label
         caption = label.prefix(1).uppercased() + label.dropFirst() + ": " + region.shortReason
     }

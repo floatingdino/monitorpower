@@ -251,8 +251,10 @@ struct FitCommand: CalCommand {
         let targetResponse = target.response(on: freqs)
         // The same function `profile retarget` runs, so a retarget of the saved measurement equals this fit.
         let settings = CalibrationFit.Settings(mode: .single, config: config)
-        let result = (try? CalibrationFit.run(settings, left: doc.response, right: nil, target: { target.response(on: $0) }))?.left
-            ?? PEQFitter.fit(measurement: doc.response, target: targetResponse, config: config)
+        // T48: a custom target's correction limit narrows the band of this run only (the recipe keeps the full band).
+        let runSettings = RetargetSupport.limited(settings, to: target.correctionLimit) ?? settings
+        let result = (try? CalibrationFit.run(runSettings, left: doc.response, right: nil, target: { target.response(on: $0) }))?.left
+            ?? PEQFitter.fit(measurement: doc.response, target: targetResponse, config: runSettings.config)
         let snapshot = MeasurementSnapshot(label: doc.label ?? doc.source, date: doc.createdAt,
                                            raw: doc.response, predictedCorrected: result.predicted)
         let profile = Profile(name: profileName, kind: kind, filters: result.filters, preampDB: result.preampDB,
@@ -323,7 +325,8 @@ struct FitCommand: CalCommand {
                                                levelMatchBand: levelMatchBand.range)
         let options = settings.stereoOptions
         // The same function `profile retarget` runs (T28).
-        guard let r = try CalibrationFit.run(settings, left: left.response, right: right.response,
+        guard let r = try CalibrationFit.run(RetargetSupport.limited(settings, to: curve.correctionLimit) ?? settings,   // T48
+                                             left: left.response, right: right.response,
                                              target: { curve.response(on: $0) }).stereo else {
             throw CLIError.failure("Left/right fit failed")
         }
@@ -338,6 +341,7 @@ struct FitCommand: CalCommand {
                 throw CLIError.failure("Cannot save profile: \(error.localizedDescription)", code: "io-error")
             }
             savedID = profile.id
+            HistorySupport.recordFit(profile: profile, documents: [left, right], context: ctx, io: io)   // T37
         }
         var exported: [String] = []
         for spec in export {
@@ -436,6 +440,7 @@ struct FitCommand: CalCommand {
                 throw CLIError.failure("Cannot save profile: \(error.localizedDescription)", code: "io-error")
             }
             savedID = profile.id
+            HistorySupport.recordFit(profile: profile, documents: [doc], context: ctx, io: io)   // T37
         }
         var exported: [String] = []
         for spec in export {

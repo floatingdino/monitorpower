@@ -105,13 +105,32 @@ struct GuidedMeasureStep: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Measure").font(.title3.weight(.semibold))
-                Spacer()
-                Picker("Positions", selection: $wizard.positions) {
-                    ForEach(positionChoices, id: \.self) { n in Text(n == 1 ? "Centre only" : "\(n) positions").tag(n) }
+                // T38: stepped sweep positions or one moving-mic capture.
+                Picker("Method", selection: $wizard.measureMethod) {
+                    ForEach(MeasureMethod.allCases) { Text($0.displayName).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(wizard.busy)
-                .help("More positions around the listening spot give a steadier average; \"Centre only\" is the quick mode.")
+                .help("Positions: a sweep at each numbered spot. Moving mic: pink noise while you move the mic slowly around the listening area (magnitude only, no delay). Switching discards the measurement so far.")
+                Spacer()
+                if !wizard.isMovingMic {
+                    Picker("Positions", selection: $wizard.positions) {
+                        ForEach(positionChoices, id: \.self) { n in Text(n == 1 ? "Centre only" : "\(n) positions").tag(n) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(wizard.busy)
+                    .help("More positions around the listening spot give a steadier average; \"Centre only\" is the quick mode.")
+                }
             }
+            if wizard.isMovingMic {
+                MovingMicMeasureView(wizard: wizard)
+            } else {
+                positionsContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var positionsContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
                 PositionMapView(spots: wizard.spots, state: { wizard.spotState($0) }, stereo: wizard.isLeftRight || wizard.outputChannels.count != 1)
                     .frame(width: 230, height: 210)
@@ -156,7 +175,7 @@ struct GuidedMeasureStep: View {
                 }
             }
             if let plot = wizard.positionOverlayPlot(right: wizard.isLeftRight && showRight) {
-                ResponsePlotView(model: plot).frame(height: 220)
+                ResponsePlotView(model: plot).frame(minHeight: 220)
             }
         }
     }
@@ -206,6 +225,96 @@ struct GuidedMeasureStep: View {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 22)
             }
+        }
+    }
+}
+
+// MARK: - Moving mic (T38)
+
+/// Progress ring with the seconds left in the middle.
+struct CaptureProgressRing: View {
+    let progress: Double
+    let remainingSeconds: Double
+    let running: Bool
+    let finished: Bool
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.secondary.opacity(0.18), lineWidth: 8)
+            Circle().trim(from: 0, to: max(0, min(1, progress)))
+                .stroke(finished ? Color.green : Color.accentColor, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.1), value: progress)
+            VStack(spacing: 0) {
+                if running {
+                    Text("\(Int(remainingSeconds.rounded(.up)))").font(.title2.weight(.semibold).monospacedDigit())
+                    Text("s left").font(.caption2).foregroundStyle(.secondary)
+                } else if finished {
+                    Image(systemName: "checkmark").font(.title2.weight(.semibold)).foregroundStyle(.green)
+                } else {
+                    Image(systemName: "mic").font(.title2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 84, height: 84)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Capture progress")
+        .accessibilityValue(running ? "\(Int(remainingSeconds.rounded(.up))) seconds left" : (finished ? "Finished" : "Not started"))
+    }
+}
+
+/// The Measure step in moving-mic mode: instructions, Start / Stop / Redo, the progress ring and the live average.
+struct MovingMicMeasureView: View {
+    @Bindable var wizard: MeasurementWizardModel
+    var finished: Bool { !wizard.movingMicRunning && !wizard.movingMicResults.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 16) {
+                CaptureProgressRing(progress: wizard.movingMicProgress, remainingSeconds: wizard.movingMicRemainingSeconds,
+                                    running: wizard.movingMicRunning, finished: finished)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(wizard.movingMicRunning ? "Keep moving the mic slowly…" : finished ? "Captured" : "Moving-mic measurement").font(.headline)
+                    Text(wizard.movingMicInstruction).fixedSize(horizontal: false, vertical: true)
+                    Label(wizard.micAimHint, systemImage: "mic").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        if wizard.movingMicRunning {
+                            Button("Stop") { wizard.stopMovingMic() }
+                                .help("Stop after the current second of noise; what was captured is used if it's enough.")
+                        } else if finished {
+                            Button("Redo") { Task { await wizard.redoMovingMic() } }
+                                .disabled(wizard.busy || !wizard.canStartMeasuring)
+                                .help("Discard this capture and measure again.")
+                        } else {
+                            Button("Start") { Task { await wizard.startMovingMic() } }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(wizard.busy || !wizard.canStartMeasuring)
+                        }
+                        Picker("Length", selection: $wizard.movingMicSeconds) {
+                            ForEach(MovingMicPlan.offeredSeconds, id: \.self) { Text("\(Int($0)) s").tag($0) }
+                        }
+                        .fixedSize().disabled(wizard.busy)
+                        .help(wizard.isLeftRight ? "Noise per speaker; the speakers alternate." : "How long the noise plays.")
+                    }
+                }
+            }
+            if let plot = wizard.movingMicPlot {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(wizard.movingMicRunning ? "Live average (updates about once a second)" : "Moving-mic average")
+                        .font(.subheadline.weight(.semibold))
+                    ResponsePlotView(model: plot).frame(minHeight: 220)
+                }
+            }
+            if finished, let o = wizard.outcome {
+                Label((wizard.isLeftRight ? "Left: " : "") + o.headline, systemImage: o.isUsable ? "checkmark.circle" : "xmark.octagon")
+                    .foregroundStyle(o.isUsable ? (o.verdict == .pass ? Color.green : Color.orange) : Color.red)
+                if let r = wizard.rightOutcome {
+                    Label("Right: " + r.headline, systemImage: r.isUsable ? "checkmark.circle" : "xmark.octagon")
+                        .foregroundStyle(r.isUsable ? (r.verdict == .pass ? Color.green : Color.orange) : Color.red)
+                }
+            }
+            Text("Level \(Fmt.dbfs(wizard.levelDBFS)) peak (the level you checked). Magnitude only: this method measures no delay or impulse response.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

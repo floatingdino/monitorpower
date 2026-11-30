@@ -46,7 +46,8 @@ final class PreviewPositionsRunner: MeasurementAudioRunning, @unchecked Sendable
 @MainActor
 enum MeasureStepPreviews {
     /// Names of the files written (without extension).
-    static let names = ["wizard-3-measure-map", "wizard-3-measure-overlay", "wizard-3-measure-done", "wizard-lr-3-measure"]
+    static let names = ["wizard-3-measure-map", "wizard-3-measure-overlay", "wizard-3-measure-done", "wizard-lr-3-measure",
+                        "wizard-3-measure-moving-live", "wizard-3-measure-moving-done"]
 
     /// Returns problems (empty when every scene reached its expected state).
     static func render(root: URL, save: (String, AnyView, CGSize, Bool) -> Void) async -> [String] {
@@ -127,6 +128,78 @@ enum MeasureStepPreviews {
         save("wizard-lr-3-measure", AnyView(WizardView(wizard: lr)), size, false)
         if lr.takes.count != 2 || lr.rightOutcome == nil { problems.append("measure preview: left/right positions missing") }
         if let e = lr.error { problems.append("measure preview L/R: \(e.title): \(e.message)") }
+
+        // T38: moving mic — mid-capture (progress ring, live average) and finished. A fresh app on the same preview
+        // environment, with a runner whose mic moves and that pauses once so the running state can be rendered.
+        let moving = MovingMicPreviewRunner(room: runner, pauseAtCall: 10)
+        env.audio = moving
+        let mapp = AppModel(environment: env)
+        mapp.settings.update { $0.introAcknowledged = true; $0.setupAssistantSeen = true }
+        await mapp.launch()
+        let mw = mapp.makeWizard()
+        mw.outputUID = PreviewDevices.interface.uid
+        mw.inputUID = PreviewDevices.interface.uid
+        mw.inputChannel = 1
+        mw.loopbackChannel = 0
+        mw.outputChannels = [1]
+        mw.physicalOutputConfirmed = true
+        mw.importMicCal(from: calURL)
+        mw.measureMethod = .movingMic
+        mw.movingMicSeconds = 20
+        mw.goTo(.levelCheck)
+        for _ in 0..<4 { mw.raiseCeiling() }
+        for _ in 0..<8 { mw.raiseLevel() }
+        await mw.playLevelCheck()
+        mw.goTo(.measure)
+        async let capture: Void = mw.startMovingMic()
+        await moving.waitUntilPaused()
+        save("wizard-3-measure-moving-live", AnyView(WizardView(wizard: mw)), size, false)
+        if !mw.movingMicRunning || mw.movingMicLive.isEmpty { problems.append("moving-mic preview: not running with a live average") }
+        moving.resume()
+        await capture
+        save("wizard-3-measure-moving-done", AnyView(WizardView(wizard: mw)), size, false)
+        if mw.outcome?.movingMic == nil { problems.append("moving-mic preview: no result") }
+        if let e = mw.error { problems.append("moving-mic preview: \(e.title): \(e.message)") }
         return problems
+    }
+}
+
+/// T38 preview: the preview room with the mic moving (the spot changes every second segment), pausing once at
+/// `pauseAtCall` so the renderer can capture the running state.
+final class MovingMicPreviewRunner: MeasurementAudioRunning, @unchecked Sendable {
+    private let room: PreviewPositionsRunner
+    private let pauseAtCall: Int
+    private let lock = NSLock()
+    private var calls = 0
+    private var paused: CheckedContinuation<Void, Never>?
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var didPause = false
+
+    init(room: PreviewPositionsRunner, pauseAtCall: Int) { self.room = room; self.pauseAtCall = pauseAtCall }
+
+    func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
+        let n = lock.withLock { calls += 1; return calls }
+        room.spot = 1 + (n / 2) % 5
+        let take = try await room.playRecord(r, signal: signal)
+        if n == pauseAtCall {
+            await withCheckedContinuation { c in
+                let w: CheckedContinuation<Void, Never>? = lock.withLock { paused = c; didPause = true; let w = waiter; waiter = nil; return w }
+                w?.resume()
+            }
+        }
+        return take
+    }
+
+    /// Returns once the capture is paused at `pauseAtCall`.
+    func waitUntilPaused() async {
+        await withCheckedContinuation { c in
+            let ready = lock.withLock { () -> Bool in if didPause { return true }; waiter = c; return false }
+            if ready { c.resume() }
+        }
+    }
+
+    func resume() {
+        let c: CheckedContinuation<Void, Never>? = lock.withLock { let c = paused; paused = nil; return c }
+        c?.resume()
     }
 }

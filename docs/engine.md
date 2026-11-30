@@ -300,11 +300,52 @@ mapping. A trim change saves the profile, the store observer calls `refreshProfi
 the new program like any profile edit; the level-matched bypass gain is computed from that effective program
 (`T35ToneTrimEngineTests`). Setting `renderTransform` re-applies the attached engine's profile.
 
+## Per-channel alignment (T43)
+
+A profile's `alignment` (`MPProfile.ChannelAlignment`: per channel `levelDB` ±6, `delayMS` 0–10, `inverted`) reaches
+every renderer through `setProfile` (main output, `apply(profile:)`, the profile provider and per-pair lanes; T35's
+`renderTransform` keeps it). `EQRenderer.setEQ(_:alignment:…)` / `setEQ(channels:alignment:…)` take it directly;
+`CorrectionEngine.apply(eq:alignment:profileID:)` too (the app's audition passes the draft's alignment).
+
+* **Where.** In the program: per channel a delay in whole samples, and the applied level and polarity folded into the
+  preamp gain (`preamp × 10^(level/20) × ±1`). The delay is applied to the input before the cascade (LTI, so equal to
+  after it) by reading a per-channel input history ring: preallocated at init for `Configuration.maxDelaySeconds`
+  (10 ms) at `maxDelaySampleRate` (384 kHz) plus one slice (power-of-two length; 8192 floats per channel by default).
+  Requests beyond it are clamped (`delayCapacitySamples`). Old and new program of a crossfade each read the ring at
+  their own delay, so delay, polarity and level changes crossfade over the usual 20 ms (click metric 0.99–1.04×,
+  bound 1.1×). A polarity change crossfades through zero.
+* **Rounding.** `EQRenderer.delaySamples(ms:sampleRate:maxDelay:)` rounds to the nearest sample (no fractional
+  delay): ≤ 10.4 µs (≈ 3.6 mm of path) at 48 kHz, recomputed on every rate change.
+* **Headroom.** Levels are relative: every channel's preamp is lowered by the largest positive level trim
+  (`ChannelAlignment.headroomOffsetDB`; applied gain `appliedLevelDB(c) = level(c) − offset ≤ 0`), so a positive trim
+  never raises the loudest channel above the fitted correction and never adds limiting (+6 dB on one channel of a
+  −0.45 dBFS sine: 0 limited frames). The same rule is used by the exports (`Profile.alignmentLevelsFolded`).
+* **Bypass (decision).** Level-matched bypass (default) keeps the **delay and polarity** on the dry path and puts the
+  level trim in its matched gain (`levelMatchDB` of preamp + applied level + filters; signed for an inverted channel):
+  A/B compares tone, not an image shift or a level/polarity jump (on vs bypass 0.04 dB apart with trims of −4/+2 dB
+  and a 2 ms delay). Bit-transparent bypass outputs the raw input exactly (no delay, no polarity). Switching the mode
+  while bypassed ramps between aligned and raw dry over the bypass ramp.
+* **Neutral = exact no-op.** With no alignment the arithmetic is the pre-T43 one; delay 0 reads the raw input, so
+  neutral alignment is bit-identical to the old renderer (tested for flat, linked and per-channel EQs).
+* **Latency.** `EQRenderer.latencyFrames` = the largest channel delay of the requested program, so
+  `Status.latency.rendererFrames` / `addedFrames` include it (main output; lanes have their own delay but are not added).
+* **Mono outputs** (one output channel fed by two inputs) use the left channel's alignment.
+* **Realtime.** Ring, delayed-read scratch and the dry-alignment ramp are preallocated; per slice the audio thread
+  writes the ring and reads at most two delayed copies per channel. `testAlignmentChangesAreRealtimeSafe`: 2000
+  callbacks while another thread changes delays, polarity, levels, bypass and mode (≈1000 swaps): 0 allocations,
+  0 retains, 0 releases.
+* **Tests** (`T43ChannelAlignmentTests`): impulse and noise arrive exactly N samples later, bit-exact, over callbacks of
+  37/512/1500/4096 frames (ring wraps); rounding at 48/44.1/384 kHz and clamping; polarity = exact sign flip (also
+  through an EQ); level gains exact with the headroom offset; positive trim does not limit; click-free delay /
+  polarity / level changes; bypass keeps delay+polarity (matched) or is raw (transparent); on/bypass matched with
+  trims; mode switch while bypassed; engine and lanes get the profile's alignment; a lane renders it through the IO
+  cycle (main pair untouched); allocation probe.
+
 ## Latency budget (48 kHz)
 
 | Stage | Frames | Notes |
 |---|---|---|
-| EQRenderer | 0 | IIR, no look-ahead limiter |
+| EQRenderer | 0 (+ largest channel delay, T43) | IIR, no look-ahead limiter; a channel delay of up to 10 ms adds its frames |
 | Inserts | `insertFrames` | e.g. AUPeakLimiter 96 frames (2 ms); a bypassed latent plug-in drops its latency |
 | Tap → our IOProc → output presentation | `ioDeltaFrames` = output − input sample time of the cycle (measured live, in `status.latency`) | ≈ one IO buffer + both safety offsets |
 | Tap capture internal buffering | unknown (≤ 1 cycle expected) | unverified |

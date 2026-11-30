@@ -134,6 +134,11 @@ struct MeasureCommand: CalCommand {
     @Flag(help: "Allow playing on a physical (non-virtual) output device. Sound will come out of it.")
     var allowPhysicalOutput = false
     @Flag(help: "Resolve devices and print the plan, but do not play or record.") var dryRun = false
+    @Option(help: ArgumentHelp("sweep (default) or moving-mic: continuous periodic pink noise while you move the mic slowly around the listening area (magnitude only, no delay/IR; T38).",
+                               valueName: "method"))
+    var method: MeasureMethodOption = .sweep
+    @Option(help: "Moving-mic capture length, seconds (5–60; 20–30 recommended). Ignored for sweeps.") var capture: Double = 25
+    @Option(help: "Moving-mic background-noise pre-roll (nothing plays), seconds (0.5–10). Ignored for sweeps.") var preRoll: Double = 1.5
 
     /// The driven output channels, sorted and unique.
     var outChannels: [Int] { ChannelList.flatten(outChannel) }
@@ -147,6 +152,11 @@ struct MeasureCommand: CalCommand {
         if let l = loopbackChannel {
             guard l >= 0 else { throw ValidationError("--loopback-channel must be ≥ 0") }
             guard l != inChannel else { throw ValidationError("--loopback-channel must differ from --in-channel") }
+        }
+        if method == .movingMic {
+            guard capture.isFinite, (5...60).contains(capture) else { throw ValidationError("--capture must be 5…60 s") }
+            guard preRoll.isFinite, (0.5...10).contains(preRoll) else { throw ValidationError("--pre-roll must be 0.5…10 s") }
+            guard compensatePreamp == nil else { throw ValidationError("--compensate-preamp is only supported for sweeps") }
         }
     }
 
@@ -229,6 +239,7 @@ struct MeasureCommand: CalCommand {
 
     func execute(_ io: CommandIO) throws {
         try MeasureSafety.checkLevel(level)
+        if method == .movingMic { return try executeMovingMic(io) }
         let devices = try MPCalEnvironment.deviceProvider.devices()
         var compensation: (preampDB: Double, profile: String)?
         if let ref = compensatePreamp {

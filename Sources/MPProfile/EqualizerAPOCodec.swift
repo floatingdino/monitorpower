@@ -29,11 +29,17 @@ import MPCore
 /// - `Channel: L`, `R`, `1`, `2`, `all` select which channel following lines apply to, producing
 ///   per-channel EQ; other channels (C, LFE, …) are ignored with a warning. Other commands
 ///   (`GraphicEQ`, `Include`, `Device`, …) are ignored with a warning.
+/// - T43: `Delay: <t> ms` / `Delay: <n> samples` (samples at `ImportOptions.sampleRate`) add to the selected channels'
+///   delay (clamped to 0–10 ms with a warning); `Copy: L=-1*L` (also `L=-L`, `R=-1.0*R`, several per line) inverts
+///   that channel's polarity. Any other `Copy:` is ignored with a warning. Both end up in `ImportedEQ.alignment`.
+///   REW text has neither (a `Delay:`/`Copy:` line there is read the same way).
 ///
 /// Export writes `LSC`/`HSC` with Q and `LPQ`/`HPQ` with Q so every filter is unambiguous, and
 /// `OFF` for disabled filters. Precision: Fc and gain 2 decimals, Q 3 decimals (trailing zeros
 /// trimmed). Per-channel profiles are written as `Channel: L` / `Channel: R` sections followed
-/// by `Channel: all`.
+/// by `Channel: all`. A profile's channel alignment (T43) is written as: level trims folded into the per-channel
+/// `Preamp:` lines, then `Channel: L` / `Channel: R` sections with `Delay: x ms`, then `Channel: all` and one
+/// `Copy: L=-1*L …` line for inverted channels.
 public enum EqualizerAPOCodec {
     /// Parses Equalizer APO / AutoEq text. Throws `ProfileCodecError` with a line number for a
     /// malformed `Preamp`/`Filter` line, or `.noEQData` when nothing usable was found.
@@ -64,8 +70,31 @@ public enum EqualizerAPOCodec {
     /// Text for a profile (per-channel overrides become `Channel:` sections). With
     /// `includeHeader`, the profile name is written as a leading comment.
     /// Tone trims (T35) are written as extra shelves with the recomputed preamp (`Profile.trimsAppliedForExport`).
+    /// Channel alignment (T43): levels in the per-channel preamps, delay and polarity as `Delay:` / `Copy:` commands.
     public static func export(_ profile: Profile, includeHeader: Bool = false) -> String {
-        export(profile.trimsAppliedForExport.stereoEQ, header: includeHeader ? profile.name : nil)
+        let p = profile.trimsAppliedForExport.alignmentLevelsFolded
+        return export(p.stereoEQ, header: includeHeader ? profile.name : nil) + alignmentLines(p.alignment)
+    }
+
+    /// `Delay:` / `Copy:` lines for an alignment's delays and polarity ("" when it has neither).
+    static func alignmentLines(_ a: ChannelAlignment) -> String {
+        guard a.hasDelay || a.hasPolarity else { return "" }
+        var out: [String] = []
+        if a.hasDelay {
+            for ch in AudioChannel.allCases where a[ch].delayMS != 0 {
+                out.append("Channel: \(ch == .left ? "L" : "R")")
+                out.append("Delay: \(NumberFormat.trimmed(a[ch].delayMS, maxDecimals: 4)) ms")
+            }
+            out.append("Channel: all")
+        }
+        if a.hasPolarity {
+            let terms = AudioChannel.allCases.filter { a[$0].inverted }.map { ch -> String in
+                let n = ch == .left ? "L" : "R"
+                return "\(n)=-1*\(n)"
+            }
+            out.append("Copy: " + terms.joined(separator: " "))
+        }
+        return out.joined(separator: "\n") + "\n"
     }
 
     static func section(_ eq: EQSettings) -> [String] {
@@ -152,9 +181,17 @@ public enum REWFilterCodec {
     /// REW-style text for a profile. REW's format has no channel concept: per-channel profiles
     /// export the requested channel (default left); use ``exportPerChannel(_:date:slotCount:)`` or
     /// ``writePerChannel(_:to:date:slotCount:)`` to get every channel.
+    /// Channel level trims (T43) are folded into the preamp; delay and polarity cannot be written (see
+    /// ``alignmentWarning(for:)``).
     public static func export(_ profile: Profile, channel: AudioChannel = .left, date: Date? = nil,
                               slotCount: Int? = nil) -> String {
-        export(profile.trimsAppliedForExport.eq(for: channel), title: profile.name, notes: profile.notes, date: date, slotCount: slotCount)
+        export(profile.trimsAppliedForExport.alignmentLevelsFolded.eq(for: channel), title: profile.name, notes: profile.notes,
+               date: date, slotCount: slotCount)
+    }
+
+    /// What an export of `profile` loses (T43): REW filter text has no delay or polarity. nil when nothing is lost.
+    public static func alignmentWarning(for profile: Profile) -> String? {
+        profile.alignmentExportWarning(formatName: "REW filter text", carriesDelay: false, carriesPolarity: false)
     }
 
     /// One channel's REW text, as produced by ``exportPerChannel(_:date:slotCount:)``.
@@ -173,7 +210,7 @@ public enum REWFilterCodec {
     /// becomes one block per channel (left, right), each titled `<name> — Left/Right`; a
     /// stereo-linked profile gives a single block with `channel == nil`.
     public static func exportPerChannel(_ profile: Profile, date: Date? = nil, slotCount: Int? = nil) -> [ChannelText] {
-        let profile = profile.trimsAppliedForExport   // T35: trims as extra shelves
+        let profile = profile.trimsAppliedForExport.alignmentLevelsFolded   // T35: trims as extra shelves; T43: levels in the preamps
         if profile.isStereoLinked || profile.eq(for: .left) == profile.eq(for: .right) {
             return [ChannelText(channel: nil, text: export(profile, channel: .left, date: date, slotCount: slotCount))]
         }
@@ -257,6 +294,8 @@ struct EQTextParser {
         var metadata: [String: String] = [:]
         var sawData = false
         var warnedEmptySelection = false
+        var alignment = ChannelAlignment.none
+        var delayMS: [AudioChannel: Double] = [.left: 0, .right: 0]
 
         for (idx, rawLine) in splitLines(text).enumerated() {
             let lineNo = idx + 1
@@ -299,6 +338,20 @@ struct EQTextParser {
                 if !other.isEmpty {
                     warnings.append(.init(line: lineNo, message: "channels \(other.joined(separator: " ")) not supported; ignored"))
                 }
+            } else if lc == "delay" {
+                guard let ms = try parseDelay(params, lineNo: lineNo, raw: rawLine) else {
+                    warnings.append(.init(line: lineNo, message: "negative delay not supported; ignored")); continue
+                }
+                sawData = true
+                if selection.isEmpty { warnEmpty(&warnings, &warnedEmptySelection, lineNo); continue }
+                for ch in selection { delayMS[ch, default: 0] += ms }
+            } else if lc == "copy" {
+                if let inv = Self.polarityCopy(params) {
+                    sawData = true
+                    for ch in inv { alignment[ch].inverted.toggle() }
+                } else {
+                    warnings.append(.init(line: lineNo, message: "Copy other than a polarity inversion (L=-1*L) not supported; ignored"))
+                }
             } else if ["equaliser", "equalizer", "dated", "notes"].contains(lc) {
                 metadata[lc == "equalizer" ? "equaliser" : lc] = params.trimmingCharacters(in: .whitespaces)
                 if lc.hasPrefix("equali"), !params.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("generic") {
@@ -309,8 +362,49 @@ struct EQTextParser {
             }
         }
         guard sawData else { throw ProfileCodecError.noEQData }
+        for ch in AudioChannel.allCases {
+            let ms = delayMS[ch] ?? 0
+            if ms > ChannelTrim.delayRange.upperBound {
+                warnings.append(.init(line: nil, message: String(format: "%@ delay %.2f ms is longer than 10 ms; clamped",
+                                                                 ch == .left ? "left" : "right", ms)))
+            }
+            alignment[ch].delayMS = ms
+        }
         let eq = left == right ? StereoEQ(linked: left) : StereoEQ(left: left, right: right)
-        return ImportedEQ(eq: eq, warnings: warnings, metadata: metadata)
+        return ImportedEQ(eq: eq, warnings: warnings, metadata: metadata, alignment: alignment)
+    }
+
+    private static let reDelay = re("^\\s*\(num)\\s*(ms|samples?)\\b")
+
+    /// `Delay: <t> ms` / `<n> samples` → ms (nil for a negative value).
+    private func parseDelay(_ params: String, lineNo: Int, raw: String) throws -> Double? {
+        let p = params.replacingOccurrences(of: ",", with: ".")
+        let ns = p as NSString
+        guard let m = Self.reDelay.firstMatch(in: p, range: NSRange(location: 0, length: ns.length)) else {
+            throw ProfileCodecError.malformedLine(line: lineNo, text: raw, reason: "expected 'Delay: <number> ms' or 'Delay: <number> samples'")
+        }
+        let v = try number(ns.substring(with: m.range(at: 1)), field: "delay", lineNo: lineNo)
+        guard v >= 0 else { return nil }
+        return ns.substring(with: m.range(at: 2)).lowercased() == "ms" ? v : v / options.sampleRate * 1000
+    }
+
+    /// The channels a `Copy:` line inverts when every assignment is a pure polarity inversion of a supported channel
+    /// onto itself (`L=-1*L`, `L=-L`, `R=-1.0*R`), nil otherwise.
+    static func polarityCopy(_ params: String) -> [AudioChannel]? {
+        var out: [AudioChannel] = []
+        for tok in params.split(whereSeparator: { $0 == " " || $0 == "\t" }) {
+            let parts = tok.split(separator: "=", maxSplits: 1).map { $0.uppercased() }
+            guard parts.count == 2 else { return nil }
+            let ch: AudioChannel
+            switch parts[0] { case "L", "1": ch = .left; case "R", "2": ch = .right; default: return nil }
+            var e = parts[1]
+            guard e.hasSuffix(parts[0]) else { return nil }
+            e.removeLast(parts[0].count)
+            if e.hasSuffix("*") { e.removeLast() }
+            guard e == "-" || (Double(e).map { $0 == -1 } ?? false) else { return nil }
+            out.append(ch)
+        }
+        return out.isEmpty ? nil : out
     }
 
     private func warnEmpty(_ w: inout [ImportWarning], _ flag: inout Bool, _ line: Int) {

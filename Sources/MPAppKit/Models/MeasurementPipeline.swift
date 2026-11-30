@@ -125,6 +125,8 @@ public struct MeasurementOutcome: Sendable {
     public var sampleRate: Double
     /// Sweep length and repeats the positions were measured with (set by the wizard, T23).
     public var sweep: SweepSettings?
+    /// T38: set when this is a moving-mic average (then `positions` holds the single capture and `sweep` is unused).
+    public var movingMic: MovingMicSummary?
 
     public var isUsable: Bool { refusalReason == nil }
 
@@ -423,6 +425,7 @@ public enum WizardAnalysis {
             out.append(String(format: "Microphone is %.2f ms (≈ %.2f m) from the speaker, measured against the loopback.", ms, ms / 1000 * 343))
         }
         if o.positions.count > 1 { out.append("Average of \(o.positions.count) microphone positions.") }
+        if let m = o.movingMic { out.append(m.description) }
         return out
     }
 
@@ -512,5 +515,97 @@ public enum WizardAnalysis {
         return VerificationOutcome(response: response, band: band, toleranceDB: toleranceDB, bands: bands,
                                    rmsDB: stats.rmsDB, maxAbsDB: stats.maxAbsDB, maxAbsFrequency: stats.maxAbsFrequency,
                                    predictionRMSDB: predRMS, quality: quality, regions: regions, correctable: correctable)
+    }
+}
+
+// MARK: - Moving mic (T38)
+
+/// How the wizard's Measure step measures.
+public enum MeasureMethod: String, CaseIterable, Identifiable, Sendable {
+    /// Log sweeps at one or several numbered spots (T34).
+    case positions
+    /// One continuous pink-noise capture while the mic is moved around the listening area (T38): magnitude only.
+    case movingMic
+    public var id: String { rawValue }
+    public var displayName: String { self == .positions ? "Positions" : "Moving mic" }
+}
+
+/// What a moving-mic average was made of (shown on the Result step, stored in the profile notes).
+public struct MovingMicSummary: Sendable, Equatable {
+    /// Seconds of noise captured per speaker (including each segment's settle time).
+    public var seconds: Double
+    /// Averaged analysis frames (the left speaker's in left/right mode).
+    public var frames: Int
+    public var reference: MovingMicReference
+
+    public var description: String {
+        "Moving-mic average of \(Int(seconds.rounded())) s (\(frames) spectra), divided by the "
+            + (reference == .loopback ? "loopback channel" : "generated noise")
+            + ". Magnitude only: no impulse response or delay is measured this way."
+    }
+}
+
+/// The wizard's moving-mic capture plan: the periodic pink noise at the checked level, the background pre-roll and
+/// the play+record segments the capture is cut into (each segment is one `PlayRecordSession` run, so the live
+/// spectrum can update between them; the noise continues where the previous segment stopped).
+public struct MovingMicPlan: Sendable {
+    /// Capture lengths offered per speaker, seconds.
+    public static let offeredSeconds: [Double] = [20, 25, 30]
+    public static let defaultSeconds = 25.0
+    /// Background-noise pre-roll (nothing plays), seconds.
+    public static let preRollSeconds = 1.5
+    /// Analysis frames per segment (2 → ≈ 1.2 s segments at 48 kHz, the live update interval).
+    public static let framesPerSegment = 2
+
+    public let noise: PeriodicPinkNoise
+    public let config: MovingMicConfig
+    /// Requested capture per speaker, seconds.
+    public let seconds: Double
+    public let segmentSamples: Int
+    public let segmentsPerPass: Int
+    public let preRollSamples: Int
+
+    /// The noise peaks exactly at `levelDBFS` (the level the Level step checked), never above it.
+    public init(sampleRate: Double, levelDBFS: Double, seconds: Double) {
+        noise = PeriodicPinkNoise(sampleRate: sampleRate, levelDBFS: levelDBFS)
+        config = MovingMicConfig()
+        self.seconds = seconds
+        let probe = MovingMicAverager(noise: noise, config: config)
+        segmentSamples = Int((probe.segmentSeconds(frames: Self.framesPerSegment) * sampleRate).rounded(.up))
+        segmentsPerPass = max(config.minimumFrames, Int((seconds * sampleRate / Double(segmentSamples)).rounded(.up)))
+        preRollSamples = Int(Self.preRollSeconds * sampleRate)
+    }
+
+    public var sampleRate: Double { noise.sampleRate }
+    public var segmentSeconds: Double { Double(segmentSamples) / sampleRate }
+    /// Noise playback per speaker, seconds (whole segments).
+    public var secondsPerPass: Double { Double(segmentsPerPass) * segmentSeconds }
+}
+
+extension WizardAnalysis {
+    /// A moving-mic result as the wizard's per-position measurement: mic calibration applied exactly as for a sweep
+    /// (`MicCalibration.apply`); no latency or delay (the method has none).
+    public static func movingMicMeasurement(_ r: MovingMicResult, micCal: MicCalibration?, appliedGainDB: Double,
+                                            cleanIO: Bool) -> PositionMeasurement {
+        let calibrated = micCal.map { $0.apply(to: r.response) } ?? r.response
+        return PositionMeasurement(response: calibrated, uncalibrated: r.response, quality: r.quality, latencySamples: 0,
+                                   acousticDelaySamples: nil, appliedGainDB: appliedGainDB, cleanIO: cleanIO)
+    }
+
+    /// The live moving-mic display: each speaker's running average (mic-calibrated, 1/6-octave smoothed) and the
+    /// target, level-aligned over 200 Hz–2 kHz like the position overlay.
+    public static func movingMicPlot(live: [(label: String, response: FrequencyResponse)], target: TargetCurve?,
+                                     usableRange: ClosedRange<Double>? = nil) -> PlotModel? {
+        guard let first = live.first else { return nil }
+        let band: ClosedRange<Double> = 200...2000
+        func smooth(_ r: FrequencyResponse) -> FrequencyResponse { r.count > 2 ? r.smoothed(octaveFraction: 6) : r }
+        let ref = smooth(first.response).meanLevel(in: band) ?? 0
+        var traces = live.enumerated().map { i, l in
+            PlotTrace(label: l.label, role: i == 0 ? .measurement : .reference, response: smooth(l.response).offset(by: -ref))
+        }
+        if let t = target?.response(on: first.response.frequencies) {
+            traces.append(PlotTrace(label: "Target", role: .target, response: t.offset(by: -(t.meanLevel(in: band) ?? 0))))
+        }
+        return PlotModel(traces: traces, usableRange: usableRange)
     }
 }

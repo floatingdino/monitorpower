@@ -70,6 +70,7 @@ final class T42CoverageTests: XCTestCase {
     }
 
     func testUncorrectedAppsWithReasonsAndFixes() async {
+        state.tapKind = .global   // T50: apps on other devices are "moved" only on the global fallback tap
         let m = makeModel(FakeCoverageProbe(twoHogs()))
         await m.refresh()
         XCTAssertEqual(m.headline, "2 apps not corrected")
@@ -87,15 +88,16 @@ final class T42CoverageTests: XCTestCase {
         let probe = FakeCoverageProbe(.init(processes: [.init(pid: 30, bundleID: "", outputDeviceUIDs: ["hdmi"]),
                                                         .init(pid: 31, bundleID: "com.example.x", outputDeviceUIDs: ["hdmi"])],
                                             devices: [spk, hdmi], defaultOutputUID: "spk"))
-        let m = CoverageModel(probe: probe, tapScope: .correctedDeviceOnly, excludedPIDs: [31], ignoredPIDs: []) { [unowned self] in self.state }
+        let m = CoverageModel(probe: probe, excludedPIDs: [30, 31], ignoredPIDs: []) { [unowned self] in self.state }
         await m.refresh()
         XCTAssertEqual(m.headline, "2 apps not corrected")
         XCTAssertEqual(Set(m.items.map(\.appName)), ["Process 30", "com.example.x"])
-        XCTAssertEqual(Set(m.items.map(\.kind)), [.otherDevice, .excluded])
-        probe.set(.init(processes: [.init(pid: 30, outputDeviceUIDs: ["hdmi"])], devices: [spk, hdmi], defaultOutputUID: "spk"), notify: false)
+        XCTAssertEqual(Set(m.items.map(\.kind)), [.excluded])
+        probe.set(.init(processes: [.init(pid: 31, bundleID: "com.example.x", outputDeviceUIDs: ["hdmi"])],
+                        devices: [spk, hdmi], defaultOutputUID: "spk"), notify: false)
         await m.refresh()
         XCTAssertEqual(m.headline, "1 app not corrected")
-        XCTAssertTrue(m.items[0].fix.contains("Speakers"))
+        XCTAssertTrue(m.items[0].fix.contains("com.example.x"))
     }
 
     func testAggregateDefaultOutputShowsOutputRow() async {

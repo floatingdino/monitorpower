@@ -41,6 +41,10 @@ public final class LiveCorrectionEngine: EngineControlling, @unchecked Sendable 
 
     public func audition(_ eq: StereoEQ?, profileID: UUID?) throws { try engine.apply(eq: eq, profileID: profileID) }
 
+    public func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, profileID: UUID?) throws {
+        try engine.apply(eq: eq, alignment: alignment, profileID: profileID)
+    }
+
     public func endAudition() { engine.refreshProfile() }
 
     public var status: EngineStatus { EngineStatus(engine.status) }

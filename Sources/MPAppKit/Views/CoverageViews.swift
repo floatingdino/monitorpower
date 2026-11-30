@@ -57,7 +57,8 @@ public struct CoverageMenuLine: View {
     }
 }
 
-/// Each uncorrected app (icon, name, reason, fix), then apps that are moved rather than missed.
+/// Each uncorrected app (icon, name, reason, fix), then informational rows: apps left on other outputs (device-stream
+/// tap) or moved to the corrected one (global fallback tap).
 public struct CoverageListView: View {
     let model: CoverageModel
 
@@ -67,14 +68,16 @@ public struct CoverageListView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.headline).font(.headline)
             if model.items.isEmpty {
-                Text("Nothing playing right now is known to bypass the correction.")
+                Text(model.notes.contains { $0.kind == .otherDevice }
+                     ? "Everything playing to \(model.correctedName) is corrected. MonitorPower corrects that output only."
+                     : "Nothing playing right now is known to bypass the correction.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(model.items) { CoverageRow(item: $0, icon: model.icon(for: $0)) }
             }
             if !model.notes.isEmpty {
                 Divider()
-                Text("Moved to the corrected output").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(model.notesTitle).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(model.notes) { CoverageRow(item: $0, icon: model.icon(for: $0)) }
             }
             Divider()
@@ -106,5 +109,63 @@ struct CoverageRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The menu's compatibility-tap warning (T50): one line, click for why. Shown only while correction is on and the
+/// engine runs its global fallback tap (`EngineStatus.tapGainUnknown`).
+struct TapFallbackMenuSection: View {
+    let app: AppModel
+
+    var body: some View {
+        if let w = app.tapFallbackWarning { TapFallbackLine(warning: w) }
+    }
+}
+
+/// "Level may be reduced (compatibility tap)"; click for the reason in plain words.
+public struct TapFallbackLine: View {
+    let warning: TapFallbackWarning
+    @State private var showDetails = false
+
+    public init(warning: TapFallbackWarning) { self.warning = warning }
+
+    public var body: some View {
+        Button { showDetails.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "speaker.wave.1").foregroundStyle(.orange)
+                Text(TapFallbackWarning.headline).font(.callout)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(warning.reason)
+        .accessibilityLabel(TapFallbackWarning.headline)
+        .accessibilityHint("Explains why corrected sound may be quieter")
+        .popover(isPresented: $showDetails, arrowEdge: .trailing) {
+            TapFallbackDetailView(warning: warning).frame(width: 340)
+        }
+    }
+}
+
+/// The popover: why, what it means, what to do, and the engine's own words.
+public struct TapFallbackDetailView: View {
+    let warning: TapFallbackWarning
+
+    public init(warning: TapFallbackWarning) { self.warning = warning }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(TapFallbackWarning.headline).font(.headline)
+            Text(warning.explanation).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text(TapFallbackWarning.advice).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let raw = warning.technicalReason {
+                Divider()
+                Text("Details: \(raw)").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
     }
 }

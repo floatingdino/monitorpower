@@ -79,6 +79,7 @@ enum ProfileSupport {
                 try EqualizerAPOCodec.export(profile, includeHeader: true).write(to: url, atomically: true, encoding: .utf8)
             case .rew:
                 // REW text has no channel concept: per-channel profiles get one file per channel.
+                if let w = REWFilterCodec.alignmentWarning(for: profile) { warnings.append(w) }   // T43
                 let urls = try REWFilterCodec.writePerChannel(profile, to: url)
                 if urls.count > 1 {
                     warnings.append("REW filter text holds one channel; wrote "

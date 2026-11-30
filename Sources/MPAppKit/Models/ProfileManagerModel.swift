@@ -160,6 +160,16 @@ public final class ProfileManagerModel {
         scheduleAudition()
     }
 
+    // MARK: Channel alignment (T43)
+
+    /// Saves `alignment` to the selected profile (live: the engine crossfades) and mirrors it into the draft without
+    /// marking it dirty, like the tone trims. See `setChannelLevel(_:for:)` and friends.
+    func applyAlignment(_ alignment: ChannelAlignment) {
+        guard let id = selectedProfileID, draft != nil, let saved = app.setAlignment(alignment, forProfile: id) else { return }
+        draft?.alignment = saved.alignment
+        scheduleAudition()
+    }
+
     // MARK: Target (T28)
 
     /// Target being switched to (a refit can take a moment), nil when idle.
@@ -235,7 +245,7 @@ public final class ProfileManagerModel {
 
     private func pushAudition() {
         guard auditioning, let d = draft else { return }
-        do { try app.environment.engine.audition(ToneTrimming.effective(d).stereoEQ, profileID: d.id) } catch {
+        do { try app.environment.engine.audition(ToneTrimming.effective(d).stereoEQ, alignment: d.alignment, profileID: d.id) } catch {
             self.error = ErrorMapper.map(error, context: "Audition")
         }
     }
@@ -266,8 +276,9 @@ public final class ProfileManagerModel {
     public func export(_ id: UUID, as format: ExportFormat, to url: URL) {
         guard let p = app.profile(id: id) else { return }
         perform("Couldn't export") {
-            try ProfileIO.export(p, as: format, to: url, sampleRate: app.engineStatus.sampleRate > 0 ? app.engineStatus.sampleRate : 48_000)
-            notice = "Exported to \(url.lastPathComponent)."
+            let warnings = try ProfileIO.export(p, as: format, to: url, sampleRate: app.engineStatus.sampleRate > 0 ? app.engineStatus.sampleRate : 48_000)
+            notice = warnings.isEmpty ? "Exported to \(url.lastPathComponent)."
+                : "Exported to \(url.lastPathComponent) with notes: " + warnings.joined(separator: "; ")
         }
     }
 
@@ -355,7 +366,7 @@ public final class ProfileManagerModel {
     }
 
     public func removeTarget(_ id: String) {
-        perform("Couldn't remove the target") { try app.targets.remove(id: id, trash: app.environment.trash); app.reloadStoreState() }
+        perform("Couldn't remove the target") { try app.removeTarget(id: id) }   // T48: refused while a profile uses it
     }
 
     public func importMicCal(from url: URL) {

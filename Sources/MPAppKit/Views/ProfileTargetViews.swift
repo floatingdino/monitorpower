@@ -44,6 +44,19 @@ struct ProfileTargetSection: View {
                         .help("Fit the active target again from the stored measurement (replaces its fit, including hand edits)")
                 }
             }
+            // T48: edit the active target (a custom one in place, any other as a new custom target) or start from flat;
+            // "Save and use for this profile" in the editor refits the stored measurement.
+            HStack(spacing: 8) {
+                let activeID = active?.id
+                let inLibrary = activeID.flatMap { manager.app.targets.curve(id: $0) } != nil
+                TargetEditorButton(app: manager.app, title: "Edit target…", targetID: inLibrary ? activeID : nil,
+                                   profileID: manager.selectedProfileID,
+                                   help: "Edit this profile's target curve (built-in and imported targets are copied to a new custom target)")
+                TargetEditorButton(app: manager.app, title: "New custom target…", targetID: nil, profileID: manager.selectedProfileID,
+                                   help: "Draw a target from flat, with this profile's measurement behind it")
+            }
+            .controlSize(.small)
+            .disabled(manager.retargetingTargetID != nil || manager.selectedProfileID == nil)
             let instantNames = choices.filter(\.isInstant).map(\.name)
             if instantNames.count > 1 {
                 Text("Instant: " + instantNames.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)

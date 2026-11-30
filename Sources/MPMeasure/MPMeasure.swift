@@ -15,3 +15,4 @@ import MPCore
 //             mains hum / tonal noise, sweep-length advice, per-band-aware verdict; Codable)
 //   OfflineAnalysis re-analyses saved recording WAVs (no audio I/O).
 //   ResponseAverager for multi-position power / vector averages.
+//   PeriodicPinkNoise + MovingMicAverager (T38): moving-mic RTA average, magnitude only, with an SNR/quality report.

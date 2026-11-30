@@ -11,6 +11,10 @@ import Foundation
 ///   macOS 14.2+), device transport types and `kAudioDevicePropertyHogMode`. Nothing here starts audio I/O, creates a
 ///   tap or aggregate, acquires hog mode, or asks for a permission.
 ///
+/// The product engine taps the corrected device's own output stream (T49), so apps playing to other devices are not
+/// corrected (``TapScope/correctedDeviceOnly``); on its global fallback tap they are expected to be moved to the
+/// corrected device instead (``TapScope/allProcesses``). The caller picks the scope from the running tap.
+///
 /// What is detectable is limited to what the HAL publishes. Whether each case really bypasses the tap is the T16
 /// coverage matrix (`docs/engine.md`), which has not run live yet: the rules below encode the documented
 /// expectations, not observations.
@@ -68,12 +72,15 @@ public enum AudioCoverage {
         public func device(uid: String) -> Device? { devices.first { $0.uid == uid } }
     }
 
-    /// What the tap captures, mirroring MPEngine's `CorrectionEngine.TapSource` (MPAudio can't import MPEngine).
+    /// What the running tap captures, mirroring MPEngine's `CorrectionEngine.TapKind` (MPAudio can't import MPEngine;
+    /// MPAppKit maps the engine status onto this on every refresh, T50).
     public enum TapScope: String, Sendable, Hashable {
-        /// `.global`: a stereo mixdown of every process. Apps pinned to another device are expected to be captured,
-        /// muted there and played corrected on the corrected device (docs/engine.md, unverified live).
+        /// `.global` (the product's fallback since T49): a stereo mixdown of every process. Apps pinned to another
+        /// device are expected to be captured, muted there and played corrected on the corrected device
+        /// (docs/engine.md, unverified live).
         case allProcesses
-        /// `.outputDeviceOnly`: only what is sent to the corrected device; apps on other devices are untouched.
+        /// `.outputDeviceStream` (the product default since T49) or `.outputDeviceOnly`: only what is sent to the
+        /// corrected device. Apps playing to other devices are left alone: they play there, uncorrected.
         case correctedDeviceOnly
     }
 
@@ -91,7 +98,7 @@ public enum AudioCoverage {
         /// Never listed: processes whose bundle ID starts with one of these (our app and helpers).
         public var ignoredBundleIDPrefixes: [String]
 
-        public init(correctedDeviceUID: String? = nil, tapScope: TapScope = .allProcesses,
+        public init(correctedDeviceUID: String? = nil, tapScope: TapScope = .correctedDeviceOnly,
                     excludedPIDs: Set<pid_t> = [], excludedBundleIDs: Set<String> = [],
                     ignoredPIDs: Set<pid_t> = [], ignoredBundleIDPrefixes: [String] = AudioCoverage.ownBundleIDPrefixes) {
             self.correctedDeviceUID = correctedDeviceUID; self.tapScope = tapScope
@@ -99,9 +106,10 @@ public enum AudioCoverage {
             self.ignoredPIDs = ignoredPIDs; self.ignoredBundleIDPrefixes = ignoredBundleIDPrefixes
         }
 
-        /// The product engine (global muted-when-tapped tap, follow default) seen from inside its own process.
-        public static func product(correctedDeviceUID: String?) -> Context {
-            Context(correctedDeviceUID: correctedDeviceUID, tapScope: .allProcesses,
+        /// The product engine (muted-when-tapped device-stream tap, follow default; T49) seen from inside its own
+        /// process. Pass `.allProcesses` while the engine runs on its global fallback tap.
+        public static func product(correctedDeviceUID: String?, tapScope: TapScope = .correctedDeviceOnly) -> Context {
+            Context(correctedDeviceUID: correctedDeviceUID, tapScope: tapScope,
                     ignoredPIDs: [ProcessInfo.processInfo.processIdentifier])
         }
     }
@@ -114,7 +122,9 @@ public enum AudioCoverage {
     public enum Reason: Sendable, Hashable {
         /// The process holds `deviceUID` in hog (exclusive) mode: it talks to the device directly, past the tap.
         case hogMode(deviceUID: String, deviceName: String)
-        /// The process plays to a device that isn't the corrected one and the tap is limited to the corrected device.
+        /// The process plays to a device that isn't the corrected one and the tap is limited to the corrected device
+        /// (the product's device-stream tap): it plays there, uncorrected. Uncorrected but intended — MonitorPower
+        /// corrects the chosen output only — so it is not a problem (``Finding/isProblem`` is false).
         case otherDevice(deviceUID: String, deviceName: String)
         /// The process plays to the default output, which is an aggregate / Multi-Output device (taps can't nest).
         case unsupportedOutput(deviceUID: String, deviceName: String)
@@ -141,6 +151,16 @@ public enum AudioCoverage {
             if case .redirected = reason { return false }
             return true
         }
+
+        /// Something the user may want to fix: the app was meant to be corrected and isn't. False for
+        /// ``Reason/otherDevice(deviceUID:deviceName:)`` (correcting only the chosen output is the intended behaviour)
+        /// and ``Reason/redirected(fromUID:fromName:)`` (corrected, just moved). Those are informational (T50).
+        public var isProblem: Bool {
+            switch reason {
+            case .otherDevice, .redirected: return false
+            case .hogMode, .unsupportedOutput, .excluded: return true
+            }
+        }
     }
 
     /// A problem with the output itself, independent of any one app.
@@ -152,7 +172,7 @@ public enum AudioCoverage {
     }
 
     public struct Report: Sendable, Hashable {
-        /// Sorted: uncorrected first, then by name/bundle ID/PID.
+        /// Sorted: problems first, then informational findings, each by name/bundle ID/PID.
         public var findings: [Finding]
         public var deviceProblems: [DeviceProblem]
         /// Processes producing output that were considered (excludes ours).
@@ -164,8 +184,14 @@ public enum AudioCoverage {
 
         public var uncorrected: [Finding] { findings.filter(\.isUncorrected) }
         public var redirected: [Finding] { findings.filter { !$0.isUncorrected } }
-        /// Nothing known to bypass the correction.
+        /// Findings worth fixing (see ``Finding/isProblem``).
+        public var problems: [Finding] { findings.filter(\.isProblem) }
+        /// Findings that are expected behaviour: apps left on another device, or moved to the corrected one.
+        public var informational: [Finding] { findings.filter { !$0.isProblem } }
+        /// Nothing known to bypass the correction (apps on other devices count as bypassing it).
         public var allCorrected: Bool { uncorrected.isEmpty && deviceProblems.isEmpty }
+        /// No problems: everything meant to be corrected is (apps left on other devices are fine).
+        public var noProblems: Bool { problems.isEmpty && deviceProblems.isEmpty }
     }
 
     // MARK: Classification (pure)
@@ -239,7 +265,7 @@ public enum AudioCoverage {
             findings.append(Finding(pid: owner, reason: .hogMode(deviceUID: d.uid, deviceName: d.name)))
         }
         findings.sort { a, b in
-            if a.isUncorrected != b.isUncorrected { return a.isUncorrected }
+            if a.isProblem != b.isProblem { return a.isProblem }
             let na = a.name ?? a.bundleID, nb = b.name ?? b.bundleID
             if na != nb { return na.localizedCaseInsensitiveCompare(nb) == .orderedAscending }
             return a.pid < b.pid

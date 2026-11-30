@@ -42,9 +42,27 @@ public enum ProfileRetargeting {
         return s
     }
 
+    /// T48: `settings` with the fit band intersected with a target's "limit correction to" range (unchanged for nil).
+    public static func settings(_ settings: CalibrationFit.Settings, limitedTo limit: TargetCorrectionLimit?) throws -> CalibrationFit.Settings {
+        guard let limit else { return settings }
+        guard let band = limit.clamp(settings.config.fmin...settings.config.fmax) else {
+            throw SettingsError(message: "The target's correction limit \(Fmt.range(limit.range)) leaves nothing of the fit band "
+                                + "\(Fmt.range(settings.config.fmin...settings.config.fmax)).")
+        }
+        var s = settings
+        s.config.fmin = band.lowerBound
+        s.config.fmax = band.upperBound
+        return s
+    }
+
     /// The fitter for `Profile.retargeted(to:refit:using:)`.
     public static func refit(_ plan: RefitPlan, _ target: RetargetTarget) throws -> RefitOutput {
-        let s = try settings(for: plan.recipe)
+        try refit(plan, target, limit: nil)
+    }
+
+    /// The fitter with a target's correction limit applied to the recipe's fit band (T48).
+    public static func refit(_ plan: RefitPlan, _ target: RetargetTarget, limit: TargetCorrectionLimit?) throws -> RefitOutput {
+        let s = try settings(settings(for: plan.recipe), limitedTo: limit)
         let o = try CalibrationFit.run(s, left: plan.left, right: plan.right, target: target.response)
         return RefitOutput(left: EQSettings(preampDB: o.leftPreampDB, filters: o.left.filters),
                            right: EQSettings(preampDB: o.rightPreampDB, filters: o.right.filters),
@@ -55,7 +73,8 @@ public enum ProfileRetargeting {
     /// Retargets `profile` to `curve` (cached fit when available unless `refit`).
     public static func retarget(_ profile: Profile, to curve: TargetCurve, refit: Bool = false,
                                 now: Date = Date()) throws -> (profile: Profile, report: RetargetReport) {
-        try profile.retargeted(to: RetargetTarget(curve), refit: refit, using: Self.refit, now: now)
+        let limit = curve.correctionLimit
+        return try profile.retargeted(to: RetargetTarget(curve), refit: refit, using: { try Self.refit($0, $1, limit: limit) }, now: now)
     }
 }
 

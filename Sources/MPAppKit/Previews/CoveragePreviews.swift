@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MPAudio
+import MPEngine
 import SwiftUI
 
 /// Invented coverage snapshots (T42). PIDs are far above anything macOS hands out, so no real app's icon or name is
@@ -32,21 +33,44 @@ enum PreviewCoverage {
             devices: [interface, hogLaptop, hogDAC], defaultOutputUID: interface.uid)
     }()
 
-    static let state = CoverageEngineState(correctionOn: true, correctedDeviceUID: interface.uid, correctedDeviceName: interface.name)
+    /// A video app pinned to the laptop speakers while the interface is corrected (T50).
+    static let otherDevice = AudioCoverage.Snapshot(
+        processes: [
+            .init(pid: 9_000_001, bundleID: "com.example.player", name: "Example Player", outputDeviceUIDs: [interface.uid]),
+            .init(pid: 9_000_020, bundleID: "com.example.video", name: "Example Video", outputDeviceUIDs: [laptop.uid]),
+        ],
+        devices: [interface, laptop], defaultOutputUID: interface.uid)
+
+    static func state(tapKind: CorrectionEngine.TapKind? = .outputDeviceStream) -> CoverageEngineState {
+        CoverageEngineState(correctionOn: true, correctedDeviceUID: interface.uid, correctedDeviceName: interface.name,
+                            tapKind: tapKind)
+    }
 
     @MainActor
-    static func model(_ snapshot: AudioCoverage.Snapshot) -> CoverageModel {
-        let m = CoverageModel(probe: StaticCoverageProbe(snapshot), state: { state })
+    static func model(_ snapshot: AudioCoverage.Snapshot, tapKind: CorrectionEngine.TapKind? = .outputDeviceStream) -> CoverageModel {
+        let st = state(tapKind: tapKind)
+        let m = CoverageModel(probe: StaticCoverageProbe(snapshot), state: { st })
         m.apply(snapshot)
         return m
     }
+
+    /// The engine on its global fallback because the main outputs are split across streams (T50).
+    static let fallbackWarning: TapFallbackWarning = {
+        var s = EngineStatus(phase: .running)
+        s.tapKind = .global
+        s.tapGainUnknown = true
+        s.tapFallbackReason = "main outputs 1–2 are not all on one output stream"
+        return TapFallbackWarning(correctionOn: true, status: s)!
+    }()
 }
 
 /// Offscreen renders of the coverage line and list (T42), called from `PreviewRenderer.renderAll`.
 @MainActor
 enum CoveragePreviews {
     static let names = ["coverage-line-ok", "coverage-line-uncorrected", "coverage-list-ok",
-                        "coverage-list-uncorrected", "coverage-list-uncorrected-dark"]
+                        "coverage-list-uncorrected", "coverage-list-uncorrected-dark",
+                        "coverage-list-other-device", "coverage-list-other-device-fallback", "tap-fallback-warning",
+                        "tap-fallback-warning-dark"]
 
     /// Returns problems (empty when both states came out as expected).
     static func render(save: (String, AnyView, CGSize, Bool) -> Void) -> [String] {
@@ -66,6 +90,23 @@ enum CoveragePreviews {
         save("coverage-list-ok", AnyView(CoverageListView(model: ok).frame(width: 360)), CGSize(width: 360, height: 180), false)
         save("coverage-list-uncorrected", AnyView(CoverageListView(model: bad).frame(width: 360)), CGSize(width: 360, height: 420), false)
         save("coverage-list-uncorrected-dark", AnyView(CoverageListView(model: bad).frame(width: 360)), CGSize(width: 360, height: 420), true)
+        // T50: an app on another output under the device-stream tap and under the global fallback.
+        let other = PreviewCoverage.model(PreviewCoverage.otherDevice)
+        let moved = PreviewCoverage.model(PreviewCoverage.otherDevice, tapKind: .global)
+        save("coverage-list-other-device", AnyView(CoverageListView(model: other).frame(width: 360)), CGSize(width: 360, height: 240), false)
+        save("coverage-list-other-device-fallback", AnyView(CoverageListView(model: moved).frame(width: 360)), CGSize(width: 360, height: 240), false)
+        func warningScene() -> AnyView {
+            AnyView(VStack(alignment: .leading, spacing: 8) {
+                TapFallbackLine(warning: PreviewCoverage.fallbackWarning)
+                Divider()
+                TapFallbackDetailView(warning: PreviewCoverage.fallbackWarning)
+            }.padding(12).frame(width: 340, alignment: .topLeading))
+        }
+        save("tap-fallback-warning", warningScene(), CGSize(width: 340, height: 300), false)
+        save("tap-fallback-warning-dark", warningScene(), CGSize(width: 340, height: 300), true)
+        let otherHeadline = "All audio on \(PreviewCoverage.interface.name) corrected"
+        if other.headline != otherHeadline { problems.append("coverage: other-device state shows \"\(other.headline)\"") }
+        if moved.headline != "All audio corrected" { problems.append("coverage: fallback state shows \"\(moved.headline)\"") }
         if ok.headline != "All audio corrected" { problems.append("coverage: all-corrected state shows \"\(ok.headline)\"") }
         if bad.headline != "2 apps not corrected" { problems.append("coverage: uncorrected state shows \"\(bad.headline)\"") }
         return problems

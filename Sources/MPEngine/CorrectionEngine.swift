@@ -304,7 +304,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var ioDeltaFrames: Int
         /// The aggregate's IO buffer size.
         public var bufferFrames: Int
-        /// EQ stage (0: IIR, no look-ahead).
+        /// EQ stage: the main renderer's largest per-channel alignment delay (T43); 0 without one (IIR, no look-ahead).
         public var rendererFrames: Int
         /// Output device latency + safety offset + stream latency (paid by normal playback too; not added).
         public var outputDeviceFrames: Int
@@ -521,9 +521,9 @@ public final class CorrectionEngine: @unchecked Sendable {
         publish()
     }
 
-    /// Apply a raw stereo EQ (nil = flat), tagged with an optional profile id.
-    public func apply(eq: StereoEQ?, profileID id: UUID? = nil) throws {
-        try renderer.setEQ(eq, profileID: id)
+    /// Apply a raw stereo EQ (nil = flat) with an optional per-channel alignment (T43), tagged with an optional profile id.
+    public func apply(eq: StereoEQ?, alignment: ChannelAlignment = .none, profileID id: UUID? = nil) throws {
+        try renderer.setEQ(eq, alignment: alignment, profileID: id)
         queue.sync { profileID = id }
         publish()
     }

@@ -82,12 +82,20 @@ public struct WizardView: View {
             Button("Next: Level check") { wizard.goTo(.levelCheck) }
                 .disabled(!wizard.canLeaveSetup).keyboardShortcut(.defaultAction)
         case .levelCheck:
-            Button(wizard.positions > 1 ? "Start: measure position 1" : (wizard.isLeftRight ? "Start: measure left, then right" : "Start measurement")) {
-                Task { await wizard.measureNextPosition() }
+            if wizard.isMovingMic {   // T38: the capture starts from the Measure step's own Start button
+                Button("Next: Measure (moving mic)") { wizard.goTo(.measure) }
+                    .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
+            } else {
+                Button(wizard.positions > 1 ? "Start: measure position 1" : (wizard.isLeftRight ? "Start: measure left, then right" : "Start measurement")) {
+                    Task { await wizard.measureNextPosition() }
+                }
+                .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
             }
-            .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
         case .measure:
-            if wizard.allPositionsDone {
+            if wizard.isMovingMic {
+                Button("Next: Result") { wizard.continueToResult() }
+                    .disabled(!wizard.canContinueToResult).keyboardShortcut(.defaultAction)
+            } else if wizard.allPositionsDone {
                 Button("Next: Result" + (wizard.takes.count > 1 ? " (average of \(wizard.takes.count))" : "")) { wizard.continueToResult() }
                     .disabled(!wizard.canContinueToResult).keyboardShortcut(.defaultAction)
             } else {
@@ -203,14 +211,16 @@ private struct SetupStep: View {
                     Button("Import…") {
                         if let u = FilePanels.open(types: [.plainText, .commaSeparatedText, .data]) { wizard.importTarget(from: u) }
                     }
+                    TargetEditorButton(app: wizard.app, title: "Edit…", targetID: wizard.targetID,
+                                       onSaved: { wizard.targetID = $0.id })   // T48 target editor
                 }
                 if wizard.isParametricRoomTarget {
                     LabeledContent("Bass boost") {
-                        Slider(value: $wizard.roomBassShelfDB, in: 0...10, step: 0.5)
+                        Slider(value: $wizard.roomBassShelfDB, in: 0...10, step: 0.5).accessibilityLabel("Room bass boost").accessibilityValue(Fmt.db(wizard.roomBassShelfDB))
                         Text(Fmt.db(wizard.roomBassShelfDB)).monospacedDigit().frame(width: 64, alignment: .trailing)
                     }
                     LabeledContent("Treble tilt") {
-                        Slider(value: $wizard.roomTiltDBPerOctave, in: -1.5...0.5, step: 0.1)
+                        Slider(value: $wizard.roomTiltDBPerOctave, in: -1.5...0.5, step: 0.1).accessibilityLabel("Room treble tilt").accessibilityValue(Fmt.db(wizard.roomTiltDBPerOctave, unit: " dB per octave"))
                         Text(Fmt.db(wizard.roomTiltDBPerOctave, unit: "/oct")).monospacedDigit().frame(width: 64, alignment: .trailing)
                     }
                 }
@@ -219,6 +229,11 @@ private struct SetupStep: View {
                 }
             }
             Section("Sweep") {
+                Picker("Measure with", selection: $wizard.measureMethod) {   // T38
+                    Text("Sweeps at numbered positions").tag(MeasureMethod.positions)
+                    Text("Moving mic (pink noise while you move the mic)").tag(MeasureMethod.movingMic)
+                }
+                .help("Moving mic: one 20–30 s pink-noise capture averaged over the listening area. Magnitude only (no delay). Can also be chosen on the Measure step.")
                 Picker("Length", selection: $wizard.sweepDuration) {
                     ForEach(WizardAnalysis.sweepDurations, id: \.self) { Text("\(Int($0)) s").tag($0) }
                 }
@@ -272,9 +287,9 @@ private struct LevelStep: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Output level").frame(width: 110, alignment: .leading)
-                        Button { wizard.lowerLevel() } label: { Image(systemName: "minus") }
+                        Button { wizard.lowerLevel() } label: { Image(systemName: "minus") }.accessibilityLabel("Lower output level").accessibilityValue(Fmt.dbfs(wizard.levelDBFS))
                         Text(Fmt.dbfs(wizard.levelDBFS)).font(.title3.monospacedDigit()).frame(width: 110)
-                        Button { wizard.raiseLevel() } label: { Image(systemName: "plus") }.disabled(!wizard.canRaiseLevel)
+                        Button { wizard.raiseLevel() } label: { Image(systemName: "plus") }.disabled(!wizard.canRaiseLevel).accessibilityLabel("Raise output level").accessibilityValue(Fmt.dbfs(wizard.levelDBFS))
                         Picker("Step", selection: $wizard.fineLevelSteps) {
                             Text("3 dB").tag(false); Text("1 dB").tag(true)
                         }
@@ -388,7 +403,8 @@ private struct ResultStep: View {
             if let o = wizard.outcome {
                 headline(o, prefix: wizard.isLeftRight ? "Left: " : "")
                 if let r = wizard.rightOutcome { headline(r, prefix: "Right: ") }
-                if let plot = wizard.resultPlot { ResponsePlotView(model: plot).frame(height: 260) }
+                if let plot = wizard.resultPlot { ResponsePlotView(model: plot).frame(minHeight: 260) }
+                if let n = wizard.driftNote { NoticeText(text: n, systemImage: "exclamationmark.triangle") }   // T37
                 ForEach(o.details, id: \.self) { NoticeText(text: (wizard.isLeftRight ? "Left: " : "") + $0, systemImage: "info.circle") }
                 if let r = wizard.rightOutcome {
                     ForEach(r.details, id: \.self) { NoticeText(text: "Right: " + $0, systemImage: "info.circle") }
@@ -452,7 +468,7 @@ private struct FitStep: View {
             }
             .formStyle(.grouped)
             if let fit = wizard.fit {
-                if let plot = wizard.fitPlot { ResponsePlotView(model: plot).frame(height: 240) }
+                if let plot = wizard.fitPlot { ResponsePlotView(model: plot).frame(minHeight: 240) }
                 if let st = wizard.stereoFit {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                         GridRow { Text("").bold(); Text("Error before").bold(); Text("after").bold(); Text("Full band").bold(); Text("Preamp").bold(); Text("Filters").bold() }
@@ -475,6 +491,7 @@ private struct FitStep: View {
                         Text("Right preamp \(Fmt.db(st.rightPreampDB)) (same filters).").font(.caption).foregroundStyle(.secondary)
                     }
                     if let s = wizard.levelMatchSummary { NoticeText(text: s, systemImage: "speaker.wave.2") }
+                    ArrivalAlignmentOption(wizard: wizard)   // T43
                     ForEach(st.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
                 } else {
                     HStack(spacing: 24) {
@@ -542,6 +559,9 @@ private struct VerifyStep: View {
                 section(v, plot: wizard.verificationPlot, prefix: wizard.isLeftRight ? "Left: " : "")
                 if let r = wizard.rightVerification { section(r, plot: wizard.rightVerificationPlot, prefix: "Right: ") }
                 NoticeText(text: "Verification applies the same filters offline to the sweep (identical DSP to the live engine); it does not route through the system-wide tap.")
+                if wizard.isMovingMic {   // T38
+                    NoticeText(text: "Verification uses one sweep wherever the mic is now (put it back at the centre of the listening position). The correction was fitted to the moving-mic area average, so bass deviations at one spot are expected to be larger.", systemImage: "info.circle")
+                }
             }
         }
     }
@@ -550,7 +570,7 @@ private struct VerifyStep: View {
     private func section(_ v: VerificationOutcome, plot: PlotModel?, prefix: String) -> some View {
         Label(prefix + v.headline, systemImage: v.pass ? "checkmark.seal.fill" : "xmark.seal")
             .font(.title3.weight(.semibold)).foregroundStyle(v.pass ? .green : .orange)
-        if let plot { ResponsePlotView(model: plot).frame(height: 240) }
+        if let plot { ResponsePlotView(model: plot).frame(minHeight: 240) }
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
             GridRow { Text("Octave").bold(); Text("Max deviation").bold(); Text("").bold() }
             ForEach(v.bands, id: \.centerFrequency) { b in

@@ -114,6 +114,12 @@ public struct TargetCurve: Identifiable, Codable, Equatable, Sendable {
     public var isApproximation: Bool
     /// How the level is computed.
     public var shape: Shape
+    /// T48: optional "limit correction to" range. Fits to this target only correct inside it (the fit band is
+    /// intersected with it); absent from the JSON when nil.
+    public var correctionLimit: TargetCorrectionLimit?
+    /// T48: the editor nodes a custom target was made from (the curve itself is `shape`, sampled from them), so
+    /// it reopens in the target editor exactly. nil for built-in and imported curves; absent from the JSON when nil.
+    public var editorData: TargetEditorData?
 
     /// Creates a target curve.
     public init(
@@ -123,7 +129,9 @@ public struct TargetCurve: Identifiable, Codable, Equatable, Sendable {
         description: String = "",
         attribution: String = "",
         isApproximation: Bool = false,
-        shape: Shape
+        shape: Shape,
+        correctionLimit: TargetCorrectionLimit? = nil,
+        editorData: TargetEditorData? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -132,6 +140,8 @@ public struct TargetCurve: Identifiable, Codable, Equatable, Sendable {
         self.attribution = attribution
         self.isApproximation = isApproximation
         self.shape = shape
+        self.correctionLimit = correctionLimit
+        self.editorData = editorData
     }
 
     /// Target level in dB at a single frequency (Hz, > 0).

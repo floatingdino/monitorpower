@@ -73,9 +73,19 @@ public enum ProfileIO {
 
     /// Writes `profile` in `format` to `url`. Filter formats get the tone trims (T35) as extra shelves with the
     /// preamp recomputed by MPFit's headroom helper (`ToneTrimming.effective`); the native format keeps them as trims.
+    /// Returns warnings about what the format cannot hold (T43: REW text has no channel delay or polarity).
+    @discardableResult
     public static func export(_ profile: Profile, as format: ExportFormat, to url: URL,
-                              sampleRate: Double = 48_000, firLength: Int = 32_768) throws {
+                              sampleRate: Double = 48_000, firLength: Int = 32_768) throws -> [String] {
         let profile = format == .native ? profile : ToneTrimming.effective(profile)
+        var warnings: [String] = []
+        if format == .rew {
+            if let w = REWFilterCodec.alignmentWarning(for: profile) { warnings.append(w) }
+            let folded = profile.alignmentLevelsFolded
+            if folded.eq(for: .left) != folded.eq(for: .right) {
+                warnings.append("REW filter text holds one channel; exported the left channel only.")
+            }
+        }
         switch format {
         case .equalizerAPO:
             try Data(EqualizerAPOCodec.export(profile, includeHeader: true).utf8).write(to: url, options: .atomic)
@@ -89,5 +99,6 @@ public enum ProfileIO {
             try FIRExport.writeImpulseWAV(for: profile, sampleRate: sampleRate, length: firLength, to: url,
                                           fadeOutLength: firLength / 16)
         }
+        return warnings
     }
 }

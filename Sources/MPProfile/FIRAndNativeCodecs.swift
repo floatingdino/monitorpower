@@ -58,17 +58,34 @@ public enum FIRExport {
 
     /// Writes a profile's per-channel impulse responses as a stereo WAV (or mono when the profile
     /// is stereo-linked and `forceStereo` is false).
+    ///
+    /// Channel alignment (T43) is part of the impulse: levels in the gain, polarity as a sign, delay as leading zeros
+    /// (rounded to whole samples at `sampleRate`, like the engine; the tail is truncated by the same amount). A
+    /// profile whose channels differ in alignment is written as stereo.
     public static func writeImpulseWAV(for profile: Profile, sampleRate: Double, length: Int, to url: URL,
                                        fadeOutLength: Int = 0, forceStereo: Bool = false,
                                        format: WAV.SampleFormat = .float32) throws {
-        let profile = profile.trimsAppliedForExport   // T35: trims included in the impulse
-        let l = try impulseResponse(of: profile.eq(for: .left), sampleRate: sampleRate, length: length, fadeOutLength: fadeOutLength)
-        if profile.isStereoLinked && !forceStereo {
+        let profile = profile.trimsAppliedForExport.alignmentLevelsFolded   // T35: trims; T43: levels
+        func ir(_ ch: AudioChannel) throws -> [Float] {
+            let raw = try impulseResponse(of: profile.eq(for: ch), sampleRate: sampleRate, length: length, fadeOutLength: fadeOutLength)
+            return aligned(raw, trim: profile.alignment[ch], sampleRate: sampleRate)
+        }
+        let l = try ir(.left)
+        if profile.isStereoLinked && profile.alignment.left == profile.alignment.right && !forceStereo {
             try writeWAV(taps: l, sampleRate: sampleRate, to: url, format: format)
         } else {
-            let r = try impulseResponse(of: profile.eq(for: .right), sampleRate: sampleRate, length: length, fadeOutLength: fadeOutLength)
-            try writeWAV(left: l, right: r, sampleRate: sampleRate, to: url, format: format)
+            try writeWAV(left: l, right: try ir(.right), sampleRate: sampleRate, to: url, format: format)
         }
+    }
+
+    /// `taps` delayed by the trim's delay (whole samples, same length) and sign-flipped when inverted. The level is
+    /// not applied here (callers fold it into the preamp first).
+    static func aligned(_ taps: [Float], trim: ChannelTrim, sampleRate: Double) -> [Float] {
+        let d = min(taps.count, max(0, Int((trim.delayMS / 1000 * sampleRate).rounded())))
+        var out = taps
+        if d > 0 { out = [Float](repeating: 0, count: d) + taps.prefix(taps.count - d) }
+        if trim.inverted { out = out.map { -$0 } }
+        return out
     }
 }
 
@@ -134,7 +151,7 @@ public enum ProfileFormat: String, CaseIterable, Sendable {
         case .camillaDSP: return try CamillaDSPCodec.parse(text, options: options)
         case .native:
             let p = try NativeProfileCodec.parse(Data(text.utf8))
-            return ImportedEQ(eq: p.stereoEQ, metadata: ["name": p.name])
+            return ImportedEQ(eq: p.stereoEQ, metadata: ["name": p.name], alignment: p.alignment)
         }
     }
 }

@@ -10,7 +10,9 @@ import MPCore
 ///   centre "middle of the slope" frequency — identical to `PEQFilter`; the alternative `slope` in
 ///   dB/oct is S·12 and is converted to Q on import);
 /// - passes → `Lowpass`/`Highpass` with `q`;
-/// - preamp → a `Gain` filter (`scale: dB`) placed first in the pipeline step.
+/// - preamp → a `Gain` filter (`scale: dB`) placed first in the pipeline step;
+/// - channel alignment (T43) → the level folded into that `Gain`, polarity as its `inverted: true`, delay as a `Delay`
+///   filter (`unit: ms`, `subsample: false`) after it. Channels with different alignment get their own steps.
 ///
 /// Export emits one `Filter` step with `channels: [0, 1]` for a linked profile, or one step per
 /// channel (`[0]`, `[1]`) otherwise. Disabled filters are defined and placed in an extra step with
@@ -18,8 +20,9 @@ import MPCore
 ///
 /// Import (optional in the spec, provided for round-trips and REW/CamillaGUI exports) reads a
 /// YAML subset (see `MiniYAML`): filters referenced from `Filter` pipeline steps whose `channels`
-/// include 0 and/or 1 (missing/null = all). Unsupported filter types (Conv, Delay, BiquadCombo,
-/// Free, Notch, …), mixers and processors are skipped with warnings. Without a pipeline, every
+/// include 0 and/or 1 (missing/null = all). `Delay` (`unit` ms, samples or mm; mm at 343 m/s) adds to the channels'
+/// delay and an inverted (or negative linear) `Gain` inverts their polarity (`ImportedEQ.alignment`). Unsupported
+/// filter types (Conv, BiquadCombo, Free, Notch, …), mixers and processors are skipped with warnings. Without a pipeline, every
 /// supported filter is applied to both channels in definition order (REW's filters-only export).
 public enum CamillaDSPCodec {
     /// Optional `devices` section for a complete, runnable config.
@@ -43,8 +46,9 @@ public enum CamillaDSPCodec {
     /// - Parameters:
     ///   - title/description: optional top-level `title`/`description`.
     ///   - devices: when given, a `devices` section (CoreAudio capture/playback) is written.
+    ///   - alignment: per-channel delay and polarity (T43; levels must already be in the preamps).
     public static func export(_ eq: StereoEQ, title: String? = nil, description: String? = nil,
-                              devices: Devices? = nil) -> String {
+                              devices: Devices? = nil, alignment: ChannelAlignment = .none) -> String {
         var y: [String] = []
         if let title { y.append("title: \(quote(title))") }
         if let description { y.append("description: \(quote(description))") }
@@ -58,15 +62,23 @@ public enum CamillaDSPCodec {
         struct Step { var channels: [Int]; var names: [String]; var bypassed: Bool }
         var steps: [Step] = []
         y.append("filters:")
-        let groups: [(prefix: String, channels: [Int], eq: EQSettings)] = eq.isLinked
-            ? [("mp", [0, 1], eq.left)]
-            : [("mp_l", [0], eq.left), ("mp_r", [1], eq.right)]
+        let groups: [(prefix: String, channels: [Int], eq: EQSettings, trim: ChannelTrim)] =
+            eq.isLinked && alignment.left == alignment.right
+            ? [("mp", [0, 1], eq.left, alignment.left)]
+            : [("mp_l", [0], eq.left, alignment.left), ("mp_r", [1], eq.right, alignment.right)]
         for g in groups {
             var active: [String] = [], disabled: [String] = []
-            if g.eq.preampDB != 0 {
+            if g.eq.preampDB != 0 || g.trim.inverted {
                 let name = "\(g.prefix)_preamp"
                 y += ["  \(name):", "    type: Gain", "    parameters:",
                       "      gain: \(num(g.eq.preampDB))", "      scale: dB"]
+                if g.trim.inverted { y.append("      inverted: true") }
+                active.append(name)
+            }
+            if g.trim.delayMS != 0 {
+                let name = "\(g.prefix)_delay"
+                y += ["  \(name):", "    type: Delay", "    parameters:",
+                      "      delay: \(num(g.trim.delayMS))", "      unit: ms", "      subsample: false"]
                 active.append(name)
             }
             for (i, f) in g.eq.filters.enumerated() {
@@ -97,9 +109,11 @@ public enum CamillaDSPCodec {
 
     /// YAML for a profile (title = profile name).
     /// Tone trims (T35) are written as extra shelves with the recomputed preamp (`Profile.trimsAppliedForExport`).
+    /// Channel alignment (T43): levels folded into the preamp `Gain`s, polarity and delay as described above.
     public static func export(_ profile: Profile, devices: Devices? = nil) -> String {
-        export(profile.trimsAppliedForExport.stereoEQ, title: profile.name, description: "MonitorPower profile \(profile.id.uuidString)",
-               devices: devices)
+        let p = profile.trimsAppliedForExport.alignmentLevelsFolded
+        return export(p.stereoEQ, title: profile.name, description: "MonitorPower profile \(profile.id.uuidString)",
+                      devices: devices, alignment: p.alignment)
     }
 
     /// Parses CamillaDSP YAML. `options.sampleRate` (or `devices.samplerate` when present) is used
@@ -128,11 +142,18 @@ public enum CamillaDSPCodec {
         }
 
         var left = EQSettings(), right = EQSettings()
+        var alignment = ChannelAlignment.none
+        var delayMS: [AudioChannel: Double] = [:]
         func apply(_ name: String, enabled: Bool, to chans: [AudioChannel], line: Int) {
             guard let d = defs[name] else { return }
             for ch in chans {
                 switch d {
-                case .gain(let g): if enabled { if ch == .left { left.preampDB += g } else { right.preampDB += g } }
+                case .gain(let g, let inverted):
+                    if enabled {
+                        if ch == .left { left.preampDB += g } else { right.preampDB += g }
+                        if inverted { alignment[ch].inverted.toggle() }
+                    }
+                case .delay(let ms): if enabled { delayMS[ch, default: 0] += ms }
                 case .peq(var f):
                     f.enabled = f.enabled && enabled
                     if ch == .left { left.filters.append(f) } else { right.filters.append(f) }
@@ -183,8 +204,15 @@ public enum CamillaDSPCodec {
             for name in order { apply(name, enabled: true, to: [.left, .right], line: 0) }
         }
         guard !defs.isEmpty else { throw ProfileCodecError.noEQData }
+        for (ch, ms) in delayMS {
+            if ms > ChannelTrim.delayRange.upperBound {
+                warnings.append(.init(line: nil, message: String(format: "%@ delay %.2f ms is longer than 10 ms; clamped",
+                                                                 ch == .left ? "left" : "right", ms)))
+            }
+            alignment[ch].delayMS = ms
+        }
         let eq = left == right ? StereoEQ(linked: left) : StereoEQ(left: left, right: right)
-        return ImportedEQ(eq: eq, warnings: warnings, metadata: metadata)
+        return ImportedEQ(eq: eq, warnings: warnings, metadata: metadata, alignment: alignment)
     }
 
     private static func decodeFilter(_ e: YAMLEntry, fs: Double, warnings: inout [ImportWarning]) throws -> CamillaDef? {
@@ -206,18 +234,29 @@ public enum CamillaDSPCodec {
         switch type {
         case "Gain":
             var g = try number("gain")!
+            var inverted = params["inverted"]?.string?.lowercased() == "true"
             if (params["scale"]?.string ?? "dB").lowercased() == "linear" {
                 guard g != 0 else { throw ProfileCodecError.invalidValue(line: e.line, field: "\(e.key).gain", value: "0", reason: "linear gain 0 cannot be expressed in dB") }
-                if g < 0 { warnings.append(.init(line: e.line, message: "'\(e.key)': polarity inversion ignored")) }
+                if g < 0 { inverted.toggle() }
                 g = 20 * log10(abs(g))
-            }
-            if params["inverted"]?.string?.lowercased() == "true" {
-                warnings.append(.init(line: e.line, message: "'\(e.key)': polarity inversion ignored"))
             }
             if params["mute"]?.string?.lowercased() == "true" {
                 warnings.append(.init(line: e.line, message: "'\(e.key)': mute ignored"))
             }
-            return .gain(g)
+            return .gain(g, inverted: inverted)
+        case "Delay":
+            let v = try number("delay")!
+            guard v >= 0 else {
+                throw ProfileCodecError.invalidValue(line: e.line, field: "\(e.key).delay", value: String(v), reason: "must be ≥ 0")
+            }
+            switch (params["unit"]?.string ?? "ms").lowercased() {
+            case "ms": return .delay(v)
+            case "samples": return .delay(v / fs * 1000)
+            case "mm": return .delay(v / 1000 / ChannelAlignment.speedOfSound * 1000)
+            case let u:
+                warnings.append(.init(line: e.line, message: "'\(e.key)': delay unit '\(u)' not supported; skipped"))
+                return nil
+            }
         case "Biquad":
             let bt = params["type"]?.string ?? ""
             let freq = try number("freq")!
@@ -285,4 +324,4 @@ public enum CamillaDSPCodec {
 }
 
 /// A decoded CamillaDSP filter definition.
-private enum CamillaDef { case peq(PEQFilter), gain(Double) }
+private enum CamillaDef { case peq(PEQFilter), gain(Double, inverted: Bool), delay(Double) }

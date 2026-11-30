@@ -35,9 +35,27 @@ enum RetargetSupport {
         return s
     }
 
+    /// T48: `settings` with the fit band intersected with a target's correction limit; `settings` itself for no
+    /// limit, nil when the limit leaves nothing of the band.
+    static func limited(_ settings: CalibrationFit.Settings, to limit: TargetCorrectionLimit?) -> CalibrationFit.Settings? {
+        guard let limit else { return settings }
+        guard let band = limit.clamp(settings.config.fmin...settings.config.fmax) else { return nil }
+        var s = settings
+        s.config.fmin = band.lowerBound
+        s.config.fmax = band.upperBound
+        return s
+    }
+
     /// The fitter for `Profile.retargeted(to:refit:using:)`.
     static func refit(_ plan: RefitPlan, _ target: RetargetTarget) throws -> RefitOutput {
-        let s = try settings(for: plan.recipe)
+        try refit(plan, target, limit: nil)
+    }
+
+    /// The fitter with a target's correction limit applied to the recipe's fit band (T48).
+    static func refit(_ plan: RefitPlan, _ target: RetargetTarget, limit: TargetCorrectionLimit?) throws -> RefitOutput {
+        guard let s = limited(try settings(for: plan.recipe), to: limit) else {
+            throw CLIError.failure("The target's correction limit leaves nothing of the profile's fit band", code: "cannot-retarget")
+        }
         let o = try CalibrationFit.run(s, left: plan.left, right: plan.right, target: target.response)
         return RefitOutput(left: EQSettings(preampDB: o.leftPreampDB, filters: o.left.filters),
                            right: EQSettings(preampDB: o.rightPreampDB, filters: o.right.filters),

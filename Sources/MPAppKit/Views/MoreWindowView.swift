@@ -24,6 +24,7 @@ public struct MoreWindowView: View {
             }
             TabView(selection: $tab) {
                 ProfilesTab(manager: manager).tabItem { Text("Profiles") }.tag("profiles")
+                HistoryTab(manager: manager).tabItem { Text("History") }.tag("history")   // T37
                 AssignmentsTab(manager: manager).tabItem { Text("Devices") }.tag("devices")
                 TargetsTab(manager: manager).tabItem { Text("Targets") }.tag("targets")
                 MicCalTab(manager: manager).tabItem { Text("Microphones") }.tag("mics")
@@ -113,7 +114,8 @@ private struct ProfilesTab: View {
                     }
                     ProfileTargetSection(manager: manager)
                     ProfileToneTrimSection(manager: manager)   // T35
-                    if let plot = manager.draftPlot { ResponsePlotView(model: plot).frame(height: 200) }
+                    ProfileChannelAlignmentSection(manager: manager)   // T43
+                    if let plot = manager.draftPlot { ResponsePlotView(model: plot).frame(minHeight: 200) }
                     if let c = manager.draftCorrectionPlot, !d.measurements.isEmpty {
                         ResponsePlotView(model: c, compact: true).frame(height: 110)
                     }
@@ -194,6 +196,27 @@ private struct ProfilesTab: View {
 }
 
 private struct IdentifiedUUID: Identifiable { let id: UUID }
+
+// MARK: - History (T37)
+
+/// Measurement history per output. The model is made on first show and reloaded when the profile store changes
+/// (a new measurement saved, a profile refitted or reassigned).
+private struct HistoryTab: View {
+    @Bindable var manager: ProfileManagerModel
+    @State private var model: MeasurementHistoryModel?
+
+    var body: some View {
+        Group {
+            if let model {
+                HistoryView(model: model)
+            } else {
+                ProgressView().onAppear { model = MeasurementHistoryModel(app: manager.app) }
+            }
+        }
+        .padding(12)
+        .onChange(of: manager.app.storeRevision) { _, _ in model?.reload() }
+    }
+}
 
 // MARK: - Assignments
 
@@ -312,7 +335,8 @@ private struct TargetsTab: View {
                             Text(t.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer()
-                        Text(manager.app.targets.isBuiltIn(id: t.id) ? "Built-in" : "Imported").font(.caption).foregroundStyle(.secondary)
+                        Text(manager.app.targets.isBuiltIn(id: t.id) ? "Built-in" : (manager.app.targets.isEditorTarget(id: t.id) ? "Custom" : "Imported")).font(.caption).foregroundStyle(.secondary)
+                        TargetRowActions(manager: manager, target: t)   // T48: edit / duplicate / rename / export
                         if !manager.app.targets.isBuiltIn(id: t.id) {
                             Button { manager.removeTarget(t.id) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove target").accessibilityLabel("Remove target \(t.displayName)")
                         }
@@ -321,6 +345,7 @@ private struct TargetsTab: View {
             }
             HStack {
                 Button("Import target…") { if let u = FilePanels.open() { manager.importTarget(from: u) } }
+                TargetEditorButton(app: manager.app, title: "New custom target…", targetID: nil)   // T48
                 Text("CSV, REW text export or AutoEq CSV (frequency, dB).").font(.caption).foregroundStyle(.secondary)
             }
         }

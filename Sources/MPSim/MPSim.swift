@@ -10,5 +10,6 @@ import MPMeasure
 //     .trueResponse(on:sampleRate:components:…)  analytic ground truth
 //     .atPosition(_:)                            perturbed mic positions for spatial averaging
 //   SimScenario.all       named scenario library
+//   MovingMicSimulation   a mic moving between positions (T38) + its exact spatial average
 //
 // MPSim never touches audio devices.

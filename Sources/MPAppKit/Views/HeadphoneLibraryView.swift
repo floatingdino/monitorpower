@@ -79,7 +79,7 @@ public struct HeadphoneLibraryView: View {
                         }
                     }
                     if library.fetching { ProgressView("Downloading…") }
-                    if let plot = library.previewPlot { ResponsePlotView(model: plot).frame(height: 240) }
+                    if let plot = library.previewPlot { ResponsePlotView(model: plot).frame(minHeight: 240) }
                     if let a = library.attributionText {
                         GroupBox("Source") { Text(a).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     }

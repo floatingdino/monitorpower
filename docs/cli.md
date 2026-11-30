@@ -76,7 +76,7 @@ The macOS Microphone permission for `measure` belongs to the terminal app you ru
 
 ```
 mpcal devices                      List audio devices
-mpcal targets list|show|import     Target curves
+mpcal targets list|show|import|export  Target curves
 mpcal measure                      Play a sweep, record, analyse, save   (AUDIBLE on physical outputs)
 mpcal analyze                      Analyse a saved sweep recording (offline)
 mpcal average                      Spatially average measurements
@@ -85,6 +85,7 @@ mpcal verify                       Check a measurement (optionally with a profil
 mpcal miccal derive|measure        Derive a cal file for an uncalibrated mic from a reference   (measure: AUDIBLE on physical outputs)
 mpcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|bypass|resolve|default
 mpcal profile autoeq search|import
+mpcal history list|show|compare|delete|add   Measurement history per output, drift check
 ```
 
 There is no `simulate` command (BACKLOG's T11 row notes it was dropped).
@@ -142,6 +143,20 @@ mpcal targets import [--json] [--store <dir>] <file> [--id <id>] [--name <name>]
 | `--name` | Display name (default: file name). |
 | `--category` | `room`, `headphone-over-ear`, `headphone-in-ear`, `cinema`, `custom` (default `custom`). |
 
+#### targets export
+
+Write a target as CSV (`frequency,dB` at 1/12 octave, readable by `targets import` and other programs). Custom targets
+made in the app's target editor (`user.<id>`) also keep their nodes and correction limit in `# mp-node:` /
+`# mp-limit:` comment lines, which `targets import` and the app restore.
+
+```
+mpcal targets export [--json] [--store <dir>] <id> [--output <file>]
+```
+
+Custom targets are used by id like any other (`--target user.1a2b3c4d`). A custom target's correction limit narrows
+the fit band of `fit` and `profile retarget` (intersected with `--fmin`/`--fmax` and the usable range; it never widens
+it); `targets list` marks such targets `custom` and lists `correctionLimit` in JSON.
+
 ### measure
 
 Play a log sweep, record it, analyse it, apply the mic calibration and save the measurement. **Audible on physical
@@ -174,6 +189,13 @@ mpcal measure [<options>] --output <output> --out-channel <n[,n…]> ... --input
 | `--label <text>` | — | Free-form label stored in the measurement. |
 | `--allow-physical-output` | off | Allow a physical (non-virtual) output. Sound will come out of it. |
 | `--dry-run` | off | Resolve devices and print the plan; don't play or record. |
+| `--method sweep\|moving-mic` | sweep | T38. `moving-mic`: one continuous capture of silence (`--pre-roll`) then periodic pink noise (`--capture` s, peak = `--level`, 20 Hz–22 kHz, 32768-sample period at 48 kHz) while you move the mic slowly around the listening area. Same safety rules, announcement and `--dry-run` as a sweep; the sweep shape options are ignored and `--compensate-preamp` is refused. The response is the averaged recorded spectrum ÷ the played spectrum (÷ the loopback channel when `--loopback-channel` is given), 1/12-octave band averages on a 48-point/octave grid. **Magnitude only**: no latency, delay, phase or IR in the document. The JSON adds `method: "moving-mic"` and `movingMic` (noise, pre-roll, capture, `reference`, frames); the quality section uses the averaged-spectrum SNR (unreliable below 10 dB, marginal below 20 dB; no `recommendation`, since a longer capture doesn't raise an RTA's SNR). The file feeds `fit`/`verify` like any measurement. |
+| `--capture <s>` | 25 | Moving-mic noise length, 5–60 s (20–30 recommended). |
+| `--pre-roll <s>` | 1.5 | Moving-mic background-noise recording before the noise starts, 0.5–10 s. |
+
+```
+mpcal measure --method moving-mic --output Wing --out-channel 0 --input Wing --in-channel 0 --level -40 --dry-run
+```
 
 Loopback on a rig where the cable hangs off a different output than the speaker (as on this Mac's Scarlett: cable on
 output 1, right monitor on output 2): drive both, `--out-channel 0,1 --loopback-channel 0`. The cable output carries
@@ -554,6 +576,24 @@ mpcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--
 | `--assign-device` | — | Also assign the profile to this output (name or UID of a present device). |
 | `--data-source` | — | Data-source qualifier for `--assign-device`, e.g. `"Headphones"`. |
 | `--refit-target <target>` | — | "Refit to my target": fit `PEQFitter`'s headphone preset to AutoEq's raw measurement curve (from the result CSV) against this MonitorPower target (id or file) instead of using AutoEq's own filters. The attribution and raw snapshot are kept; the notes say it was refitted. Resolved before any download; fails (exit 1) when AutoEq has no CSV for the result. JSON adds `refit` (target, filter count, preamp, band, error before/after). |
+
+### history
+
+Measurement history per output (T37), stored in `<store>/History/` next to the profiles. `fit --save-profile` (and the
+app's wizard) adds the saved measurement automatically: output (device UID/name, data source, channel pair for a
+non-default pair), date, mic calibration, positions, quality, sweep settings, the profile it produced and the
+mic-corrected response(s) as small log-grid curves. Measured profiles saved before the history existed are added on
+first use (read only; profiles are never rewritten). At most 50 entries per output: saving one more removes that
+output's oldest. Entries are referenced by id, a unique id prefix, or `latest`.
+
+| Command | What it does |
+|---|---|
+| `history list [--device …\|--match-uid …\|--match-name … [--data-source …] [--pair l,r]]` | Entries per output, newest first (default subcommand). JSON: `outputs[]` with `output`, `outputKey`, `entries[]` (summaries without curves), `drift`/`driftNote` (latest entry vs the profile assigned to that output), plus `migrated` and `issues`. |
+| `history show <entry>` | One entry; JSON `entry` includes the curves. |
+| `history compare <A> <B> [--band lo:hi]` | How B differs from A: per channel max/RMS difference and the level offset removed (1/3-octave, level-aligned 200 Hz–2 kHz). JSON: `report`, `summary`, `exceedsThreshold` (> 3 dB). |
+| `history compare <A> --profile <p>` | Drift check: A against the measurement the profile was fitted to, inside its corrected band; prints "… consider refitting" over 3 dB, else "no drift". |
+| `history delete <entry> [--permanent]` | To the Trash by default. `latest` is refused (name the entry). |
+| `history add <file> [<right file>] [--label …] [output options]` | Adds measurement file(s) (one, or left then right) to the history; the output comes from the files' capture info unless given. |
 
 ---
 

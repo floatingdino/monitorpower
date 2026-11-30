@@ -382,7 +382,7 @@ private struct MicCalResultStep: View {
                     .foregroundStyle(model.result == nil ? Color.red : (model.result!.warnings.isEmpty ? Color.green : Color.orange))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let plot = model.resultPlot { ResponsePlotView(model: plot).frame(height: 260) }
+            if let plot = model.resultPlot { ResponsePlotView(model: plot).frame(minHeight: 260) }
             if let r = model.result {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                     ForEach(model.resultFacts, id: \.label) { f in

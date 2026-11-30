@@ -46,7 +46,13 @@ public struct EQChannelPointer {
 ///   the current sample, so the output can never exceed the threshold), exponential release. Below the
 ///   threshold the gain is exactly 1, i.e. bit-transparent. Non-finite samples are zeroed and the filter
 ///   state is reset (counted in ``Statistics/nonFiniteResets``).
-/// * **Latency.** Zero added frames (IIR, no look-ahead).
+/// * **Per-channel alignment (T43).** Each program also carries a per-channel delay (whole samples, read from a
+///   preallocated input history ring sized for ``Configuration/maxDelaySeconds`` at
+///   ``Configuration/maxDelaySampleRate``), a level gain and a polarity sign folded into the preamp. Alignment changes
+///   are program swaps, so they crossfade like any EQ change. In level-matched bypass the dry path keeps the delay and
+///   polarity and gets the level trim inside its matched gain (A/B compares tone, not an image shift); bit-transparent
+///   bypass outputs the raw input. A neutral alignment is an exact no-op.
+/// * **Latency.** The largest channel delay of the current program (0 without alignment: IIR, no look-ahead).
 ///
 /// Threading: control methods may be called from any thread (serialised internally). `process` must be
 /// called from one thread at a time (the audio thread).
@@ -68,16 +74,25 @@ public final class EQRenderer: @unchecked Sendable {
         public var limiter: LimiterSettings
         /// Initial bypass mode (change later with ``setBypassMode(_:)``).
         public var bypassMode: BypassMode
+        /// Longest per-channel delay (T43), seconds. With ``maxDelaySampleRate`` it sizes the preallocated delay
+        /// line; longer requested delays are clamped.
+        public var maxDelaySeconds: Double
+        /// Highest sample rate at which ``maxDelaySeconds`` is still available (above it the delay is clamped to the
+        /// line's length).
+        public var maxDelaySampleRate: Double
 
         public init(maxChannels: Int = 8, maxSections: Int = 32, maxFramesPerSlice: Int = 1024,
                     transitionSeconds: Double = 0.02, limiter: LimiterSettings = LimiterSettings(),
-                    bypassMode: BypassMode = .levelMatched) {
+                    bypassMode: BypassMode = .levelMatched, maxDelaySeconds: Double = 0.010,
+                    maxDelaySampleRate: Double = 384_000) {
             self.maxChannels = maxChannels
             self.maxSections = maxSections
             self.maxFramesPerSlice = maxFramesPerSlice
             self.transitionSeconds = transitionSeconds
             self.limiter = limiter
             self.bypassMode = bypassMode
+            self.maxDelaySeconds = maxDelaySeconds
+            self.maxDelaySampleRate = maxDelaySampleRate
         }
     }
 
@@ -144,8 +159,9 @@ public final class EQRenderer: @unchecked Sendable {
     struct Slot {
         var coeffs: UnsafeMutablePointer<Double>   // [channel][section][b0 b1 b2 a1 a2]
         var sections: UnsafeMutablePointer<Int>    // [channel]
-        var gain: UnsafeMutablePointer<Float>      // [channel] linear preamp
-        var bypassGain: UnsafeMutablePointer<Float> // [channel] linear level-matched bypass gain (≤ 1)
+        var gain: UnsafeMutablePointer<Float>      // [channel] linear preamp × level trim × polarity sign
+        var bypassGain: UnsafeMutablePointer<Float> // [channel] signed linear level-matched bypass gain (|g| ≤ 1)
+        var delay: UnsafeMutablePointer<Int>       // [channel] delay in samples (T43)
         var state: UnsafeMutablePointer<Double>    // [channel][section][z1 z2]
         var programChannels: Int                   // channel c uses program min(c, programChannels-1)
         var fadeFrames: Int                        // program crossfade (0 = immediate)
@@ -178,6 +194,7 @@ public final class EQRenderer: @unchecked Sendable {
         var limitedFrames: Int = 0
         var minGain: Float = 1
         var nonFinite: Int = 0
+        var writePos: Int = 0          // delay-line write index (masked)
     }
 
     static let slotCount = 4
@@ -197,6 +214,15 @@ public final class EQRenderer: @unchecked Sendable {
     private let old: UnsafeMutablePointer<Float>
     private let work: UnsafeMutablePointer<Double> // [frame]
     private let dryGain: UnsafeMutablePointer<Float> // [channel] current (ramping) bypass gain, audio thread only
+    // T43 delay line: input history per channel (power-of-two ring), delayed-read scratch, dry-alignment ramp.
+    private let ring: UnsafeMutablePointer<Float>    // [channel][ringLen]
+    private let ringLen: Int
+    private let ringMask: Int
+    /// Longest delay (samples) the ring holds.
+    private let maxDelaySamples: Int
+    private let delA: UnsafeMutablePointer<Float>    // [channel][frame] current program's delayed input / aligned dry
+    private let delB: UnsafeMutablePointer<Float>    // [channel][frame] previous program's delayed input
+    private let alignMix: UnsafeMutablePointer<Float> // [channel] 0 = raw dry, 1 = aligned dry (audio thread only)
 
     // Control-side state (guarded by `control`; never touched by the audio thread).
     private let control = NSLock()
@@ -206,6 +232,8 @@ public final class EQRenderer: @unchecked Sendable {
     private var bypassed = false
     private var mode: BypassMode
     private var levelDB: [Double] = [0]
+    private var alignmentSetting: ChannelAlignment = .none
+    private var delaySamples: [Int] = [0]
 
     // MARK: Init
 
@@ -233,7 +261,9 @@ public final class EQRenderer: @unchecked Sendable {
             bg.initialize(repeating: 1, count: maxCh)
             let st = UnsafeMutablePointer<Double>.allocate(capacity: maxCh * maxSec * 2)
             st.initialize(repeating: 0, count: maxCh * maxSec * 2)
-            (slots + i).initialize(to: Slot(coeffs: c, sections: s, gain: g, bypassGain: bg, state: st, programChannels: 1,
+            let dl = UnsafeMutablePointer<Int>.allocate(capacity: maxCh)
+            dl.initialize(repeating: 0, count: maxCh)
+            (slots + i).initialize(to: Slot(coeffs: c, sections: s, gain: g, bypassGain: bg, delay: dl, state: st, programChannels: 1,
                                             fadeFrames: 0, rampFrames: 0, limiterEnabled: false, threshold: 1, releaseCoef: 0,
                                             resetOnAccept: false))
         }
@@ -248,14 +278,26 @@ public final class EQRenderer: @unchecked Sendable {
         wet = .allocate(capacity: maxCh * maxFrames); wet.initialize(repeating: 0, count: maxCh * maxFrames)
         old = .allocate(capacity: maxCh * maxFrames); old.initialize(repeating: 0, count: maxCh * maxFrames)
         work = .allocate(capacity: maxFrames); work.initialize(repeating: 0, count: maxFrames)
+        let wantDelay = configuration.maxDelaySeconds * configuration.maxDelaySampleRate
+        maxDelaySamples = wantDelay.isFinite && wantDelay > 0 ? Int(wantDelay.rounded(.up)) : 0
+        var len = 1
+        while len < maxDelaySamples + maxFrames { len <<= 1 }
+        ringLen = len
+        ringMask = len - 1
+        ring = .allocate(capacity: maxCh * len); ring.initialize(repeating: 0, count: maxCh * len)
+        delA = .allocate(capacity: maxCh * maxFrames); delA.initialize(repeating: 0, count: maxCh * maxFrames)
+        delB = .allocate(capacity: maxCh * maxFrames); delB.initialize(repeating: 0, count: maxCh * maxFrames)
+        alignMix = .allocate(capacity: maxCh)
+        alignMix.initialize(repeating: configuration.bypassMode == .levelMatched ? 1 : 0, count: maxCh)
         // Slot 0 = flat program, active from the start.
-        write(program: Self.compile(channelEQ: [], sampleRate: rate), into: 0, reset: true)
+        write(program: Self.compile(channelEQ: [], alignment: .none, sampleRate: rate, maxDelay: maxDelaySamples), into: 0, reset: true)
     }
 
     deinit {
         for i in 0..<Self.slotCount {
             let s = slots[i]
             s.coeffs.deallocate(); s.sections.deallocate(); s.gain.deallocate(); s.bypassGain.deallocate(); s.state.deallocate()
+            s.delay.deallocate()
         }
         slots.deallocate()
         lock.deallocate()
@@ -263,6 +305,7 @@ public final class EQRenderer: @unchecked Sendable {
         rt.deallocate()
         dryGain.deallocate()
         dry.deallocate(); wet.deallocate(); old.deallocate(); work.deallocate()
+        ring.deallocate(); delA.deallocate(); delB.deallocate(); alignMix.deallocate()
     }
 
     // MARK: Control API (any thread, not realtime)
@@ -275,29 +318,48 @@ public final class EQRenderer: @unchecked Sendable {
     public var activeProfileID: UUID? { control.withLock { profile } }
     /// Per-channel EQ currently requested (empty = flat).
     public var channelSettings: [EQSettings] { control.withLock { channelEQ } }
-    /// Added latency of this stage in frames. Always 0 (IIR filters, no look-ahead limiter).
-    public var latencyFrames: Int { 0 }
+    /// Added latency of this stage in frames: the largest per-channel delay of the requested program (T43), 0 without
+    /// alignment (IIR filters, no look-ahead limiter).
+    public var latencyFrames: Int { control.withLock { delaySamples.max() ?? 0 } }
+    /// Per-channel alignment currently requested (T43).
+    public var alignment: ChannelAlignment { control.withLock { alignmentSetting } }
+    /// Per-channel delay in samples at the current rate (channel `c` uses entry `min(c, count - 1)`).
+    public var channelDelaySamples: [Int] { control.withLock { delaySamples } }
+    /// Longest delay the preallocated delay line holds, samples.
+    public var delayCapacitySamples: Int { maxDelaySamples }
 
     /// Apply a stereo EQ (left → channel 0, right → channel 1 and any further channels). `nil` = flat.
-    /// - Parameter immediate: switch without crossfade (state is still warm-started). Use for offline work.
-    public func setEQ(_ eq: StereoEQ?, profileID: UUID? = nil, immediate: Bool = false) throws {
+    /// - Parameters:
+    ///   - alignment: per-channel level, delay and polarity (T43; left → channel 0, right → channel 1 and beyond).
+    ///   - immediate: switch without crossfade (state is still warm-started). Use for offline work.
+    public func setEQ(_ eq: StereoEQ?, alignment: ChannelAlignment = .none, profileID: UUID? = nil,
+                      immediate: Bool = false) throws {
         let channels: [EQSettings]
         if let eq { channels = eq.isLinked ? [eq.left] : [eq.left, eq.right] } else { channels = [] }
-        try setEQ(channels: channels, profileID: profileID, immediate: immediate)
+        try setEQ(channels: channels, alignment: alignment, profileID: profileID, immediate: immediate)
     }
 
-    /// Apply a profile's effective EQ (`Profile.stereoEQ`, honouring per-channel overrides). `nil` = flat.
+    /// Apply a profile's effective EQ (`Profile.stereoEQ`, honouring per-channel overrides) and its alignment
+    /// (`Profile.alignment`, T43). `nil` = flat.
     public func setProfile(_ profile: Profile?, immediate: Bool = false) throws {
-        try setEQ(profile?.stereoEQ, profileID: profile?.id, immediate: immediate)
+        try setEQ(profile?.stereoEQ, alignment: profile?.alignment ?? .none, profileID: profile?.id, immediate: immediate)
     }
 
-    /// Apply per-channel EQs: channel `c` uses `channels[min(c, count - 1)]`; empty = flat.
-    public func setEQ(channels: [EQSettings], profileID: UUID? = nil, immediate: Bool = false) throws {
+    /// Apply per-channel EQs: channel `c` uses `channels[min(c, count - 1)]`; empty = flat. `alignment` (T43): left
+    /// applies to channel 0, right to channel 1 and any further channels.
+    public func setEQ(channels: [EQSettings], alignment: ChannelAlignment = .none, profileID: UUID? = nil,
+                      immediate: Bool = false) throws {
         try Self.validate(channels, maxSections: maxSec)
         control.lock(); defer { control.unlock() }
         channelEQ = channels
+        alignmentSetting = alignment
         profile = profileID
-        post(Self.compile(channelEQ: channels, sampleRate: rate), reset: false, immediate: immediate)
+        post(compileLocked(), reset: false, immediate: immediate)
+    }
+
+    /// Caller holds `control`.
+    private func compileLocked() -> Program {
+        Self.compile(channelEQ: channelEQ, alignment: alignmentSetting, sampleRate: rate, maxDelay: maxDelaySamples)
     }
 
     /// Rebuild every coefficient for a new sample rate. The new program is installed with cleared filter
@@ -306,7 +368,7 @@ public final class EQRenderer: @unchecked Sendable {
         guard newRate > 0, newRate.isFinite else { throw ConfigurationError.invalidSampleRate(newRate) }
         control.lock(); defer { control.unlock() }
         rate = newRate
-        post(Self.compile(channelEQ: channelEQ, sampleRate: rate), reset: true, immediate: true)
+        post(compileLocked(), reset: true, immediate: true)
     }
 
     /// Ramp to (or away from) bypass (level-matched or bit-transparent, see ``bypassMode``).
@@ -358,7 +420,7 @@ public final class EQRenderer: @unchecked Sendable {
     /// Clear all filter state and the limiter envelope on the next slice (e.g. after a stream restart).
     public func reset() {
         control.lock(); defer { control.unlock() }
-        post(Self.compile(channelEQ: channelEQ, sampleRate: rate), reset: true, immediate: true)
+        post(compileLocked(), reset: true, immediate: true)
     }
 
     /// Snapshot of the audio-thread counters.
@@ -378,23 +440,27 @@ public final class EQRenderer: @unchecked Sendable {
         rt.pointee.limitedFrames = 0
     }
 
-    /// Analytic response the renderer is expected to apply to `channel` (excluding the limiter).
+    /// Analytic response the renderer is expected to apply to `channel` (excluding the limiter). The magnitude
+    /// includes the alignment's applied level (T43); the phase excludes its delay and polarity.
     public func expectedResponse(on frequencies: [Double], channel: Int = 0) -> FrequencyResponse {
-        let (eqs, r) = control.withLock { (channelEQ, rate) }
+        let (eqs, r, a) = control.withLock { (channelEQ, rate, alignmentSetting) }
+        let lv = a.appliedLevelDB(channel == 0 ? .left : .right)
         guard !eqs.isEmpty else {
-            return FrequencyResponse(frequencies: frequencies, magnitudeDB: frequencies.map { _ in 0 },
+            return FrequencyResponse(frequencies: frequencies, magnitudeDB: frequencies.map { _ in lv },
                                      phaseDeg: frequencies.map { _ in 0 })
         }
         let e = eqs[min(channel, eqs.count - 1)]
-        return FilterCascade.response(filters: e.filters, preampDB: e.preampDB, frequencies: frequencies, sampleRate: r)
+        return FilterCascade.response(filters: e.filters, preampDB: e.preampDB + lv, frequencies: frequencies, sampleRate: r)
     }
 
     // MARK: Program compilation (control side)
 
     struct Program {
         var sections: [[Biquad]]
-        var gains: [Float]
-        var levelDB: [Double]
+        var gains: [Float]          // preamp × applied level × polarity sign
+        var levelDB: [Double]       // level-matched bypass gain, dB (≤ 0), level trim included
+        var signs: [Float]          // polarity (±1)
+        var delays: [Int]           // samples
     }
 
     static func validate(_ channels: [EQSettings], maxSections: Int) throws {
@@ -412,16 +478,40 @@ public final class EQRenderer: @unchecked Sendable {
         }
     }
 
-    static func compile(channelEQ: [EQSettings], sampleRate: Double) -> Program {
-        if channelEQ.isEmpty { return Program(sections: [[]], gains: [1], levelDB: [0]) }
-        return Program(sections: channelEQ.map { e in e.filters.filter(\.enabled).map { Biquad(filter: $0, sampleRate: sampleRate) } },
-                       gains: channelEQ.map { Float(pow(10, $0.preampDB / 20)) },
-                       levelDB: channelEQ.map { levelMatchDB($0, sampleRate: sampleRate) })
+    /// Delay of `ms` in whole samples at `sampleRate` (rounded to the nearest sample), clamped to `[0, maxDelay]`.
+    public static func delaySamples(ms: Double, sampleRate: Double, maxDelay: Int) -> Int {
+        let v = (ms / 1000 * sampleRate).rounded()
+        guard v.isFinite, v > 0 else { return 0 }
+        return min(maxDelay, Int(v))
+    }
+
+    static func compile(channelEQ: [EQSettings], alignment: ChannelAlignment, sampleRate: Double, maxDelay: Int) -> Program {
+        if channelEQ.isEmpty && alignment.isNeutral {
+            return Program(sections: [[]], gains: [1], levelDB: [0], signs: [1], delays: [0])
+        }
+        // A non-neutral alignment needs one program channel per side even for a linked (or flat) EQ.
+        var eqs = channelEQ.isEmpty ? [EQSettings()] : channelEQ
+        if !alignment.isNeutral && alignment.left != alignment.right && eqs.count == 1 { eqs.append(eqs[0]) }
+        var sections: [[Biquad]] = [], gains: [Float] = [], levels: [Double] = [], signs: [Float] = [], delays: [Int] = []
+        for (c, e) in eqs.enumerated() {
+            let t = alignment[c == 0 ? .left : .right]
+            let lv = alignment.appliedLevelDB(c == 0 ? .left : .right)
+            // Exactly the pre-T43 arithmetic when the level is 0.
+            let pre = lv == 0 ? e.preampDB : e.preampDB + lv
+            let sign: Float = t.inverted ? -1 : 1
+            sections.append(e.filters.filter(\.enabled).map { Biquad(filter: $0, sampleRate: sampleRate) })
+            gains.append(Float(pow(10, pre / 20)) * sign)
+            levels.append(levelMatchDB(EQSettings(preampDB: pre, filters: e.filters), sampleRate: sampleRate))
+            signs.append(sign)
+            delays.append(delaySamples(ms: t.delayMS, sampleRate: sampleRate, maxDelay: maxDelay))
+        }
+        return Program(sections: sections, gains: gains, levelDB: levels, signs: signs, delays: delays)
     }
 
     /// Caller holds `control`.
     private func post(_ program: Program, reset: Bool, immediate: Bool) {
         levelDB = program.levelDB
+        delaySamples = program.delays
         os_unfair_lock_lock(lock)
         let m = mailbox.pointee
         var free = -1
@@ -444,7 +534,8 @@ public final class EQRenderer: @unchecked Sendable {
             s.pointee.sections[c] = secs.count
             s.pointee.gain[c] = program.gains[c]
             let lv = program.levelDB[c]
-            s.pointee.bypassGain[c] = lv == 0 ? 1 : Float(pow(10, lv / 20))
+            s.pointee.bypassGain[c] = (lv == 0 ? 1 : Float(pow(10, lv / 20))) * program.signs[c]
+            s.pointee.delay[c] = program.delays[c]
             let base = s.pointee.coeffs + c * maxSec * 5
             for (k, b) in secs.enumerated() {
                 let p = base + k * 5
@@ -497,7 +588,9 @@ public final class EQRenderer: @unchecked Sendable {
                 r.pointee.bypassMix = r.pointee.bypassTarget
                 for c in 0..<maxCh {
                     dryGain[c] = r.pointee.matched ? next.pointee.bypassGain[min(c, next.pointee.programChannels - 1)] : 1
+                    alignMix[c] = r.pointee.matched ? 1 : 0
                 }
+                ring.update(repeating: 0, count: maxCh * ringLen)
                 r.pointee.previous = -1
             } else {
                 // Warm start: carry each channel's section state over where the section exists in both programs.
@@ -556,8 +649,12 @@ public final class EQRenderer: @unchecked Sendable {
         let cur = slots[r.pointee.current]
         let fading = r.pointee.previous >= 0
         let prev = slots[fading ? r.pointee.previous : r.pointee.current]
+        let step: Float = cur.rampFrames > 0 ? 1 / Float(cur.rampFrames) : 1
+        let matched = r.pointee.matched
+        let wp = r.pointee.writePos
+        let mask = ringMask
 
-        // 1. Gather dry input (channel map), run cascades.
+        // 1. Gather dry input (channel map) into the delay line, read each program's delayed input (T43), run cascades.
         for c in 0..<chans {
             let d = dry + c * maxFrames
             if chans == 1 && inCount >= 2 {
@@ -567,23 +664,65 @@ public final class EQRenderer: @unchecked Sendable {
                 let src = inputs[min(c, inCount - 1)]
                 for i in 0..<n { d[i] = src.base[(offset + i) * src.stride] }
             }
+            let rb = ring + c * ringLen
+            for i in 0..<n { rb[(wp + i) & mask] = d[i] }
             let pc = min(c, cur.programChannels - 1)
+            let dc = cur.delay[pc]
+            var xc = d   // current program's input (raw when its delay is 0)
+            if dc > 0 {
+                xc = delA + c * maxFrames
+                for i in 0..<n { xc[i] = rb[(wp + i - dc) & mask] }
+            }
             let w = wet + c * maxFrames
             Self.cascade(cur.coeffs + pc * maxSec * 5, cur.sections[pc], cur.state + c * maxSec * 2, cur.gain[pc],
-                         d, w, work, n)
+                         xc, w, work, n)
+            var aligned = xc   // dry signal with the delay applied (crossfaded below while the delay changes)
             if fading {
                 let pp = min(c, prev.programChannels - 1)
+                let dp = prev.delay[pp]
+                var xp = xc
+                if dp != dc {
+                    if dp == 0 { xp = d } else {
+                        xp = delB + c * maxFrames
+                        for i in 0..<n { xp[i] = rb[(wp + i - dp) & mask] }
+                    }
+                }
                 let o = old + c * maxFrames
                 Self.cascade(prev.coeffs + pp * maxSec * 5, prev.sections[pp], prev.state + c * maxSec * 2, prev.gain[pp],
-                             d, o, work, n)
+                             xp, o, work, n)
                 let len = Float(max(1, r.pointee.fadeLen))
                 let pos = r.pointee.fadePos
                 for i in 0..<n {
                     let t = min(1, Float(pos + i + 1) / len)
                     w[i] = o[i] + (w[i] - o[i]) * t
                 }
+                if dp != dc {
+                    let a = delA + c * maxFrames   // xc is delA or d; element-wise in place is safe
+                    for i in 0..<n {
+                        let t = min(1, Float(pos + i + 1) / len)
+                        a[i] = xp[i] + (xc[i] - xp[i]) * t
+                    }
+                    aligned = a
+                }
+            }
+            // Dry path: aligned (delayed) in level-matched mode, raw in bit-transparent mode; ramped on a mode switch.
+            let at: Float = matched ? 1 : 0
+            if aligned == d {
+                alignMix[c] = at
+            } else {
+                var m = alignMix[c]
+                if m == at {
+                    if m >= 1 { d.update(from: aligned, count: n) }
+                } else {
+                    for i in 0..<n {
+                        m = at > m ? min(at, m + step) : max(at, m - step)
+                        d[i] = m <= 0 ? d[i] : (m >= 1 ? aligned[i] : d[i] + (aligned[i] - d[i]) * m)
+                    }
+                    alignMix[c] = m
+                }
             }
         }
+        r.pointee.writePos = (wp + n) & mask
         if fading {
             r.pointee.fadePos += n
             if r.pointee.fadePos >= r.pointee.fadeLen { r.pointee.previous = -1 }
@@ -627,13 +766,13 @@ public final class EQRenderer: @unchecked Sendable {
         if nonFinite {
             cur.state.update(repeating: 0, count: maxCh * maxSec * 2)
             if fading { prev.state.update(repeating: 0, count: maxCh * maxSec * 2) }
+            ring.update(repeating: 0, count: maxCh * ringLen)
             r.pointee.env = 0
             r.pointee.nonFinite &+= 1
         }
 
-        // 3. Level-matched bypass gain on the dry path (ramped; exactly ×1 when the target is 0 dB).
-        let step: Float = cur.rampFrames > 0 ? 1 / Float(cur.rampFrames) : 1
-        let matched = r.pointee.matched
+        // 3. Level-matched bypass gain on the dry path (ramped; exactly ×1 when the target is 0 dB). Signed: an
+        //    inverted channel's matched gain is negative (T43), so a polarity change ramps through 0.
         for c in 0..<chans {
             let tg: Float = matched ? cur.bypassGain[min(c, cur.programChannels - 1)] : 1
             var g = dryGain[c]

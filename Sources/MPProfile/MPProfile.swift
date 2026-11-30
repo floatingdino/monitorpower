@@ -76,6 +76,8 @@ public struct MeasurementSnapshot: Codable, Equatable, Sendable, Identifiable {
     /// T34: the per-position responses `raw` was averaged from (nil = not kept: one position, older profiles,
     /// imports). Informational; fitting and retargeting use `raw`. Absent from the JSON when nil.
     public var positions: [PositionResponse]?
+    /// T38: how `raw` was measured (nil = not recorded: sweeps before T38, imports). Absent from the JSON when nil.
+    public var method: MeasurementMethod?
 
     /// One microphone position of a multi-position measurement (T34).
     public struct PositionResponse: Codable, Equatable, Sendable {
@@ -92,10 +94,22 @@ public struct MeasurementSnapshot: Codable, Equatable, Sendable, Identifiable {
     }
 
     public init(id: UUID = UUID(), label: String = "", date: Date = Date(), channel: AudioChannel? = nil,
-                raw: FrequencyResponse, predictedCorrected: FrequencyResponse? = nil, positions: [PositionResponse]? = nil) {
+                raw: FrequencyResponse, predictedCorrected: FrequencyResponse? = nil, positions: [PositionResponse]? = nil,
+                method: MeasurementMethod? = nil) {
         self.id = id; self.label = label; self.date = date.roundedToMilliseconds; self.channel = channel
         self.raw = raw; self.predictedCorrected = predictedCorrected; self.positions = positions
+        self.method = method
     }
+}
+
+/// T38: how a stored measurement was taken. String-backed and open (unknown values from newer builds decode as is).
+public struct MeasurementMethod: RawRepresentable, Codable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    /// Log sweep(s), one or several stepped positions (T34).
+    public static let sweep = MeasurementMethod(rawValue: "sweep")
+    /// Moving-mic pink-noise average (T38): magnitude only.
+    public static let movingMic = MeasurementMethod(rawValue: "movingMic")
 }
 
 /// An opaque, string-keyed blob in `Profile.pluginChain`. Reserved for the AU-host task (S01):
@@ -180,6 +194,9 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     /// non-zero; older profiles decode as `.zero`). Not part of any fit: retargeting keeps them. The engine and the
     /// exports play `applyingTrims(headroom:)`.
     public var trims: ToneTrims = .zero
+    /// Per-channel level, delay and polarity (T43; JSON key `alignment`, written only when not neutral; older
+    /// profiles decode as `.none`). Not part of any fit: retargeting keeps it. See `ChannelAlignment`.
+    public var alignment: ChannelAlignment = .none
 
     public init(id: UUID = UUID(), name: String, kind: Kind = .speakers, filters: [PEQFilter] = [],
                 preampDB: Double = 0, channelOverrides: ChannelOverrides? = nil, targetID: String? = nil,
@@ -237,7 +254,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     private static let knownKeys: [String] = [
         "schemaVersion", "id", "name", "kind", "filters", "preampDB", "channelOverrides", "targetID",
         "targetCurve", "measurements", "notes", "createdAt", "modifiedAt", "source", "pluginChain",
-        "attribution", "fitRecipe", "targetFits", "trims",
+        "attribution", "fitRecipe", "targetFits", "trims", "alignment",
     ]
 
     public init(from decoder: Decoder) throws {
@@ -274,6 +291,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         fitRecipe = try c.decodeIfPresent(FitRecipe.self, forKey: k("fitRecipe"))
         targetFits = try c.decodeIfPresent([TargetFit].self, forKey: k("targetFits")) ?? []
         trims = try c.decodeIfPresent(ToneTrims.self, forKey: k("trims")) ?? .zero
+        alignment = try c.decodeIfPresent(ChannelAlignment.self, forKey: k("alignment")) ?? .none
         try validateResponses(codingPath: c.codingPath)
     }
 
@@ -302,6 +320,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(fitRecipe, forKey: k("fitRecipe"))
         if !targetFits.isEmpty { try c.encode(targetFits, forKey: k("targetFits")) }
         if !trims.isZero { try c.encode(trims, forKey: k("trims")) }
+        if !alignment.isNeutral { try c.encode(alignment, forKey: k("alignment")) }
     }
 
     /// Synthesized `FrequencyResponse` decoding bypasses its count preconditions; check here so a

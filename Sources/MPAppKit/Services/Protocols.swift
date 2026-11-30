@@ -208,6 +208,8 @@ public protocol EngineControlling: AnyObject, Sendable {
     func attach(resolver: ProfileResolver)
     /// Temporarily play `eq` (manual PEQ audition) until ``endAudition()``.
     func audition(_ eq: StereoEQ?, profileID: UUID?) throws
+    /// Audition with the profile's per-channel alignment (T43). Default: `audition(_:profileID:)` (alignment ignored).
+    func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, profileID: UUID?) throws
     /// Go back to the resolver's profile for the current output.
     func endAudition()
     var status: EngineStatus { get }
@@ -219,6 +221,9 @@ public protocol EngineControlling: AnyObject, Sendable {
 }
 
 extension EngineControlling {
+    public func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, profileID: UUID?) throws {
+        try audition(eq, profileID: profileID)
+    }
     public func installEffects(_ effects: OutputEffects?) {}
     public func setLevelMatchedBypass(_ on: Bool) {}
 }

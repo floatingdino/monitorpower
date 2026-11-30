@@ -77,7 +77,8 @@ measurement" = the other targets for the profile's kind; disabled with "Can't re
 → `EngineControlling.setLevelMatchedBypass` → `CorrectionEngine.bypassMode`; while bypassed a caption says how many dB
 quieter bypass plays) · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
 RMS after correction and effects, read from the engine 10× a second while the menu is open) · limiter indicator,
-DSP load, added latency, "Effects" when plug-ins are in the path · **Hear yourself (sidetone)** toggle (with the
+DSP load, added latency, "Effects" when plug-ins are in the path · coverage line (T42/T50) and, on the global fallback
+tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** toggle (with the
 headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · Measure… · Headphones… · More… ·
 Setup assistant… · Quit.
 
@@ -257,6 +258,43 @@ Wizard: `setup → levelCheck → measure(×N) → result → fit → save → v
 whose preconditions fail (setup problems, stale/clipping/silent level, unusable measurement, no fit),
 "Back" always works when idle, "Measure again" returns to the level step.
 
+## Moving-mic measurement (T38)
+
+- **Method switch**: `MeasurementWizardModel.measureMethod` (`MeasureMethod.positions` / `.movingMic`), on the Measure
+  step (segmented picker) and in Setup. Switching discards the measurement so far. In moving-mic mode the Level step's
+  button only goes to the Measure step; the capture starts from its own **Start** (`startMovingMic()`;
+  `measureNextPosition()` is an alias). **Stop** (`stopMovingMic()`) ends after the current segment and keeps the
+  result if ≥ 2 frames were captured (else a plain error, nothing kept); **Redo** (`redoMovingMic()`) captures again.
+- **Signal** (`MPMeasure.PeriodicPinkNoise`): one 32768-sample period (0.68 s at 48 kHz, 65536 at 96 kHz) whose line
+  spectrum is set exactly (power ∝ 1/f from 20 Hz to min(22 kHz, 0.95·Nyquist), random phases, 12 rounds of clip +
+  magnitude restore → crest ≈ 10 dB), peak scaled to the checked level and hard-limited to it.
+- **Capture** (`MovingMicPlan`): 1.5 s silent pre-roll, then ≈ 1.22 s play+record segments (0.2 s settle + 2 frames),
+  each through the same `makeRequest` as a sweep (session ceiling = level, setup refusals, physical-output
+  confirmation, safe mode, the `LiveAudioRunner` −6 dBFS hard check), the noise continuing across segments. Left/right
+  mode alternates the speakers segment by segment so both are averaged over the same path. Segments exist because
+  `PlayRecordSession` has no streaming callback; the live spectrum therefore updates once per segment (≈ 1 Hz, not
+  2 Hz) and each segment loses 0.2 s to settling plus the device start-up time. A streaming capture API in MPAudio
+  would remove both.
+- **Estimator** (`MovingMicAverager`): rectangular frames of exactly one period (hop ½ period, mean removed), so a
+  steady-state frame is the exact line spectrum H·C. |H(f)|² = Σ_bins Σ_frames |Y|² ÷ Σ_bins Σ_frames |R|² over the
+  bins within ±1/24 octave of f (≥ 3 bins), R = the loopback channel when every segment has one, else frames × the
+  exact |C_k|². Output on the sweep path's 48 points/octave grid, `phaseDeg == nil`. Mic calibration is applied by
+  `WizardAnalysis.movingMicMeasurement` exactly like the sweep path (`MicCalibration.apply`).
+- **Quality** (`QualityReport`, RTA counterpart of T19): clipping (mic or loopback), level, background noise from the
+  pre-roll (in-band floor, DC, hum/tonal lines), per-band SNR = (P_signal − P_noise)/P_noise of the averaged
+  spectrum (no deconvolution gain: fail < 10 dB = +0.4 dB bias, warn < 20 dB), usable range = longest run of the
+  1/3-octave-smoothed SNR ≥ 10 dB; `recommendation` and `irPeakToNoiseDB` are nil. "Moved too little/too fast" is not
+  detected.
+- **Accuracy** (`Tests/MPSimTests/T38MovingMicSimTests`): `MPSim.MovingMicSimulation` cross-fades six positions of
+  `bookshelfSmallRoom` (modes, reflections, reverberant tail) along a 12 s loop; its exact spatial average is the time
+  average of |Σ wₖ(t)Hₖ(f)|². A 24.5 s capture (20 segments) matches it within 0.06 dB max / 0.02 dB RMS from 30 Hz
+  to 16 kHz on the 1/12-octave grid (test tolerance 0.5 dB max, 0.2 dB RMS). Not verified in a real room.
+- **Result**: the capture becomes one `PositionTake` (spot 1) per speaker, so Result/Fit/Save are unchanged;
+  `MeasurementOutcome.movingMic` adds a line to the result details, the snapshot gets `method: .movingMic`
+  (`MPProfile.MeasurementMethod`; sweeps record `.sweep`) and the label "Moving-mic average (N s)". **Verify** keeps
+  using a sweep at the mic's current position, compared against a fit made from the area average (the step says so).
+- Not for iPhone mics: stationary-noise suppression would attack exactly this signal (`docs/iphone-mic-spike.md` §3).
+
 ## Safety behaviours
 
 - **Engine off by default.** It starts only after the user enabled it once (then the choice is
@@ -338,6 +376,44 @@ submenu switch the profile's target:
   (original target − filters) when only the target is known; otherwise why it can't refit (imported EQ files, hand-made
   profiles) — their cached fits (e.g. "AutoEq's own filters") still switch.
 
+## Measurement history and drift warning (T37)
+
+- **Store** (`MPProfile.MeasurementHistoryStore`, `<support>/History/<uuid>.json`, next to `Profiles/`): one
+  `MeasurementHistoryEntry` per saved measurement — output (`HistoryOutput`: device UID + name, data source, channel
+  pair when it is one of the device's other aligned pairs), driven channels, date, origin (wizard / mpcal / profile /
+  imported), label, mic calibration (+ inverted), input device, sweep settings, quality summary (verdict, usable range,
+  up to 5 notes), the profile it produced (id, name, target) and the mic-corrected response(s) per channel with their
+  T34 per-position curves. Curves are magnitude-only log-grid curves (≤ 48 points/octave), never recordings. JSON with
+  `schemaVersion` 1, lenient decoding. Curve ids equal the profile snapshot ids they were saved as.
+- **Cap / prune**: at most 50 entries per output (`HistoryOutput.key`); saving one more removes that output's oldest
+  entries permanently (small derived files; profiles keep their own snapshots). A user's delete goes to the Trash
+  (`environment.trash`). Deleted/pruned curve ids are kept in `History/retired.json`.
+- **Migration**: `migrate(profiles:assignments:)` adds an entry (origin `profile`) for each *measured* profile whose
+  snapshots no entry holds and that weren't retired; output = the profile's first assignment rule, else "Not assigned to
+  an output". It only reads profiles (tested byte-for-byte) and is idempotent; the History tab and `mpcal history` run it
+  on every load.
+- **Hooks**: `MeasurementWizardModel.saveProfile()` calls `recordHistory()` after a successful save
+  (`MeasurementWizardModel+History.swift`; a failure never blocks the save); `mpcal fit --save-profile` calls
+  `HistorySupport.recordFit`.
+- **Drift** (`MPProfile.MeasurementDrift`, pure): both curves 1/3-octave power-smoothed, level-aligned by their mean
+  difference over 200 Hz–2 kHz, then the max |difference| inside the profile's corrected band (its stored `FitConfig`
+  `fmin`…`fmax` ∩ usable range, else the usable range, else 20 Hz–20 kHz) against the measurement the profile was fitted
+  to (`fitRecipe.measurementIDs`). Channels pair by channel; a together curve vs an L/R reference uses their dB average.
+  Over 3 dB → "the room or speaker position seems to have changed — consider refitting". Shown in the wizard's Result
+  step (`driftNote`, vs the profile assigned to the measured output) and in History (each output's latest entry vs its
+  assigned profile; nothing when the latest entry *is* that profile's measurement).
+- **History tab** (More → History, `HistoryView` / `MeasurementHistoryModel`): outputs on the left (drift badge),
+  entries newest first; tick one to view it or two to overlay (A = first ticked, B = second; a third tick replaces A).
+  The overlay uses `PlotModel`/`PlotTrace` with roles measurement (A) / reference (B), so T40 gives each trace its own
+  colour, dash and marker; each entry is level-aligned on its own (first curve's 200 Hz–2 kHz mean at 0 dB) so a change
+  of recording level doesn't hide the shape. Below: "B vs A: max … dB at … Hz, RMS …, level …" (same drift rule over
+  20 Hz–20 kHz). Delete (Trash) per entry. **Use → As "<profile>"'s measurement and refit**: offered for the entry's own
+  profile and the output's assigned profile when the channels fit its fit mode and its target is in the library;
+  `Profile.replacingMeasurement(with:)` swaps the snapshots (recipe settings kept, usable range from the entry, cached
+  target fits dropped) and `AppModel.useHistoryEntry` refits through the T28 path (`ProfileRetargeting.retarget(…,
+  refit: true)`), then saves.
+- Preview: `more-history.png`, `more-history-dark.png` (`HistoryPreviews`: two invented measurements a month apart).
+
 ## Tone trims (T35)
 
 Per-profile **Bass** (low shelf 105 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
@@ -364,6 +440,29 @@ in More → Profiles under the Target picker (`ProfileToneTrimSection`); views i
   headroom), so `mpcal profile export` includes them; its preamp can differ from the app's by the sweep-overshoot term.
 - Tests: `MPProfileTests/T35ToneTrimTests`, `MPEngineTests/T35ToneTrimEngineTests`, `MPAppKitTests/T35ToneTrimAppTests`.
   Not previewed (no `PreviewRenderer` scene added) and not heard on real outputs.
+
+## Channel alignment (T43)
+
+Per-channel **Level** (±6 dB), **Delay** (0–10 ms, with the cm equivalent at 343 m/s) and **Invert** in More → Profiles
+under the tone trims (`ProfileChannelAlignmentSection`, `Views/ChannelAlignmentViews.swift`; sliders/fields/checkboxes
+with accessibility labels and values).
+
+- Model: `Profile.alignment` (`MPProfile/ChannelAlignment.swift`, JSON key `alignment`, omitted when neutral). Engine
+  behaviour, headroom and the bypass decision: docs/engine.md → Per-channel alignment.
+- Live path (as T35): `AppModel.setAlignment(_:forProfile:)` (levels snapped to 0.5 dB, delays to 0.01 ms) and
+  `ProfileManagerModel.setChannelLevel/Delay(ms:|centimetres:)/Inverted/resetAlignment` save at once without dirtying
+  the draft; store observer → resolver → engine crossfade. Audition passes the draft's alignment
+  (`EngineControlling.audition(_:alignment:profileID:)`, default implementation ignores it for fakes).
+- Wizard prefill (left/right with loopback): `WizardAlignmentPrefill.suggestion(takes:)` takes the centre spot's
+  `PositionMeasurement.acousticDelaySamples` (integer samples, mic − loopback) for both speakers →
+  `ArrivalAlignment` (delay the nearer one; reliable = both verdicts not `.fail`, arrivals 0–30 ms, difference ≤ 10 ms).
+  `ArrivalAlignmentOption` (Fit step, under the level-match note) toggles `appliesArrivalAlignment` (default =
+  `reliable`); `saveProfile` applies it. The L/R level match stays in the fitted preamps (retarget recomputes it), so
+  it is not copied into the level field. Moving-mic captures (no arrival times) offer nothing.
+- Export: `ProfileIO.export` now returns warnings (REW: delay/polarity can't be written; one channel only), shown in the
+  editor notice; `mpcal profile export` adds the REW warning.
+- Tests: `MPProfileTests/T43ChannelAlignmentTests`, `MPEngineTests/T43ChannelAlignmentTests`,
+  `MPAppKitTests/T43ChannelAlignmentAppTests`. Not previewed, not heard on real outputs.
 
 ## Keyboard shortcuts and Shortcuts actions (T36)
 
@@ -410,30 +509,51 @@ intent types defined in the statically linked MPAppKit module, launch-on-demand 
 
 ## Coverage indicator (T42)
 
-A menu line under the output section, shown only while correction is on: "All audio corrected" / "2 apps not
-corrected" / "Output can't be corrected". Clicking it opens a popover (`CoverageListView`) with one row per uncorrected
-app (icon, name, one-line reason, one-line fix) and a "Moved to the corrected output" section.
+A menu line under the output section, shown only while correction is on: "All audio corrected" / "All audio on
+<device> corrected" / "2 apps not corrected" / "Output can't be corrected". Clicking it opens a popover
+(`CoverageListView`) with one row per uncorrected app (icon, name, one-line reason, one-line fix) and an informational
+section (`CoverageModel.notesTitle`): "Playing to other outputs (not corrected)" on the device-stream tap, "Moved to
+the corrected output" on the global fallback.
 
 - **Classification** is MPAudio's pure `AudioCoverage.classify(Snapshot, context:)` over plain values (processes with
   PID, bundle ID, `IsRunningOutput`, output devices; output devices with transport and hog-mode owner; the default
   output). Rules, first match wins: ours (own PID, `com.monitorpower.*`) → never listed; holds a device in hog mode →
   `hogMode`; idle → skipped; on the exclusion list → `excluded`; plays to an aggregate/Multi-Output default →
   `unsupportedOutput` (plus a device-level `unsupportedDefaultOutput` row); plays only to other devices →
-  `otherDevice` when the tap is limited to the corrected device, `redirected` (a note, not counted) with the product's
-  global tap, which is expected to capture, mute and move them (docs/engine.md coverage matrix).
+  `otherDevice` when the tap is limited to the corrected device (`TapScope.correctedDeviceOnly`), `redirected` with the
+  global tap (`.allProcesses`), which is expected to capture, mute and move them (docs/engine.md coverage matrix).
+  `Finding.isProblem` is false for both: they are listed as notes and don't count in the headline.
+- **Scope follows the running tap (T50).** `CoverageEngineState.tapKind` (= `EngineStatus.tapKind`) is read on every
+  refresh; `CoverageEngineState.tapScope(for:)` maps `.outputDeviceStream`/`.outputDeviceOnly`/`.processesStream` and
+  nil (not running yet: the configured device-stream tap) → `.correctedDeviceOnly`, `.global`/`.processesMixdown` →
+  `.allProcesses`. A status change while the menu is open reclassifies the last snapshot at once (no new HAL read).
+  **Headline decision:** an app on another device under the device-stream tap is a note, not a problem (correcting
+  only the chosen output is the intended behaviour); while one is listed the all-clear names the output ("All audio on
+  Speakers corrected") so it doesn't claim apps elsewhere are corrected. Its row reads "Not corrected: playing to
+  <device>." with the fix "Switch <app>'s output to <corrected>, or make <device> the Mac's output to correct it
+  instead."
 - **Probe** (`AudioCoverage.snapshot`, `AudioCoverageMonitor`): HAL process objects (macOS 14.2+) and device
   properties, read-only; listeners on the process list, device list, default output, each process's
   `IsRunningOutput`/output `Devices`, each device's `HogMode`, debounced 0.25 s. It never starts I/O, creates a tap,
   acquires hog mode or prompts.
 - **`CoverageModel`** (`AppModel.makeCoverageModel()`, owned by `CoverageMenuSection` in the menu) observes only while
   the menu line is on screen (`setVisible`) and correction is on; engine state comes from
-  `AppModel.coverageEngineState` (corrected device = the engine's reported output, else the current output). The app
-  engine has no exclusion list, so `excluded` and `otherDevice` cannot occur in the product today.
+  `AppModel.coverageEngineState` (corrected device = the engine's reported output, else the current output; tap kind).
+  The app engine has no exclusion list, so `excluded` cannot occur in the product today.
+- **Compatibility-tap warning (T50).** `TapFallbackMenuSection` (one line in `MenuBarView`, under the coverage line):
+  "Level may be reduced (compatibility tap)", shown only while correction is on and `EngineStatus.tapGainUnknown`
+  (`AppModel.tapFallbackWarning` → `TapFallbackWarning`, nil otherwise). Its popover (`TapFallbackDetailView`) gives
+  `tapFallbackReason` in plain words (`TapFallbackWarning.plainReason`: split streams, unreadable stream layout, too
+  many channels, tap start failed, generic), what it means (mixdown of unknown gain, may be quieter; on `.global` apps
+  on other outputs are moved here), what to do, and the raw reason as selectable "Details".
 - Previews (the `coverage-line-*` scenes show the line with the popover's list under it, since popovers don't render
   offscreen): `coverage-line-ok`, `coverage-line-uncorrected`, `coverage-list-ok`, `coverage-list-uncorrected`,
-  `coverage-list-uncorrected-dark` (invented apps, PIDs above `pid_max`).
+  `coverage-list-uncorrected-dark`, `coverage-list-other-device` (device-stream tap),
+  `coverage-list-other-device-fallback` (global tap), `tap-fallback-warning`, `tap-fallback-warning-dark` (invented
+  apps, PIDs above `pid_max`).
 - **Unverified:** detection has only been tested offline (synthetic snapshots) and with a read-only live enumeration
-  (29 clients, none playing, no findings). The T16 live tap check against real outputs has not run, so whether each
+  (29 clients, none playing, no findings). The fallback warning was never seen with a real fallback (no device here
+  splits its main outputs across streams). The T16 live tap check against real outputs has not run, so whether each
   case really bypasses (or, for `redirected`, really is captured) is the documented expectation, not an observation.
   DRM, AirPlay and alerts on a separate system output can't be detected from process properties. Whether
   `onAppear`/`onDisappear` fire each time the menu-bar window opens/closes was not seen on screen.
@@ -471,18 +591,49 @@ app (icon, name, one-line reason, one-line fix) and a "Moved to the corrected ou
 - **Unverified:** VoiceOver and Audio Graph have not been run against the live app; only the descriptor and summary
   values are tested. Contrast is checked numerically against fixed background colours, not on screen.
 
+## Target curve editor (T48)
+
+**Edit target…** / **New custom target…** next to the Target picker in More → Profiles, the row menu (⋯ Edit /
+Duplicate / Rename / Export CSV) and **New custom target…** in More → Targets, and **Edit…** next to the wizard's target
+picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
+
+- Model (`MPCurves.EditableTarget`): nodes (Hz, dB) joined by a monotone cubic (Fritsch–Carlson / PCHIP) in
+  log2-frequency — through every node, continuous slope, never above/below the two nodes it joins (no overshoot), held
+  flat outside the end nodes. Valid: 20 Hz–20 kHz, ±20 dB, ≥ 2 nodes, strictly ascending (≥ 1/96 octave apart).
+  The fitter gets an ordinary tabulated `TargetCurve` sampled at 1/48 octave plus every node, refined on steep stretches (≈ 0.01 dB from the smooth
+  curve). Starting from a built-in/imported target resamples it at 31 points (≈ 1/3 octave) and simplifies to the fewest
+  nodes within 0.25 dB of that resampled curve (greedy refinement + pruning).
+- Optional **Limit correction to** (`TargetCorrectionLimit`) is stored on the curve (`TargetCurve.correctionLimit`) and
+  intersects the fit band of every fit to it (`ProfileRetargeting.settings(_:limitedTo:)`, mpcal `fit` and
+  `profile retarget`); the stored fit recipe keeps its full band, so retargeting elsewhere is unaffected.
+- Saved through `TargetLibrary.saveUserTarget` as `user.<8 hex>` JSON in `Targets/` (stable id; the nodes ride along in
+  `TargetCurve.editorData`, so the curve reopens exactly); `rename`, `duplicate` (any target → editable copy),
+  `exportCSV`; `importTarget` recognises an exported file and restores its nodes. `AppModel.removeTarget` refuses while
+  a profile's active target is that curve (`TargetLibraryError.inUse`, naming the profiles); profiles that only cached a
+  fit for it keep that fit (its curve snapshot is stored in the profile).
+- Editing: drag a node (0.1 dB grid, between its neighbours), press on the curve to add a node, select + Delete, numeric
+  Hz/dB fields (may re-sort), ↑↓ 0.5 dB (⌥ 0.1, ⇧ 2), ←→ select, ⌘←→ frequency (1/12 octave; ⌥ 1/48, ⇧ 1/3), undo/redo
+  (a drag is one step), Reset to source, CSV import/export. VoiceOver: one adjustable element per node ("Node 3, 105 Hz,
+  +4.5 dB", ±0.5 dB) with Raise/Lower frequency and Delete actions; the plot's value is the T40 target summary.
+- Opened from a profile with a stored measurement: the measurement (and, 0.4 s after edits pause, a real refit's
+  prediction, computed off the main thread) is drawn behind the target, level-aligned over 200 Hz–2 kHz. **Save and use
+  for this profile** saves and calls `retargetProfile(refit: true)` (T28 path, no sweep). Tone trims are untouched.
+- The plot is a dedicated Swift Charts view with `ResponsePlotView`'s axes/grid/colours (`ResponsePlotView` has no
+  interaction hooks and was not changed). Previews: `target-editor-profile`, `target-editor-profile-dark`,
+  `target-editor-flat-dark`.
+
 ## Offscreen previews
 
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
 with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` — no screen capture, no Screen Recording
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
-`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-3-measure-map`, `wizard-3-measure-overlay` (position 3 flagged), `wizard-3-measure-done` (T34, own preview room whose bass changes per spot), `wizard-lr-1-setup`, `wizard-lr-2-level`, `wizard-lr-3-measure`,
+`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-3-measure-map`, `wizard-3-measure-overlay` (position 3 flagged), `wizard-3-measure-done` (T34, own preview room whose bass changes per spot), `wizard-3-measure-moving-live` (T38: paused mid-capture: ring, live average) and `wizard-3-measure-moving-done`, `wizard-lr-1-setup`, `wizard-lr-2-level`, `wizard-lr-3-measure`,
 `wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored
-measurement, Harman one click away), `more-microphones.png`, and the mic-calibration flow (T26):
+measurement, Harman one click away), `more-microphones.png`, `more-history.png` + `more-history-dark.png` (T37), and the mic-calibration flow (T26):
 `miccal-1-method`, `miccal-2-setup`, `miccal-3-level`, `miccal-4-swap`, `miccal-4b-level-new-mic`, `miccal-5-result`,
 `miccal-6-save`, `miccal-sidebyside-setup.png`, the setup assistant (T33: `setup-1-subject`, `setup-2-microphone`,
 `setup-3-output`, `setup-4-measure`, `setup-4-nomic-speakers` (with an invented app hogging the interface),

@@ -62,7 +62,9 @@ extension ProfileCommand {
                     result = cached
                 } else {
                     do {
-                        result = try p.retargeted(to: RetargetSupport.target(curve), refit: refit, using: RetargetSupport.refit)
+                        let limit = curve.correctionLimit   // T48: custom targets may limit the corrected range
+                        result = try p.retargeted(to: RetargetSupport.target(curve), refit: refit,
+                                                  using: { try RetargetSupport.refit($0, $1, limit: limit) })
                     } catch let e as RetargetError {
                         throw CLIError.failure(e.description, code: "cannot-retarget")
                     }

@@ -46,16 +46,21 @@ public struct ImportedEQ: Equatable, Sendable {
     public var warnings: [ImportWarning]
     /// Format-specific metadata, e.g. REW `equaliser`/`notes`, CamillaDSP `title`/`description`.
     public var metadata: [String: String]
+    /// Per-channel delay and polarity read from the file (T43: Equalizer APO `Delay:` / `Copy: L=-1*L`, CamillaDSP
+    /// `Delay` / inverted `Gain`). Levels stay in the EQ's preamps, exactly as the file plays them.
+    public var alignment: ChannelAlignment
 
-    public init(eq: StereoEQ, warnings: [ImportWarning] = [], metadata: [String: String] = [:]) {
-        self.eq = eq; self.warnings = warnings; self.metadata = metadata
+    public init(eq: StereoEQ, warnings: [ImportWarning] = [], metadata: [String: String] = [:],
+                alignment: ChannelAlignment = .none) {
+        self.eq = eq; self.warnings = warnings; self.metadata = metadata; self.alignment = alignment
     }
 
-    /// Wraps the imported EQ in a new `Profile`.
+    /// Wraps the imported EQ (and alignment) in a new `Profile`.
     public func makeProfile(name: String, kind: Profile.Kind = .headphones, source: Profile.Source = .importedFile,
                             notes: String = "") -> Profile {
         var p = Profile(name: name, kind: kind, notes: notes, source: source)
         p.stereoEQ = eq
+        p.alignment = alignment
         return p
     }
 }

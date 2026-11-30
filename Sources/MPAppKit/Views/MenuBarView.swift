@@ -27,6 +27,7 @@ public struct MenuBarView: View {
                 }
                 outputSection
                 CoverageMenuSection(app: model)   // T42: "All audio corrected" / "2 apps not corrected"
+                TapFallbackMenuSection(app: model)   // T50: "Level may be reduced (compatibility tap)"
                 Divider()
                 SidetoneSection(model: model.sidetone, compact: true)
                 Divider()
@@ -63,7 +64,7 @@ public struct MenuBarView: View {
         switch model.engineStatus.phase {
         case .stopped: return "Correction off"
         case .starting: return "Starting…"
-        case .running: return model.engineStatus.bypassed ? "Running — bypassed" : "Correcting all Mac audio"
+        case .running: return model.engineStatus.bypassed ? "Running — bypassed" : "Correcting \(model.engineStatus.output?.name ?? "this output")"
         case .waitingForDevice: return "Waiting for an output device"
         case .failed: return "Stopped — see message"
         }

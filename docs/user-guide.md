@@ -38,15 +38,26 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   load, added latency, and "Effects" when plug-ins are in the path.
 - **Coverage line** (only while correction is on): "All audio corrected", or e.g. "2 apps not corrected". Click it
   for a list of each app that bypasses the correction, why, and how to fix it (usually: turn off exclusive/hog mode
-  in that app, or pick a real device instead of a Multi-Output device). Apps you sent to another device show under
-  "Moved to the corrected output". The list is based on what macOS reports and hasn't yet been checked against every
-  kind of app.
+  in that app, or pick a real device instead of a Multi-Output device). Apps you set to play to a *different* output
+  are listed under "Playing to other outputs (not corrected)" with the fix (switch the app to the corrected output, or
+  make its output the Mac's output to correct that one instead). They don't count as "not corrected" in the line,
+  because correcting only the chosen output is how MonitorPower works; the line then reads e.g. "All audio on
+  Scarlett 2i4 corrected". In compatibility mode (below) such apps are moved to the corrected output instead and
+  listed under "Moved to the corrected output". The list is based on what macOS reports and hasn't yet been checked
+  against every kind of app.
+- **"Level may be reduced (compatibility tap)"** (only while correction is on, and only when needed): MonitorPower
+  couldn't capture this output's own audio stream and fell back to a stereo mixdown of every app. Correction still
+  works, but it can sound a few dB quieter than with correction off, and apps playing to other outputs are moved to
+  this one. Click it for the reason in plain words (e.g. the output's left and right channels are on separate
+  streams) and the technical detail. Turning correction off and on again retries the normal capture.
 - **Hear yourself (sidetone)** toggle ([Sidetone](#sidetone)).
 - **Measure…**, **Headphones…**, **More…**, **Setup assistant…**, **Quit**.
 
-What happens when correction is on: all other apps' audio is captured by a process tap. The originals are muted only
-while MonitorPower is reading the tap. The audio is run through the assigned profile's EQ and played on the current
-default output. Quitting, switching off, or a crash all return you to normal, uncorrected playback. MonitorPower never
+What happens when correction is on: every app's audio going to the current default output is captured by a process
+tap on that output's own stream, at the same level. The originals are muted only while MonitorPower is reading the
+tap. The audio is run through the assigned profile's EQ and played on the same output. Outputs of that device that the
+correction doesn't use (e.g. outputs 3–4 of an interface whose main outputs are 1–2) pass the apps' audio through
+unchanged. Apps you set to play to a different output are left alone: they play there, uncorrected. Quitting, switching off, or a crash all return you to normal, uncorrected playback. MonitorPower never
 changes your default devices, volumes or sample rates.
 
 ---
@@ -160,6 +171,19 @@ average updates either way. With *Centre only* the wizard goes straight to the r
 **Next: Result** when you're happy (`wizard-3-measure-done.png`), or **Continue with N of M** to stop early.
 Positions are **power-averaged**, per speaker; the saved profile keeps every position's curve as well as the average.
 
+**Moving mic** (the *Positions / Moving mic* switch at the top of the step, or *Measure with* in Setup;
+`wizard-3-measure-moving-live.png`, `wizard-3-measure-moving-done.png`): instead of numbered spots, press **Start**
+and move the mic slowly and steadily (10–20 cm per second) through the space your head occupies, within about 50 cm
+of the centre, at ear height and pointing the same way, while pink noise plays at the level you checked (20, 25 or
+30 s; left and right speakers take turns about every second). The room is first listened to in silence for 1.5 s.
+A ring counts down the time and the averaged curve updates about once a second; **Stop** ends early and keeps what was
+captured if it's enough, **Redo** starts over. The result goes to the same Result, Fit and Save steps; the saved
+measurement is marked "moving mic". It measures the level at each frequency only — no delay — and noise in the room
+counts against it directly (a longer capture doesn't help; raise the level or make the room quieter). **Verify**
+still plays a sweep at wherever the mic is, so put it back at the centre first; expect larger bass deviations than
+after a centre-only measurement, because the correction was fitted to the area average. Not recommended with an
+iPhone mic (its noise suppression treats steady pink noise as noise; see `docs/iphone-mic-spike.md` §3).
+
 <a id="reading-the-result"></a>
 
 ### 4. Result: reading the messages (`wizard-4-result.png`)
@@ -183,6 +207,10 @@ The messages, and what to do about them:
 | "The audio interface reported a dropout …" | Measure again. |
 | "Microphone is … ms (≈ … m) from the speaker, measured against the loopback." | The loopback reference worked. A sanity check on the distance. |
 | "Average of N microphone positions." | |
+
+If the output already has a measured profile and this measurement differs from the one that profile was fitted to by
+more than 3 dB (1/3-octave smoothed, level-matched, inside the range the profile corrects), the step says "the room or
+speaker position seems to have changed — consider refitting".
 
 The measurement is **refused** (no fit is possible) when the recording clipped, the sweep wasn't found (wrong input
 channel, or the speaker didn't play), or less than two octaves are above the noise.
@@ -234,6 +262,13 @@ constants (`FitConfig.room` in `Sources/MPFit/FitConfig.swift`). They are not ex
 Name, kind (speakers / headphones / other), and "Use for <output>" (optionally "Only when '<data source>' is
 selected"). The profile stores snapshots of the measurement and target. If correction is running, it applies
 immediately.
+
+In left/right mode with a loopback cable the wizard knows when each speaker's sound reaches the mic. If one speaker
+is nearer, the Fit step offers **Align arrival times: delay left by 0.42 ms (14 cm nearer)**: the nearer speaker is
+delayed so both arrive together at the listening position (centre spot). It is on by default only when the estimate
+is reliable (both sweeps passed their checks, plausible times, within 10 ms); otherwise it says why and stays off. The
+delay is saved as the profile's channel delay (More → Profiles → Channels). The left/right level match stays part of
+the fit, as before.
 
 ### 7. Verify (`wizard-7-verify.png`, optional)
 
@@ -313,6 +348,23 @@ it to another target in a moment (`more-profiles-retarget.png`):
   why): measure them, or import AutoEq's measurement in Headphones….
 - Command line: `mpcal profile retarget "<profile>" --target <id>` (see `docs/cli.md`).
 
+### Measurement history (More → History)
+
+Every measurement you save is kept for the output it was measured on (`more-history.png`), so you can compare "last
+month vs today" or "before vs after moving the speaker":
+
+- Pick an output on the left, then tick one measurement to look at it or two to overlay them (A and B). Each curve has
+  its own colour and dash; each measurement is level-matched on its own, so a different mic gain doesn't hide the shape.
+  The line under the plot says how much B differs from A and where.
+- A warning next to an output means its newest measurement differs from the one its profile was fitted to by more than
+  3 dB — the room or the speaker position has probably changed; consider refitting.
+- **Use → As "<profile>"'s measurement and refit** makes that measurement the profile's stored measurement and fits it
+  to the profile's current target again (no new sweep). Other targets' cached fits are dropped, since they belonged to
+  the old measurement.
+- The bin button moves a measurement to the Trash. Up to 50 measurements are kept per output; older ones are removed
+  when a new one is saved. Profiles measured before this version show up here automatically.
+- Command line: `mpcal history list|show|compare|delete` (see `docs/cli.md`).
+
 ### Tone trims (bass and treble)
 
 Want a bit more bass or a little less treble than the target gives? Use the **Bass** and **Treble** sliders (menu, or
@@ -326,6 +378,39 @@ More → Profiles) instead of a new target: no refit, no measuring.
   the note under the sliders says from which frequency, and how much boost is left.
 - Exports (Equalizer APO, REW, CamillaDSP, FIR) include the trims as extra shelf filters with the adjusted preamp;
   a `.mpprofile` keeps them as trims.
+
+### Channels: level, delay and polarity
+
+More → Profiles → **Channels** has, per speaker: **Level** (±6 dB, 0.5 dB steps), **Delay** in ms (0–10 ms, with the
+same delay as a distance in cm: sound travels 34.3 cm per ms) and **Invert** (polarity). Changes apply at once, crossfaded,
+and are saved with the profile.
+
+- Use delay for an off-centre seat: delay the speaker you sit nearer to by the extra distance to the other one.
+- Levels are a balance: if you raise one channel, both are lowered by that amount so the louder one keeps its headroom
+  (a note says so). Turning one side down never makes the other louder.
+- Bypass (level-matched, the default) keeps the delay and polarity, so on/off compares the tone, not a shift of the
+  stereo image. Bit-transparent bypass plays the input untouched.
+- The delay is rounded to whole samples (about 0.02 ms at 48 kHz) and adds its length to the reported latency.
+- Exports: Equalizer APO writes `Delay:` and `Copy: R=-1*R`, CamillaDSP a `Delay` filter and an inverted `Gain`, FIR
+  bakes delay and polarity into the impulse; levels go into each channel's preamp. **REW text can't hold delay or
+  polarity**: the export says so.
+
+### Making your own target
+
+**Edit target…** (More → Profiles, next to Target), **New custom target…** (there and in More → Targets) or **Edit…** in
+the wizard opens the target editor:
+
+- Drag a point (a *node*) to move it; press on the curve to add one; select one and press Delete to remove it. The
+  curve between nodes is smooth and never bulges past them.
+- Type the selected node's frequency and level, or use the arrow keys: ↑↓ ±0.5 dB (hold ⌥ for 0.1, ⇧ for 2), ←→ pick
+  the next node, ⌘←→ move it in frequency. ⌘Z / ⇧⌘Z undo and redo; **Reset to source** goes back to where you started.
+- **Limit correction to** leaves the measurement alone outside a range (for example below 30 Hz or above 16 kHz).
+- Opened from a measured profile, the editor shows the measurement behind the curve and what a refit would give.
+  **Save and use for this profile** refits the stored measurement to your curve — no new sweep; your bass/treble trims
+  stay as they are.
+- Starting from a built-in target copies it to a new custom target (the built-in stays). Custom targets can be renamed,
+  duplicated and exported as CSV from More → Targets (⋯). A target that a profile is using can't be deleted until that
+  profile is switched to another target.
 
 **Importing a target**: More → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
 2- or 3-column CSV/TSV/whitespace tables (frequency, dB[, phase]), REW text exports (`*` comment header), and AutoEq
@@ -479,9 +564,9 @@ stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp
 
 | Format | Import | Export | Caveats |
 |---|---|---|---|
-| **Equalizer APO / AutoEq `ParametricEQ.txt`** | yes | yes | Follows Equalizer APO's parser: `PK/PEQ/Modal`, `LP/HP(Q)`, `LSC/HSC`, `LS/HS`, `Preamp` (summed), `Channel: L/R/1/2/all`. `BP`, `NO`, `AP`, `IIR`, `GraphicEQ`, `Include`, `Device` are skipped with a warning. Per-channel profiles export as `Channel: L` / `Channel: R` sections. |
-| **REW filter settings text** | yes (Generic/EAPO-style lines) | yes | **REW itself can't import its own text export.** Use the export to read, not to round-trip into REW. Our export layout is unverified against REW. |
-| **CamillaDSP YAML** | yes | yes | Only `filters` + `pipeline` (Biquad peaking/shelves/passes, Gain). `Conv`, `Delay`, mixers and processors are skipped with warnings. No `devices` section is written. |
+| **Equalizer APO / AutoEq `ParametricEQ.txt`** | yes | yes | Follows Equalizer APO's parser: `PK/PEQ/Modal`, `LP/HP(Q)`, `LSC/HSC`, `LS/HS`, `Preamp` (summed), `Channel: L/R/1/2/all`, `Delay: x ms/samples`, `Copy: L=-1*L` (polarity only). `BP`, `NO`, `AP`, `IIR`, `GraphicEQ`, `Include`, `Device`, other `Copy` are skipped with a warning. Per-channel profiles export as `Channel: L` / `Channel: R` sections; channel delay/polarity as `Delay:` / `Copy:`. |
+| **REW filter settings text** | yes (Generic/EAPO-style lines) | yes | **REW itself can't import its own text export.** Use the export to read, not to round-trip into REW. Our export layout is unverified against REW. No channel delay or polarity (export warns). |
+| **CamillaDSP YAML** | yes | yes | Only `filters` + `pipeline` (Biquad peaking/shelves/passes, Gain incl. `inverted`, Delay in ms/samples/mm). `Conv`, mixers and processors are skipped with warnings. No `devices` section is written. |
 | **MonitorPower `.mpprofile`** (JSON) | yes (gets a fresh id) | yes | Lossless: includes snapshots, effects chains and attribution. |
 | **FIR WAV** | no | yes | Minimum-phase impulse response, float WAV, 32768 taps by default (stereo if the channels differ). For convolution engines. |
 
@@ -619,7 +704,9 @@ Xcode installed (the bundle script needs Xcode's App Intents tool) and log out a
 | Correction on but sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check More → Devices or `mpcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
 | Doubled, phasey or comb-filtered sound | The original isn't muted. Switch off and report it: unexpected. |
 | "Output device hogged" | Another app has exclusive access (Audirvana, Roon exclusive, some DAWs). Its audio can't be corrected. |
-| Menu says "N apps not corrected" | Click the line: each app is listed with the reason and a fix (hog mode, a Multi-Output default). |
+| Menu says "N apps not corrected" | Click the line: each app is listed with the reason and a fix (hog mode, a Multi-Output default). Apps playing to another output are listed separately ("Playing to other outputs") and aren't counted: switch the app to the corrected output, or make its output the Mac's output to correct it. |
+| An app isn't corrected although correction is on | It probably plays to a different output (set in the app's own audio settings). Only the Mac's current output is corrected; the coverage list shows the app under "Playing to other outputs". |
+| Menu says "Level may be reduced (compatibility tap)" | MonitorPower fell back to its compatibility capture for this output (click the line for why). Correction works but may be a few dB quieter; turn the volume up, or switch correction off and on to retry. |
 | Unsupported output device | A Multi-Output or aggregate device is the default. Taps can't nest aggregates. Pick a real device. |
 | Wizard: sample rates differ | Set both devices to the same rate in Audio MIDI Setup. |
 | Wizard: "No signal" | Wrong input channel (the app numbers from 1), no phantom power, mic cable. Use "Show live input level" and clap. |

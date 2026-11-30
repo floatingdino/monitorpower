@@ -113,6 +113,25 @@ public final class MeasurementWizardModel {
     /// Right speaker's positions and combined measurement (left/right mode only).
     public var completedRight: [PositionMeasurement] { takes.compactMap(\.right) }
     public private(set) var rightOutcome: MeasurementOutcome?
+    /// T43: the user's choice for the "Align arrival times" option (nil = default: on only when the estimate is
+    /// reliable). See `arrivalAlignment` / `appliesArrivalAlignment` (ChannelAlignmentModel.swift).
+    public var arrivalAlignmentChoice: Bool?
+
+    // MARK: Moving mic (T38) — state; behaviour in the "Moving mic" section below
+    /// Stepped sweep positions (T34) or one moving-mic average (T38). Switching discards the measurement so far.
+    public var measureMethod: MeasureMethod = .positions { didSet { if measureMethod != oldValue { methodChanged() } } }
+    /// Moving-mic capture per speaker, seconds (offered: 20, 25, 30).
+    public var movingMicSeconds: Double = MovingMicPlan.defaultSeconds
+    /// A moving-mic capture is playing.
+    public private(set) var movingMicRunning = false
+    /// Noise played so far in this capture, seconds (all speakers), and the total planned.
+    public private(set) var movingMicElapsed: Double = 0
+    public private(set) var movingMicTotal: Double = 0
+    /// Each speaker's running average (mic-calibrated, uncorrected for SNR), updated after every capture segment.
+    public private(set) var movingMicLive: [FrequencyResponse] = []
+    /// The finished moving-mic results (left/right mode: left, right), nil-free only after a completed capture.
+    public private(set) var movingMicResults: [MovingMicResult] = []
+    @ObservationIgnored private var movingMicStopRequested = false
 
     // MARK: Fit
     public var preset: FitPreset = .room
@@ -240,6 +259,10 @@ public final class MeasurementWizardModel {
 
     /// "≈ 1 min 10 s of sweeps (2 positions × left + right, 6 s × 3)".
     public var estimatedTimeText: String {
+        if isMovingMic {   // T38
+            let t = Int(movingMicPlannedSeconds.rounded())
+            return "≈ \(t) s of pink noise (moving mic" + (isLeftRight ? ", left and right alternating)" : ")")
+        }
         let t = Int(estimatedTotalSeconds.rounded())
         let time = t >= 60 ? "\(t / 60) min \(t % 60) s" : "\(t) s"
         let what = (positions > 1 ? "\(positions) positions × " : "") + (isLeftRight ? "left + right, " : "")
@@ -588,6 +611,7 @@ public final class MeasurementWizardModel {
     /// position) the wizard then moves straight to `.result`; with several positions it stays on `.measure`, so any
     /// position can be redone or dropped before `continueToResult()`.
     public func measureNextPosition() async {
+        if measureMethod == .movingMic { return await startMovingMic() }   // T38: one capture instead of spots
         guard let spot = nextSpot else { return }
         await measure(spot: spot)
     }
@@ -660,12 +684,14 @@ public final class MeasurementWizardModel {
     private func takesChanged() {
         let settings = SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
         let rate = takes.first?.sampleRate ?? outputDevice?.sampleRate ?? 48_000
+        // T38: a moving-mic capture is one take; its outcomes carry the capture summary instead of sweep settings.
+        let moving = measureMethod == .movingMic ? movingMicSummaries : nil
         outcome = try? WizardAnalysis.combine(completed, sampleRate: rate)
-        outcome?.sweep = settings
+        if let moving { outcome?.movingMic = moving.first } else { outcome?.sweep = settings }
         let right = completedRight
         if isLeftRight, !right.isEmpty, right.count == takes.count {
             rightOutcome = try? WizardAnalysis.combine(right, sampleRate: rate)
-            rightOutcome?.sweep = settings
+            if let moving { rightOutcome?.movingMic = moving.count > 1 ? moving[1] : nil } else { rightOutcome?.sweep = settings }
         } else {
             rightOutcome = nil
         }
@@ -676,9 +702,189 @@ public final class MeasurementWizardModel {
     public func measureAgain() {
         guard !busy else { return }
         takes = []; droppedSpots = []; outcome = nil; rightOutcome = nil
+        movingMicResults = []; movingMicLive = []; movingMicElapsed = 0   // T38
         fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
         step = .levelCheck
         lastReading = nil
+    }
+
+    // MARK: Moving mic (T38)
+
+    /// Noise captured per speaker in the finished capture, seconds.
+    @ObservationIgnored private var movingMicCapturedSeconds: [Double] = []
+
+    public var isMovingMic: Bool { measureMethod == .movingMic }
+
+    /// The capture plan for the current device, level and length.
+    public var movingMicPlan: MovingMicPlan? {
+        guard let o = outputDevice else { return nil }
+        return MovingMicPlan(sampleRate: o.sampleRate, levelDBFS: levelDBFS, seconds: movingMicSeconds)
+    }
+
+    /// Planned noise playback for a full capture (all speakers), seconds, plus the pre-roll.
+    public var movingMicPlannedSeconds: Double {
+        guard let p = movingMicPlan else { return 0 }
+        return MovingMicPlan.preRollSeconds + p.secondsPerPass * Double(sweepPasses.count)
+    }
+
+    /// 0…1 while capturing (1 when finished).
+    public var movingMicProgress: Double {
+        if !movingMicRunning { return movingMicResults.isEmpty ? 0 : 1 }
+        return movingMicTotal > 0 ? min(1, movingMicElapsed / movingMicTotal) : 0
+    }
+
+    /// Seconds left in the running capture (0 when idle).
+    public var movingMicRemainingSeconds: Double { movingMicRunning ? max(0, movingMicTotal - movingMicElapsed) : 0 }
+
+    /// The summaries of the finished capture (one per speaker), used by the outcomes.
+    var movingMicSummaries: [MovingMicSummary] {
+        movingMicResults.enumerated().map { i, r in
+            MovingMicSummary(seconds: i < movingMicCapturedSeconds.count ? movingMicCapturedSeconds[i] : r.analysedSeconds,
+                             frames: r.frameCount, reference: r.reference)
+        }
+    }
+
+    /// Plain-language instructions for the moving-mic capture.
+    public var movingMicInstruction: String {
+        let who = isLeftRight ? "The left and right speakers take turns (about a second each) while you keep moving. " : ""
+        return "Press Start, then move the mic slowly and steadily — about the speed of a slow walk, 10–20 cm per second — "
+            + "through the space your head occupies when listening: side to side, forward and back and a little up and down, "
+            + "within about 50 cm of the centre. Keep the capsule at ear height and pointing the same way throughout. "
+            + who + "Pink noise plays for about \(Int(movingMicPlannedSeconds.rounded())) s."
+    }
+
+    private func methodChanged() {
+        guard !busy else { return }
+        takes = []; droppedSpots = []
+        movingMicResults = []; movingMicLive = []; movingMicElapsed = 0; movingMicCapturedSeconds = []
+        takesChanged()
+        if step > .measure { step = .measure }
+    }
+
+    /// Explicit user action: play continuous pink noise at the checked level and record while the user moves the mic
+    /// (left/right mode: the speakers alternate segment by segment, so both are averaged over the same path). The
+    /// capture is cut into ≈ 1.2 s play+record segments, each through the same guarded request as a sweep
+    /// (`makeRequest`: level ceiling, physical-output confirmation, setup checks); the live averaged spectrum updates
+    /// after each. A 1.5 s silent pre-roll measures the background noise first. Replaces any previous measurement.
+    public func startMovingMic() async {
+        guard !busy else { return }
+        guard canStartMeasuring else { return refuse(levelRefusal ?? setupProblems.first ?? .levelNotChecked) }
+        if step != .measure { step = .measure }
+        do {
+            let passes = sweepPasses
+            let requests = try passes.map { try makeRequest(tail: 0, outputChannels: $0).0 }
+            try await ensureMicrophone()
+            stopLiveMeter()
+            guard let o = outputDevice, let plan = movingMicPlan else { throw WizardRefusal.noOutputSelected }
+            // A new capture replaces the old measurement.
+            takes = []; droppedSpots = []; movingMicResults = []; movingMicCapturedSeconds = []
+            takesChanged()
+            busy = true; movingMicRunning = true; movingMicStopRequested = false
+            movingMicElapsed = 0
+            movingMicTotal = MovingMicPlan.preRollSeconds + plan.secondsPerPass * Double(passes.count)
+            movingMicLive = []
+            defer { busy = false; movingMicRunning = false; statusText = nil; progress = 0 }
+            let micCal = effectiveMicCalibration
+            var averagers = passes.map { _ in MovingMicAverager(noise: plan.noise, config: plan.config) }
+            var offsets = passes.map { _ in 0 }
+            var segmentsDone = passes.map { _ in 0 }
+            var clean = true
+            var appliedGain = 0.0
+
+            func timed(_ seconds: Double, _ body: () async throws -> RecordedTake) async throws -> RecordedTake {
+                let base = movingMicElapsed, start = Date()
+                let ticker = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        guard let self else { return }
+                        self.movingMicElapsed = base + min(seconds, Date().timeIntervalSince(start))
+                        self.progress = self.movingMicProgress
+                    }
+                }
+                defer { ticker.cancel() }
+                let t = try await body()
+                movingMicElapsed = base + seconds
+                progress = movingMicProgress
+                return t
+            }
+
+            statusText = "Listening to the background noise — keep quiet…"
+            let silence = [Float](repeating: 0, count: plan.preRollSamples)
+            let pre = try await timed(MovingMicPlan.preRollSeconds) { try await audio.playRecord(requests[0], signal: silence) }
+            guard let preMic = pre.recording.first else { throw MeasurementError.emptyInput }
+            for i in averagers.indices { averagers[i].addBackground(preMic) }
+            clean = clean && pre.isClean
+
+            var segment = 0
+            while !movingMicStopRequested {
+                let k = segment % passes.count
+                segment += 1
+                guard segmentsDone[k] < plan.segmentsPerPass else {
+                    if segmentsDone.allSatisfy({ $0 >= plan.segmentsPerPass }) { break }
+                    continue
+                }
+                statusText = "Move the mic slowly around the listening area" + (isLeftRight ? " (\(passLabel(k)))…" : "…")
+                let signal = plan.noise.samples(count: plan.segmentSamples, startingAt: offsets[k])
+                let take = try await timed(plan.segmentSeconds) { try await audio.playRecord(requests[k], signal: signal) }
+                guard let mic = take.recording.first else { throw MeasurementError.emptyInput }
+                let loop = take.recording.count > 1 ? take.recording[1] : nil
+                let before = averagers[k]
+                averagers[k] = await Task.detached(priority: .userInitiated) {
+                    var a = before
+                    a.addSegment(mic: mic, loopback: loop)
+                    return a
+                }.value
+                offsets[k] += plan.segmentSamples
+                segmentsDone[k] += 1
+                clean = clean && take.isClean
+                appliedGain = min(appliedGain, take.appliedGainDB)
+                // Live display: each speaker's running average, mic-calibrated.
+                movingMicLive = averagers.compactMap { a in a.currentResponse().map { r in micCal.map { $0.apply(to: r) } ?? r } }
+            }
+            let finished = averagers
+            let results = try await Task.detached(priority: .userInitiated) { try finished.map { try $0.result() } }.value
+            let ms = results.map {
+                WizardAnalysis.movingMicMeasurement($0, micCal: micCal, appliedGainDB: appliedGain, cleanIO: clean)
+            }
+            movingMicResults = results
+            movingMicCapturedSeconds = segmentsDone.map { Double($0) * plan.segmentSeconds }
+            takes = [PositionTake(spot: 1, left: ms[0], right: isLeftRight && ms.count > 1 ? ms[1] : nil, sampleRate: o.sampleRate)]
+            app.settings.update {
+                $0.lastMeasurementOutputUID = o.uid
+                $0.lastMeasurementInputUID = self.inputUID
+            }
+            takesChanged()
+            error = nil
+        } catch MovingMicError.notEnoughSignal {
+            movingMicLive = []
+            error = ErrorMapper.map(WizardRefusal.measurementUnusable("the capture was stopped before enough noise was recorded. Press Start and let it run."))
+        } catch {
+            self.error = ErrorMapper.map(error, context: "Moving-mic measurement")
+        }
+    }
+
+    /// Explicit user action: stop the running capture after the current segment (≈ 1 s). Whatever was captured is
+    /// averaged if it is enough; otherwise nothing is kept.
+    public func stopMovingMic() {
+        guard movingMicRunning else { return }
+        movingMicStopRequested = true
+        statusText = "Stopping…"
+    }
+
+    /// Explicit user action: discard the moving-mic result and capture again.
+    public func redoMovingMic() async {
+        guard !busy else { return }
+        await startMovingMic()
+    }
+
+    /// The Measure step's live (or final) moving-mic plot: each speaker's average and the target.
+    public var movingMicPlot: PlotModel? {
+        let labels = isLeftRight ? ["Left speaker", "Right speaker"] : [movingMicRunning ? "Average so far" : "Moving-mic average"]
+        let finished = movingMicRunning ? nil : [outcome, rightOutcome].compactMap { $0?.response }
+        let curves = (finished?.isEmpty == false ? finished! : movingMicLive)
+        let live = curves.enumerated().map { (label: $0.offset < labels.count ? labels[$0.offset] : "Speaker \($0.offset + 1)", response: $0.element) }
+        return WizardAnalysis.movingMicPlot(live: live, target: effectiveTarget,
+                                            usableRange: movingMicRunning ? nil : usableRangeForFit)
     }
 
     // MARK: Suggested settings
@@ -742,9 +948,16 @@ public final class MeasurementWizardModel {
         let right = isLeftRight ? rightOutcome?.response : nil
         let settings = CalibrationFit.Settings(mode: right == nil ? .single : (stereoFitMode == .linked ? .linked : .separate),
                                                config: cfg)
+        // T48: a target's "limit correction to" range narrows the band this fit runs on; the profile's recipe keeps the
+        // unlimited `settings`, and a retarget applies the limit of whichever target it fits to (as here).
+        let limited: CalibrationFit.Settings
+        do { limited = try ProfileRetargeting.settings(settings, limitedTo: target.correctionLimit) } catch {
+            self.error = ErrorMapper.map(error, context: "Fit")
+            return
+        }
         // The same function a profile's retarget runs (T28), so a refit of the saved measurement equals this fit.
         let outcome = await Task.detached(priority: .userInitiated) {
-            try? CalibrationFit.run(settings, left: measurement, right: right, target: { target.response(on: $0) })
+            try? CalibrationFit.run(limited, left: measurement, right: right, target: { target.response(on: $0) })
         }.value
         guard let outcome else { return }
         stereoFit = outcome.stereo
@@ -775,16 +988,19 @@ public final class MeasurementWizardModel {
     public func saveProfile() {
         guard let fit, let o = outcome, let target = fitTarget else { return refuse(.noFit) }
         let targetResponse = target.response(on: o.response.frequencies)
-        let positionsText = o.positions.count > 1 ? "\(o.positions.count)-position average" : "Listening position"
+        var positionsText = o.positions.count > 1 ? "\(o.positions.count)-position average" : "Listening position"
+        // T38: the snapshot records how it was measured.
+        let method: MeasurementMethod = o.movingMic != nil ? .movingMic : .sweep
+        if let m = o.movingMic { positionsText = "Moving-mic average (\(Int(m.seconds.rounded())) s)" }
         var notes: String
         var profile: Profile
         if let st = stereoFit, let r = rightOutcome {
             let snapL = MeasurementSnapshot(label: "Left speaker, \(positionsText.lowercased())", date: app.environment.now(),
                                             channel: .left, raw: o.response, predictedCorrected: st.left.predicted,
-                                            positions: positionSnapshots(right: false))
+                                            positions: positionSnapshots(right: false), method: method)
             let snapR = MeasurementSnapshot(label: "Right speaker, \(positionsText.lowercased())", date: app.environment.now(),
                                             channel: .right, raw: r.response, predictedCorrected: st.right.predicted,
-                                            positions: positionSnapshots(right: true))
+                                            positions: positionSnapshots(right: true), method: method)
             notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)), "
                 + (st.mode == .linked ? "one linked correction from the left/right average" : "separate left/right corrections")
                 + "; L−R level \(Fmt.db(st.measuredLevelDifferenceDB, decimals: 2)) measured, trims L \(Fmt.db(st.leftTrimDB, decimals: 2)) / R \(Fmt.db(st.rightTrimDB, decimals: 2))."
@@ -799,7 +1015,8 @@ public final class MeasurementWizardModel {
             }
         } else {
             let snapshot = MeasurementSnapshot(label: positionsText, date: app.environment.now(), raw: o.response,
-                                               predictedCorrected: fit.predicted, positions: positionSnapshots(right: false))
+                                               predictedCorrected: fit.predicted, positions: positionSnapshots(right: false),
+                                               method: method)
             notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error in the correctable band \(Fmt.db(fit.correctableBeforeStats.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.correctableAfterStats.rmsDB, decimals: 2, unit: "")) dB. "
                 + (fit.summary ?? ChangeSummary.make(for: fit)).text
             profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
@@ -812,6 +1029,8 @@ public final class MeasurementWizardModel {
         }
         // T28: the fitted target is the first cached fit, so switching away and back is instant.
         profile.stashActiveFit(name: target.displayName, now: app.environment.now())
+        if stereoFit != nil { profile = withArrivalAlignment(profile) }   // T43: delay the nearer speaker (if chosen)
+        if let m = o.movingMic { profile.notes += " " + m.description }   // T38
         if let mic = app.micCals.entry(id: micCalID) {
             profile.notes += " Mic calibration: \(mic.id)\(micCalInverted ? " (inverted)" : "")."
         }
@@ -824,6 +1043,7 @@ public final class MeasurementWizardModel {
         let assignTo = assignToOutput ? outputDevice?.outputIdentity : nil
         do {
             savedProfile = try app.save(profile, assignTo: assignTo, dataSourceOnly: assignToDataSourceOnly)
+            recordHistory()   // T37: keep the measurement in the output's history
             step = .save
             error = nil
         } catch {

@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import MPFit
 import SwiftUI
 
 extension RGB {
@@ -125,7 +126,7 @@ public struct ResponsePlotView: View {
                 RectangleMark(xStart: .value("From", max(region.lowHz, PlotModel.frequencyDomain.lowerBound)),
                               xEnd: .value("To", min(region.highHz, PlotModel.frequencyDomain.upperBound)),
                               yStart: .value("Low", shown.dbRange.lowerBound), yEnd: .value("High", shown.dbRange.upperBound))
-                    .foregroundStyle(Self.regionColor.opacity(0.16))
+                    .foregroundStyle(Self.regionColor.opacity(region.reason == .null ? 0.09 : 0.16))
             }
             ForEach(traces, id: \.element.0.id) { index, pair in
                 let (trace, style) = pair
@@ -205,13 +206,29 @@ public struct ResponsePlotView: View {
     /// Shade of regions left alone by design (T32): neutral grey-blue, distinct from the green trusted tint.
     static let regionColor = Color(red: 0.35, green: 0.40, blue: 0.55)
 
-    /// One line per region left alone, with the swatch used on the chart.
+    /// Caption lines for the regions left alone: narrow dips (room nulls) share one line listing their frequencies,
+    /// every other region gets its own. Kept short so the plot never grows a long list under it.
+    static func regionCaptionLines(_ regions: [PlotRegion]) -> [String] {
+        let nulls = regions.filter { $0.reason == .null }
+        var lines = regions.filter { $0.reason != .null }.map(\.caption)
+        if nulls.count == 1 {
+            lines.append(nulls[0].caption)
+        } else if nulls.count > 1 {
+            let shown = nulls.prefix(6).map { FitRegion.hz(($0.lowHz * $0.highHz).squareRoot()) }.joined(separator: ", ")
+            let more = nulls.count > 6 ? " and \(nulls.count - 6) more" : ""
+            lines.append("\(nulls.count) narrow dips (\(shown)\(more)): room nulls — EQ can't fill them; try moving the speaker or mic")
+        }
+        return lines
+    }
+
+    /// The caption lines of the regions left alone, with the swatch used on the chart.
     private func regionCaptions(_ shown: PlotModel) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(shown.regions) { r in
-                HStack(spacing: 4) {
+            ForEach(Self.regionCaptionLines(shown.regions), id: \.self) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Rectangle().fill(Self.regionColor.opacity(0.35)).frame(width: 12, height: 8)
-                    Text("Left alone — \(r.caption)").font(.caption2).foregroundStyle(.secondary)
+                    Text("Left alone — \(line)").font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

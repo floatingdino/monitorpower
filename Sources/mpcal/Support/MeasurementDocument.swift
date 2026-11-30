@@ -172,6 +172,10 @@ struct MeasurementDocument: Codable, Equatable {
     var recordingChannel: Int?
     /// Input files of an `average`.
     var averagedFrom: [String]?
+    /// T38: "sweep" or "moving-mic" (absent in older files and for sweeps written before T38 = sweep).
+    var method: String?
+    /// T38: moving-mic capture details (magnitude only: no latency/delay fields are set).
+    var movingMic: MovingMicDocumentInfo?
 
     init(createdAt: Date = Date(), source: String, label: String? = nil, response: FrequencyResponse) {
         self.createdAt = createdAt; self.source = source; self.label = label; self.response = response

@@ -97,7 +97,7 @@ database (docs/process-tap.md).
      flag yet, so it also appears once on this machine.
 2. Flip the on/off switch. An explanation card appears. Click **Continue**, and macOS asks for System Audio Recording
    for *MonitorPower*. Click **Allow**.
-   - Worked if the status reads "Correcting all Mac audio" (running).
+   - Worked if the status reads "Correcting <output name>" (running).
    - If you denied it or nothing happened: the card "Allow System Audio Recording" appears with "Open Privacy
      Settings" and "Try Again", and audio keeps playing uncorrected. Allow MonitorPower in the list and click
      Try Again.

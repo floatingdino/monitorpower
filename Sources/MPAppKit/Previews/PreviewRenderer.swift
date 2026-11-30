@@ -80,6 +80,7 @@ public enum PreviewRenderer {
         problems += setupProblems
         problems += CoveragePreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T42
         problems += await MeasureStepPreviews.render(root: scratch, save: { save($0, $1, size: $2, dark: $3) })   // T34
+        problems += await TargetEditorPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })   // T48
 
         // Separate left/right calibration (T23): loopback on output 1, speakers on outputs 2 and 3.
         let lr = app.makeWizard()
@@ -227,6 +228,7 @@ public enum PreviewRenderer {
         await manager.retargetSelected(to: "room.bk-1974")
         if let e = manager.error { problems.append("retarget: \(e.title): \(e.message)") }
         save("more-profiles-retarget", MoreWindowView(manager: manager, effects: effects, initialTab: "profiles"), size: CGSize(width: 900, height: 820))
+        problems += HistoryPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })   // T37
         app.processedMic.stop()
         app.shutdown()
         return Output(files: files, problems: problems)

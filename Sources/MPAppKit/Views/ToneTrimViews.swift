@@ -40,6 +40,7 @@ struct ToneTrimControls: View {
                 .controlSize(compact ? .mini : .small)
                 .accessibilityLabel("\(title) trim")
                 .accessibilityValue(Self.text(value))
+                .accessibilityHint(help)
             Text(Self.text(value))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(value == 0 ? .secondary : .primary)

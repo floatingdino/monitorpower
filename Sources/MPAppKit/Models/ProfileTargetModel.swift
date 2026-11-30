@@ -83,6 +83,54 @@ extension AppModel {
         return result.report
     }
 
+    // MARK: Custom targets (T48)
+
+    /// Profiles whose active target is `targetID`.
+    public func profilesUsingTarget(_ targetID: String) -> [Profile] {
+        profiles.filter { $0.targetID == targetID }
+    }
+
+    /// Profiles that only keep a cached fit for `targetID` (it stays switchable from its stored snapshot).
+    public func profilesCachingTarget(_ targetID: String) -> [Profile] {
+        profiles.filter { $0.targetID != targetID && $0.cachedFit(for: targetID) != nil }
+    }
+
+    /// Removes a custom target from the library (file to the Trash). Refused with `TargetLibraryError.inUse` while it
+    /// is any profile's active target; profiles that only cached a fit for it keep that fit (its curve snapshot is
+    /// stored with the profile), they just can't refit to it any more.
+    public func removeTarget(id: String) throws {
+        let users = profilesUsingTarget(id)
+        if !users.isEmpty {
+            throw TargetLibraryError.inUse(id: id, name: targets.curve(id: id)?.displayName ?? id, profiles: users.map(\.name))
+        }
+        try targets.remove(id: id, trash: environment.trash)
+        reloadStoreState()
+    }
+
+    /// Saves an edited target as a user target (new when `id` is nil, else overwrites that user target) and refreshes
+    /// the views that list targets.
+    @discardableResult
+    public func saveUserTarget(_ target: EditableTarget, name: String, id: String? = nil, sourceID: String? = nil,
+                               sourceName: String? = nil) throws -> TargetCurve {
+        let c = try targets.saveUserTarget(target, name: name, id: id, sourceID: sourceID, sourceName: sourceName)
+        reloadStoreState()
+        return c
+    }
+
+    /// Renames a custom target and refreshes the views.
+    public func renameTarget(id: String, to name: String) throws {
+        try targets.rename(id: id, to: name)
+        reloadStoreState()
+    }
+
+    /// Duplicates a target as a new user target and refreshes the views.
+    @discardableResult
+    public func duplicateTarget(id: String) throws -> TargetCurve {
+        let c = try targets.duplicate(id: id)
+        reloadStoreState()
+        return c
+    }
+
     /// Menu action: retargets the active profile, reporting failures in the menu's error banner.
     public func retargetActiveProfile(to targetID: String) async {
         guard let p = activeProfile?.profile else { return }

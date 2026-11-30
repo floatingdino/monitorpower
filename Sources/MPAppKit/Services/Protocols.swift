@@ -155,6 +155,12 @@ public struct EngineStatus: Equatable, Sendable {
     /// Bypass is level-matched (T31) and the gain it applies to the main output (dB, ≤ 0; 0 when bit-transparent).
     public var levelMatchedBypass = true
     public var bypassGainDB: Double = 0
+    /// The process tap running (T49): `.outputDeviceStream` normally; `.global` after a fallback. nil when stopped.
+    public var tapKind: CorrectionEngine.TapKind?
+    /// The running tap is a mixdown of unknown gain, so corrected audio may be quieter than uncorrected (T49).
+    public var tapGainUnknown = false
+    /// Why the device-stream tap fell back to the global mixdown, if it did.
+    public var tapFallbackReason: String?
 
     public init(phase: EnginePhase = .stopped, output: OutputIdentity? = nil, sampleRate: Double = 0,
                 activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0, callbackLoad: Double = 0,
@@ -186,7 +192,7 @@ public struct EngineStatus: Equatable, Sendable {
 }
 
 /// The correction engine as the app uses it. Live: `LiveCorrectionEngine` (CorrectionEngine in
-/// follow-default mode, global muted-when-tapped tap, attached `ProfileResolver`).
+/// follow-default mode, muted-when-tapped device-stream tap with global fallback, attached `ProfileResolver`).
 ///
 /// Contract mirrored by fakes: once a resolver is attached, the engine consults it before audio
 /// starts on every new output (device or data source change) and again whenever the resolver's

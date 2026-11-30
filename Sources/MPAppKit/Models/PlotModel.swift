@@ -19,11 +19,57 @@ public struct PlotTrace: Identifiable, Equatable, Sendable {
     public var label: String
     public var role: TraceRole
     public var points: [PlotPoint]
+    /// T40: the unsmoothed curve (already level-shifted, reduced by `compact`) that display smoothing is applied to;
+    /// nil for curves that are not re-smoothed (targets, EQ curves, calibration files).
+    public var source: FrequencyResponse?
+    /// Display smoothing the points were drawn with (nil when the trace has no `source`).
+    public var smoothing: DisplaySmoothing?
+    var maxPoints: Int
 
     public init(label: String, role: TraceRole, response: FrequencyResponse, maxPoints: Int = 240) {
         self.label = label
         self.role = role
+        self.maxPoints = maxPoints
         self.points = PlotModel.decimate(response, maxPoints: maxPoints)
+    }
+
+    /// A trace whose display smoothing can be changed (T40): `unsmoothed` is kept (see `compact`) and drawn with
+    /// `smoothing`.
+    public init(label: String, role: TraceRole, unsmoothed: FrequencyResponse, smoothing: DisplaySmoothing = .default,
+                maxPoints: Int = 240) {
+        self.label = label
+        self.role = role
+        self.maxPoints = maxPoints
+        let src = Self.compact(unsmoothed)
+        self.source = src
+        self.smoothing = smoothing
+        self.points = PlotModel.decimate(smoothing.apply(to: src), maxPoints: maxPoints)
+    }
+
+    /// This trace drawn with `smoothing` (unchanged when it has no `source`).
+    public func displayed(with smoothing: DisplaySmoothing) -> PlotTrace {
+        guard let src = source, smoothing != self.smoothing else { return self }
+        var t = self
+        t.smoothing = smoothing
+        t.points = PlotModel.decimate(smoothing.apply(to: src), maxPoints: maxPoints)
+        return t
+    }
+
+    /// Keeps a long response small enough to re-smooth on every redraw: limited to 14 Hz–28 kHz (half an octave of
+    /// margin around the plot so edge bands stay complete) and, above 2048 points, power-smoothed to 1/48 octave
+    /// and resampled at 96 points per octave. Shorter responses are only trimmed.
+    public static func compact(_ r: FrequencyResponse) -> FrequencyResponse {
+        guard let range = r.range else { return r }
+        let lo = max(range.lowerBound, 14), hi = min(range.upperBound, 28_000)
+        guard hi > lo else { return r }
+        let inBand = r.frequencies.indices.filter { r.frequencies[$0] >= lo && r.frequencies[$0] <= hi }
+        if inBand.count <= 2048 {
+            if inBand.count == r.count { return r }
+            return FrequencyResponse(frequencies: inBand.map { r.frequencies[$0] }, magnitudeDB: inBand.map { r.magnitudeDB[$0] })
+        }
+        let fine = r.smoothed(octaveFraction: 48)
+        let grid = FrequencyGrid.logSpaced(fmin: lo, fmax: hi, pointsPerOctave: 96)
+        return fine.resampled(to: grid) ?? fine
     }
 }
 
@@ -57,6 +103,8 @@ public struct PlotModel: Equatable, Sendable {
     /// T32: regions the fitter left alone, shaded and captioned (outside-band regions are not listed: the
     /// trusted-range tint already shows them).
     public var regions: [PlotRegion] = []
+    /// `dbRange` was picked from the data (re-picked when display smoothing changes) rather than given.
+    public var dbRangeIsAutomatic = true
 
     /// This plot with `regions` shaded (inside the plotted span, outside-band regions dropped).
     public func withRegions(_ regions: [FitRegion]) -> PlotModel {
@@ -72,33 +120,50 @@ public struct PlotModel: Equatable, Sendable {
         self.shadeUntrusted = shadeUntrusted
         self.usableRange = usableRange.map { max($0.lowerBound, 20)...min($0.upperBound, 20_000) }
         self.dbRange = dbRange ?? Self.autoRange(traces)
+        self.dbRangeIsAutomatic = dbRange == nil
     }
 
     public var isEmpty: Bool { traces.allSatisfy { $0.points.isEmpty } }
 
-    /// The standard "measured vs target vs predicted" plot. The measurement is 1/6-octave smoothed for
-    /// display, everything is shifted so the measurement's 200 Hz–2 kHz mean is 0 dB, and the target is
+    /// At least one trace can be re-smoothed for display (T40), so a smoothing selector makes sense.
+    public var hasSmoothableTraces: Bool { traces.contains { $0.source != nil } }
+
+    /// This plot with display smoothing `smoothing` applied to every trace that has a `source` (T40). Display only:
+    /// nothing fitted or stored changes. An automatic dB range is re-picked for the new curves.
+    public func displayed(with smoothing: DisplaySmoothing) -> PlotModel {
+        guard hasSmoothableTraces else { return self }
+        var p = self
+        p.traces = traces.map { $0.displayed(with: smoothing) }
+        if dbRangeIsAutomatic, p.traces != traces { p.dbRange = Self.autoRange(p.traces) }
+        return p
+    }
+
+    /// The standard "measured vs target vs predicted" plot. Measured, predicted and verified curves keep their
+    /// unsmoothed data for display smoothing (T40; drawn 1/6-octave smoothed until `displayed(with:)` says otherwise),
+    /// everything is shifted so the measurement's 200 Hz–2 kHz mean is 0 dB, and the target is
     /// level-aligned to it over the same band.
     public static func response(raw: FrequencyResponse?, target: FrequencyResponse?, predicted: FrequencyResponse?,
                                 correction: FrequencyResponse? = nil, verification: FrequencyResponse? = nil,
                                 usableRange: ClosedRange<Double>? = nil) -> PlotModel {
         let band: ClosedRange<Double> = 200...2000
-        let smoothRaw = raw.map { $0.count > 2 ? $0.smoothed(octaveFraction: 6) : $0 }
-        let ref = smoothRaw?.meanLevel(in: band) ?? predicted?.meanLevel(in: band) ?? 0
+        let six = DisplaySmoothing.sixthOctave
+        let rawC = raw.map(PlotTrace.compact)
+        let ref = rawC.flatMap { six.apply(to: $0).meanLevel(in: band) } ?? predicted?.meanLevel(in: band) ?? 0
         var traces: [PlotTrace] = []
-        if let r = smoothRaw { traces.append(PlotTrace(label: "Measured", role: .measurement, response: r.offset(by: -ref))) }
+        if let r = rawC { traces.append(PlotTrace(label: "Measured", role: .measurement, unsmoothed: r.offset(by: -ref))) }
         if let t = target {
             let tl = t.meanLevel(in: band) ?? 0
             traces.append(PlotTrace(label: "Target", role: .target, response: t.offset(by: -tl)))
         }
         if let p = predicted {
-            let pp = p.count > 2 ? p.smoothed(octaveFraction: 6) : p
-            let off = raw == nil ? (pp.meanLevel(in: band) ?? 0) : ref
-            traces.append(PlotTrace(label: "Predicted", role: .predicted, response: pp.offset(by: -off)))
+            let pc = PlotTrace.compact(p)
+            let off = raw == nil ? (six.apply(to: pc).meanLevel(in: band) ?? 0) : ref
+            traces.append(PlotTrace(label: "Predicted", role: .predicted, unsmoothed: pc.offset(by: -off)))
         }
         if let v = verification {
-            let vs = v.count > 2 ? v.smoothed(octaveFraction: 6) : v
-            traces.append(PlotTrace(label: "Verified", role: .verification, response: vs.offset(by: -(vs.meanLevel(in: band) ?? 0))))
+            let vc = PlotTrace.compact(v)
+            traces.append(PlotTrace(label: "Verified", role: .verification,
+                                    unsmoothed: vc.offset(by: -(six.apply(to: vc).meanLevel(in: band) ?? 0))))
         }
         if let c = correction { traces.append(PlotTrace(label: "Correction", role: .correction, response: c)) }
         return PlotModel(traces: traces, usableRange: usableRange)
@@ -111,19 +176,16 @@ public struct PlotModel: Equatable, Sendable {
                                       predictedLeft: FrequencyResponse? = nil, predictedRight: FrequencyResponse? = nil,
                                       usableRange: ClosedRange<Double>? = nil) -> PlotModel {
         let band: ClosedRange<Double> = 200...2000
-        let l = left.count > 2 ? left.smoothed(octaveFraction: 6) : left
-        let r = right.count > 2 ? right.smoothed(octaveFraction: 6) : right
-        let ref = l.meanLevel(in: band) ?? 0
-        var traces = [PlotTrace(label: "Left", role: .measurement, response: l.offset(by: -ref)),
-                      PlotTrace(label: "Right", role: .reference, response: r.offset(by: -ref))]
+        let l = PlotTrace.compact(left), r = PlotTrace.compact(right)
+        let ref = DisplaySmoothing.sixthOctave.apply(to: l).meanLevel(in: band) ?? 0
+        var traces = [PlotTrace(label: "Left", role: .measurement, unsmoothed: l.offset(by: -ref)),
+                      PlotTrace(label: "Right", role: .reference, unsmoothed: r.offset(by: -ref))]
         if let t = target { traces.append(PlotTrace(label: "Target", role: .target, response: t.offset(by: -(t.meanLevel(in: band) ?? 0)))) }
         if let p = predictedLeft {
-            let pp = p.count > 2 ? p.smoothed(octaveFraction: 6) : p
-            traces.append(PlotTrace(label: "Predicted L", role: .predicted, response: pp.offset(by: -ref)))
+            traces.append(PlotTrace(label: "Predicted L", role: .predicted, unsmoothed: p.offset(by: -ref)))
         }
         if let p = predictedRight {
-            let pp = p.count > 2 ? p.smoothed(octaveFraction: 6) : p
-            traces.append(PlotTrace(label: "Predicted R", role: .verification, response: pp.offset(by: -ref)))
+            traces.append(PlotTrace(label: "Predicted R", role: .verification, unsmoothed: p.offset(by: -ref)))
         }
         return PlotModel(traces: traces, usableRange: usableRange)
     }

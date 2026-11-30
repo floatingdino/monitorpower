@@ -74,7 +74,7 @@ private struct ProfilesTab: View {
                     }
                 }
                 HStack {
-                    Button { manager.newEmptyProfile() } label: { Image(systemName: "plus") }.help("New empty profile")
+                    Button { manager.newEmptyProfile() } label: { Image(systemName: "plus") }.help("New empty profile").accessibilityLabel("New empty profile")
                     Button("Import…") {
                         if let u = FilePanels.open() { manager.importProfile(from: u) }
                     }
@@ -112,6 +112,7 @@ private struct ProfilesTab: View {
                             .help(manager.canAudition ? "Play your edits through the running correction" : "Turn correction on to audition")
                     }
                     ProfileTargetSection(manager: manager)
+                    ProfileToneTrimSection(manager: manager)   // T35
                     if let plot = manager.draftPlot { ResponsePlotView(model: plot).frame(height: 200) }
                     if let c = manager.draftCorrectionPlot, !d.measurements.isEmpty {
                         ResponsePlotView(model: c, compact: true).frame(height: 110)
@@ -167,21 +168,24 @@ private struct ProfilesTab: View {
                 ForEach(Array(d.filters.enumerated()), id: \.offset) { i, f in
                     GridRow {
                         Toggle("", isOn: Binding(get: { f.enabled }, set: { var g = f; g.enabled = $0; manager.setFilter(i, g) })).labelsHidden()
+                            .toggleStyle(HitTargetCheckboxStyle()).accessibilityLabel("Filter \(i + 1) enabled")   // T40
                         Picker("", selection: Binding(get: { f.kind }, set: { var g = f; g.kind = $0; manager.setFilter(i, g) })) {
                             Text("Peak").tag(PEQFilter.Kind.peaking); Text("Low shelf").tag(PEQFilter.Kind.lowShelf)
                             Text("High shelf").tag(PEQFilter.Kind.highShelf); Text("Low pass").tag(PEQFilter.Kind.lowPass)
                             Text("High pass").tag(PEQFilter.Kind.highPass)
                         }
-                        .labelsHidden().frame(width: 110)
+                        .labelsHidden().frame(width: 110).accessibilityLabel("Filter \(i + 1) type")
                         TextField("", value: Binding(get: { f.frequency }, set: { var g = f; g.frequency = $0; manager.setFilter(i, g) }),
-                                  format: .number.precision(.fractionLength(0...1))).frame(width: 90)
+                                  format: .number.precision(.fractionLength(0...1))).frame(width: 90).accessibilityLabel("Filter \(i + 1) frequency, hertz")
                         TextField("", value: Binding(get: { f.gainDB }, set: { var g = f; g.gainDB = $0; manager.setFilter(i, g) }),
-                                  format: .number.precision(.fractionLength(1))).frame(width: 70)
+                                  format: .number.precision(.fractionLength(1))).frame(width: 70).accessibilityLabel("Filter \(i + 1) gain, decibels")
                             .disabled(f.kind == .lowPass || f.kind == .highPass)
                         TextField("", value: Binding(get: { f.q }, set: { var g = f; g.q = $0; manager.setFilter(i, g) }),
-                                  format: .number.precision(.fractionLength(2))).frame(width: 60)
-                        Button { manager.removeFilter(i) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                                  format: .number.precision(.fractionLength(2))).frame(width: 60).accessibilityLabel("Filter \(i + 1) Q")
+                        Button { manager.removeFilter(i) } label: { Image(systemName: "minus.circle").minimumHitTarget() }.buttonStyle(.plain)
+                            .help("Remove filter").accessibilityLabel("Remove filter \(i + 1)")
                     }
+                    .controlSize(.large)   // T40: ≥ 24 pt rows
                 }
             }
             Button { manager.addFilter() } label: { Label("Add filter", systemImage: "plus") }.controlSize(.small)
@@ -211,9 +215,9 @@ private struct AssignmentsTab: View {
                             Text("No correction").tag(UUID?.none)
                             ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
                         }
-                        .labelsHidden().frame(width: 220)
-                        Toggle("", isOn: Binding(get: { a.bypassed }, set: { manager.setBypass($0, for: a.match) })).labelsHidden()
-                        Button { manager.removeAssignment(a.match) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                        .labelsHidden().frame(width: 220).accessibilityLabel("Profile")
+                        Toggle("", isOn: Binding(get: { a.bypassed }, set: { manager.setBypass($0, for: a.match) })).labelsHidden().accessibilityLabel("Bypass")
+                        Button { manager.removeAssignment(a.match) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove assignment").accessibilityLabel("Remove assignment")
                     }
                 }
             }
@@ -270,7 +274,7 @@ private struct ChannelPairsSection: View {
                                 Text(row.pair.displayName + (row.isDefault ? " (main)" : "")).monospacedDigit()
                                 Toggle("", isOn: Binding(get: { row.enabled },
                                                          set: { manager.setPairEnabled($0, pair: row.pair, of: d) }))
-                                    .labelsHidden()
+                                    .labelsHidden().accessibilityLabel("Outputs \(row.pair.displayName) on")
                                     .disabled(row.isDefault || row.problem != nil)
                                     .help(row.isDefault ? "The main pair always plays" : "Play the corrected sound on outputs \(row.pair.displayName)")
                                 Picker("", selection: Binding<UUID?>(get: { row.profileID },
@@ -278,10 +282,10 @@ private struct ChannelPairsSection: View {
                                     Text("No correction").tag(UUID?.none)
                                     ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
                                 }
-                                .labelsHidden().frame(width: 220)
+                                .labelsHidden().frame(width: 220).accessibilityLabel("Profile for outputs \(row.pair.displayName)")
                                 Toggle("", isOn: Binding(get: { row.bypassed },
                                                          set: { manager.setPairBypass($0, pair: row.pair, of: d) }))
-                                    .labelsHidden()
+                                    .labelsHidden().accessibilityLabel("Bypass outputs \(row.pair.displayName)")
                                 Text(row.problem ?? row.reason).font(.caption2)
                                     .foregroundStyle(row.problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                             }
@@ -310,7 +314,7 @@ private struct TargetsTab: View {
                         Spacer()
                         Text(manager.app.targets.isBuiltIn(id: t.id) ? "Built-in" : "Imported").font(.caption).foregroundStyle(.secondary)
                         if !manager.app.targets.isBuiltIn(id: t.id) {
-                            Button { manager.removeTarget(t.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                            Button { manager.removeTarget(t.id) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove target").accessibilityLabel("Remove target \(t.displayName)")
                         }
                     }
                 }
@@ -342,7 +346,7 @@ private struct MicCalTab: View {
                             if !used.isEmpty { Text("Used for: " + used.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
                         }
                         Spacer()
-                        Button { manager.removeMicCal(e.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                        Button { manager.removeMicCal(e.id) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove calibration").accessibilityLabel("Remove calibration")
                     }
                 }
             }

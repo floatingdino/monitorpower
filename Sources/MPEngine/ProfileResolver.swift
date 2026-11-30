@@ -80,9 +80,28 @@ public final class ProfileResolver: @unchecked Sendable {
     private var last: Decision?
     private var lastPairs: [PairDecision] = []
     private var callbacks: [UUID: @Sendable (Decision) -> Void] = [:]
+    private var _renderTransform: (@Sendable (Profile) -> Profile)?
 
     public init(store: ProfileStore) {
         self.store = store
+    }
+
+    /// T35: maps a resolved profile to what the engine renders (the app composes tone trims onto the fitted EQ here,
+    /// `Profile.applyingTrims(headroom:)`). Applied to every profile handed to an engine (main pair and additional
+    /// pairs), never to ``resolve(_:)`` / ``resolvePairs(_:)``, which return the stored profile for display.
+    /// nil (default) = profiles are rendered as stored. Setting it re-applies the attached engine's profile.
+    public var renderTransform: (@Sendable (Profile) -> Profile)? {
+        get { lock.withLock { _renderTransform } }
+        set {
+            let e = lock.withLock { () -> CorrectionEngine? in _renderTransform = newValue; return engine }
+            e?.refreshProfile()
+        }
+    }
+
+    /// `profile` as an engine renders it (``renderTransform`` applied).
+    public func renderProfile(_ profile: Profile?) -> Profile? {
+        guard let profile, let t = renderTransform else { return profile }
+        return t(profile)
     }
 
     deinit { detach() }
@@ -145,13 +164,16 @@ public final class ProfileResolver: @unchecked Sendable {
 
     /// The engine settings for an output's additional pairs (invalid pairs left out; they are in ``resolvePairs(_:)``).
     public func pairSettings(_ output: Output) -> [CorrectionEngine.PairSetting] {
-        Self.settings(resolvePairs(output))
+        Self.settings(resolvePairs(output), transform: renderTransform)
     }
 
-    static func settings(_ ds: [PairDecision]) -> [CorrectionEngine.PairSetting] {
+    /// Pairs from assignment rules play the main mix (`PairInput.mainMix`): the app's channel-pair UI promises that a
+    /// switched-on pair plays "the corrected Mac audio" there (T25; kept for T49's device-stream tap, docs/engine.md).
+    static func settings(_ ds: [PairDecision], transform: ((Profile) -> Profile)? = nil) -> [CorrectionEngine.PairSetting] {
         ds.filter { !$0.isInvalidPair }
-            .map { CorrectionEngine.PairSetting(channels: $0.pair.channels, enabled: $0.enabled, profile: $0.profile,
-                                                bypassed: $0.bypassed) }
+            .map { CorrectionEngine.PairSetting(channels: $0.pair.channels, enabled: $0.enabled,
+                                                profile: $0.profile.map { p in transform?(p) ?? p },
+                                                bypassed: $0.bypassed, input: .mainMix) }
     }
 
     /// Called with every decision applied to the attached engine. Returns a token for ``removeDecisionHandler(_:)``.
@@ -170,9 +192,9 @@ public final class ProfileResolver: @unchecked Sendable {
     @discardableResult
     public func apply(for output: Output, to engine: CorrectionEngine) throws -> Decision {
         let d = resolve(output)
-        try engine.apply(profile: d.profile, assignmentBypassed: d.bypassed)
+        try engine.apply(profile: renderProfile(d.profile), assignmentBypassed: d.bypassed)
         let pairs = resolvePairs(output)
-        engine.setPairs(Self.settings(pairs))
+        engine.setPairs(Self.settings(pairs, transform: renderTransform))
         let hs: [@Sendable (Decision) -> Void] = lock.withLock { last = d; lastPairs = pairs; return Array(callbacks.values) }
         for h in hs { h(d) }
         return d
@@ -188,13 +210,13 @@ public final class ProfileResolver: @unchecked Sendable {
             let hs: [@Sendable (Decision) -> Void] = self.lock.withLock { self.last = d; return Array(self.callbacks.values) }
             // Runs on the engine's queue: notify asynchronously so handlers may call back into the engine.
             if !hs.isEmpty { DispatchQueue.global(qos: .utility).async { for h in hs { h(d) } } }
-            return (d.profile, d.bypassed)
+            return (self.renderProfile(d.profile), d.bypassed)
         }
         engine.setPairProvider { [weak self] info in
             guard let self else { return [] }
             let ds = self.resolvePairs(Output(info))
             self.lock.withLock { self.lastPairs = ds }
-            return Self.settings(ds)
+            return Self.settings(ds, transform: self.renderTransform)
         }
         let token = store.addObserver { [weak self] _ in
             guard let self, let e = self.lock.withLock({ self.engine }) else { return }

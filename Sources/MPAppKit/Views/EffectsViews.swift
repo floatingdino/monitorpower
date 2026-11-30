@@ -51,7 +51,7 @@ struct EffectsTab: View {
                         Text("before EQ").tag(InsertPosition.preEQ)
                         Text("after EQ").tag(InsertPosition.postEQ)
                     }
-                    .labelsHidden().frame(width: 120)
+                    .labelsHidden().frame(width: 120).accessibilityLabel("Insert position")
                     Spacer()
                     if let n = effects.notice { Text(n).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -106,13 +106,13 @@ struct EffectRowView: View {
     var body: some View {
         HStack(spacing: 8) {
             VStack(spacing: 0) {
-                Button { onMove(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(isFirst)
-                Button { onMove(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(isLast)
+                Button { onMove(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.plain).disabled(isFirst).accessibilityLabel("Move \(row.name) up")
+                Button { onMove(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.plain).disabled(isLast).accessibilityLabel("Move \(row.name) down")
             }
             .font(.caption2)
             Toggle("", isOn: Binding(get: { !row.bypassed }, set: { onBypass(!$0) }))
                 .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                .help(row.bypassed ? "Bypassed" : "On")
+                .help(row.bypassed ? "Bypassed" : "On").accessibilityLabel("\(row.name) on")
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).fontWeight(.medium).foregroundStyle(row.bypassed ? .secondary : .primary)
                 Group {
@@ -129,6 +129,7 @@ struct EffectRowView: View {
             Text("Mix").font(.caption).foregroundStyle(.secondary)
             Slider(value: Binding(get: { Double(row.mix) }, set: { onMix(Float($0)) }), in: 0...1)
                 .frame(width: 90).disabled(!row.isInstalled)
+                .accessibilityLabel("\(row.name) mix").accessibilityValue("\(Int((row.mix * 100).rounded())) percent")
             Text("\(Int((row.mix * 100).rounded())) %").font(.caption.monospacedDigit()).frame(width: 40, alignment: .trailing)
             if let onPosition, let pos = row.position {
                 Menu {
@@ -136,9 +137,10 @@ struct EffectRowView: View {
                     Button("After the EQ") { onPosition(.postEQ) }.disabled(pos == .postEQ)
                 } label: { Image(systemName: "arrow.left.arrow.right") }
                     .menuStyle(.borderlessButton).frame(width: 34).help("Move before/after the correction EQ")
+                    .accessibilityLabel("Move \(row.name) before or after the EQ")
             }
             Button("Edit…", action: onEdit).controlSize(.small).disabled(!row.isInstalled)
-            Button(action: onRemove) { Image(systemName: "trash") }.buttonStyle(.plain).help("Remove")
+            Button(action: onRemove) { Image(systemName: "trash") }.buttonStyle(.plain).help("Remove").accessibilityLabel("Remove \(row.name)")
         }
         .padding(.vertical, 2)
     }
@@ -164,6 +166,7 @@ struct GenericParameterList: View {
                     Slider(value: Binding(get: { Double(r.info.value) },
                                           set: { model.set(Float($0), for: r.info.address); rows = model.rows }),
                            in: Double(r.info.minValue)...Double(r.info.maxValue))
+                    .accessibilityLabel(r.info.displayName).accessibilityValue(r.display)
                 }
             }
         }
@@ -264,6 +267,7 @@ struct SidetoneSection: View {
                     Toggle("Sidetone", isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })).toggleStyle(.switch)
                     LabeledContent("Level") {
                         Slider(value: Binding(get: { model.settings.gainDB }, set: { model.setGain($0.rounded()) }), in: -60...12)
+                            .accessibilityLabel("Sidetone level").accessibilityValue("\(Int(model.settings.gainDB)) dB")
                         Text("\(Int(model.settings.gainDB)) dB").monospacedDigit().frame(width: 56, alignment: .trailing)
                     }
                     Picker("Low cut", selection: Binding(get: { model.settings.highPassHz ?? 0 }, set: { model.setHighPass($0 > 0 ? $0 : nil) })) {

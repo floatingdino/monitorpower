@@ -102,14 +102,16 @@ struct InputStripCard: View {
                 Toggle("FX", isOn: Binding(get: { !strip.fxBypassed }, set: { model.setFXBypassed(strip.id, !$0) }))
                     .toggleStyle(.switch).controlSize(.mini).help(strip.fxBypassed ? "Effects bypassed" : "Effects on")
                 Toggle("Mute", isOn: Binding(get: { strip.muted }, set: { model.setMuted(strip.id, $0) })).controlSize(.small)
-                Button { model.removeStrip(strip.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain).help("Remove strip")
+                Button { model.removeStrip(strip.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain).help("Remove strip").accessibilityLabel("Remove strip")
             }
             HStack(spacing: 8) {
                 Text("Trim").font(.caption).foregroundStyle(.secondary)
                 Slider(value: Binding(get: { strip.gainDB }, set: { model.setGain(strip.id, $0.rounded()) }), in: -60...24).frame(width: 130)
+                    .accessibilityLabel("Trim").accessibilityValue("\(Int(strip.gainDB)) dB")
                 Text("\(Int(strip.gainDB)) dB").font(.caption.monospacedDigit()).frame(width: 46, alignment: .trailing)
                 Text(strip.layout.isStereo ? "Balance" : "Pan").font(.caption).foregroundStyle(.secondary)
                 Slider(value: Binding(get: { strip.pan }, set: { model.setPan(strip.id, ($0 * 20).rounded() / 20) }), in: -1...1).frame(width: 100)
+                    .accessibilityLabel(strip.layout.isStereo ? "Balance" : "Pan").accessibilityValue(Self.panLabel(strip.pan))
                 Text(Self.panLabel(strip.pan)).font(.caption.monospacedDigit()).frame(width: 34, alignment: .leading)
                 Spacer()
                 if let l = model.latencyText(strip.id) { Text(l).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
@@ -184,7 +186,7 @@ struct InputRouteRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Toggle("", isOn: Binding(get: { route.enabled }, set: { model.setRouteEnabled(route.id, in: stripID, $0) }))
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .toggleStyle(.switch).controlSize(.mini).labelsHidden().accessibilityLabel("Route enabled")
             Label(Self.kindLabel(route.destination.kind), systemImage: Self.icon(route.destination.kind))
                 .font(.caption).frame(width: 110, alignment: .leading)
             if route.destination.kind == .processedMic {
@@ -196,18 +198,18 @@ struct InputRouteRow: View {
                     }
                     ForEach(model.outputs) { d in Text(d.name).tag(d.uid) }
                 }
-                .labelsHidden().frame(width: 180)
+                .labelsHidden().frame(width: 180).accessibilityLabel("Route output")
                 Picker("", selection: Binding(get: { route.destination.channels }, set: { model.setRouteChannels(route.id, in: stripID, $0) })) {
                     ForEach(model.channelChoices(forOutput: route.destination.deviceUID), id: \.self) { c in
                         Text(InputFXModel.channelLabel(c)).tag(c)
                     }
                 }
-                .labelsHidden().frame(width: 100)
+                .labelsHidden().frame(width: 100).accessibilityLabel("Route channels")
             }
             Slider(value: Binding(get: { route.levelDB }, set: { model.setRouteLevel(route.id, in: stripID, $0.rounded()) }), in: -60...12)
-                .frame(width: 90)
+                .frame(width: 90).accessibilityLabel("Route level").accessibilityValue("\(Int(route.levelDB)) dB")
             Text("\(Int(route.levelDB)) dB").font(.caption.monospacedDigit()).frame(width: 46, alignment: .trailing)
-            Button { model.removeRoute(route.id, from: stripID) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("Remove route")
+            Button { model.removeRoute(route.id, from: stripID) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("Remove route").accessibilityLabel("Remove route")
         }
         .opacity(route.enabled ? 1 : 0.6)
     }

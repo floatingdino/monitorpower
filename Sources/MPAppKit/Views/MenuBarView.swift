@@ -26,6 +26,7 @@ public struct MenuBarView: View {
                     NoticeText(text: notice, systemImage: "exclamationmark.triangle")
                 }
                 outputSection
+                CoverageMenuSection(app: model)   // T42: "All audio corrected" / "2 apps not corrected"
                 Divider()
                 SidetoneSection(model: model.sidetone, compact: true)
                 Divider()
@@ -112,6 +113,7 @@ public struct MenuBarView: View {
                 }
                 profilePicker(for: out)
                 if let p = model.activeProfile?.profile { ActiveProfileTargetMenu(model: model, profile: p) }
+                if let p = model.activeProfile?.profile { ActiveProfileToneTrims(model: model, profile: p) }   // T35
                 if let info = model.activeProfile {
                     Text(info.reason + (info.problem.map { " — \($0)" } ?? "")).font(.caption2).foregroundStyle(.secondary)
                 }

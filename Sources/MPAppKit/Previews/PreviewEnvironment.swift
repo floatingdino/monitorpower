@@ -219,7 +219,7 @@ extension AppEnvironment {
     /// In-memory environment for previews (support data under `root`).
     static func preview(root: URL) -> (AppEnvironment, PreviewAutoEqTransport) {
         let transport = PreviewAutoEqTransport()
-        let env = AppEnvironment(
+        var env = AppEnvironment(
             paths: AppPaths(support: root.appendingPathComponent("Support", isDirectory: true)),
             flags: AppLaunchFlags(safeMode: false),
             engine: PreviewEngine(output: PreviewDevices.interface.outputIdentity),
@@ -231,6 +231,7 @@ extension AppEnvironment {
                                processedMic: PreviewProcessedMic(), defaultInput: PreviewDefaultInput(),
                                inputMetering: PreviewMetering(),
                                inputFX: PreviewInputFXHost(outputTraits: InputFXPreviewScenario.outputTraits)))
+        env.coverage = StaticCoverageProbe(PreviewCoverage.allCorrected)   // T42: never the live HAL probe
         return (env, transport)
     }
 }

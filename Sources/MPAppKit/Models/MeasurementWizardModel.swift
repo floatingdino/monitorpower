@@ -81,7 +81,9 @@ public final class MeasurementWizardModel {
     /// Parametric controls applied when the selected target is a parametric room target.
     public var roomBassShelfDB: Double = 4
     public var roomTiltDBPerOctave: Double = -0.8
-    public var positions: Int = 1
+    /// Number of microphone spots (1 = "centre only"; the wizard offers 1, 3, 5, 9; clamped to 1…9). Lowering it drops
+    /// the takes of spots beyond the new count.
+    public var positions: Int = 1 { didSet { positionsChanged(from: oldValue) } }
     public var sweepDuration: Double = 6
     /// Back-to-back sweeps per pass, synchronously averaged (1…8).
     public var sweepRepeats: Int = 1
@@ -100,11 +102,16 @@ public final class MeasurementWizardModel {
     @ObservationIgnored private var liveMeterTask: Task<Void, Never>?
 
     // MARK: Measure / result
-    public private(set) var completed: [PositionMeasurement] = []
-    /// The (left speaker's, in left/right mode) combined measurement.
+    /// T34: the measured spots, in spot order (one take per spot; a redo replaces it).
+    public private(set) var takes: [PositionTake] = []
+    /// T34: spots the user dropped (skipped); measuring one again brings it back.
+    public private(set) var droppedSpots: Set<Int> = []
+    /// The (left speaker's, in left/right mode) measurements, in spot order.
+    public var completed: [PositionMeasurement] { takes.map(\.left) }
+    /// The (left speaker's, in left/right mode) combined measurement: the running average while measuring.
     public private(set) var outcome: MeasurementOutcome?
     /// Right speaker's positions and combined measurement (left/right mode only).
-    public private(set) var completedRight: [PositionMeasurement] = []
+    public var completedRight: [PositionMeasurement] { takes.compactMap(\.right) }
     public private(set) var rightOutcome: MeasurementOutcome?
 
     // MARK: Fit
@@ -330,7 +337,7 @@ public final class MeasurementWizardModel {
         case .setup: break
         case .levelCheck: guard canLeaveSetup else { return refuse(setupProblems.first ?? .noOutputSelected) }
         case .measure: guard canStartMeasuring else { return refuse(levelRefusal ?? .levelNotChecked) }
-        case .result: guard outcome != nil else { return }
+        case .result: guard outcome != nil, !takes.isEmpty else { return }
         case .fit: guard measurementsUsable else { return refuse(.measurementUnusable(unusableReason)) }
         case .save, .verify: guard fit != nil else { return refuse(.noFit) }
         }
@@ -463,8 +470,102 @@ public final class MeasurementWizardModel {
 
     // MARK: Measuring
 
-    public var nextPosition: Int { completed.count + 1 }
-    public var allPositionsDone: Bool { completed.count >= positions }
+    /// The spots on the position map for the current count (centre first).
+    public var spots: [MeasurementSpot] { MeasurementSpotLayout.spots(count: positions) }
+    /// The next spot to measure: the first that is neither measured nor dropped (nil = all done).
+    public var nextSpot: Int? {
+        let measured = Set(takes.map(\.spot))
+        return (1...max(positions, 1)).first { !measured.contains($0) && !droppedSpots.contains($0) }
+    }
+    /// The next spot's number (`positions + 1` when all are done).
+    public var nextPosition: Int { nextSpot ?? positions + 1 }
+    public var allPositionsDone: Bool { nextSpot == nil }
+    /// "Centre only" quick mode: one position, and the wizard moves straight on to the result.
+    public var isCentreOnly: Bool { positions == 1 }
+
+    /// The take of `spot`, if measured.
+    public func take(spot: Int) -> PositionTake? { takes.first { $0.spot == spot } }
+
+    /// State of a spot on the map.
+    public func spotState(_ spot: Int) -> SpotState {
+        if take(spot: spot) != nil { return consistency(spot: spot).contains { $0.trebleFlagged } ? .flagged : .measured }
+        if droppedSpots.contains(spot) { return .dropped }
+        return spot == nextSpot ? .next : .pending
+    }
+
+    /// The map's label for a spot: "Position 2 (left)".
+    public func spotLabel(_ spot: Int) -> String {
+        let name = MeasurementSpotLayout.spots(count: MeasurementSpotLayout.maxCount).first { $0.number == spot }?.name
+        return "Position \(spot)" + (name.map { " (\($0))" } ?? "")
+    }
+
+    /// Where to put the mic for `spot`, in words ("40 cm to the left of the centre spot").
+    public func spotInstruction(_ spot: Int) -> String {
+        guard let s = MeasurementSpotLayout.spots(count: MeasurementSpotLayout.maxCount).first(where: { $0.number == spot }) else { return "" }
+        if s.x == 0 && s.y == 0 { return "Put the mic at the centre of the listening position, where your head is." }
+        func cm(_ v: Double) -> String { "\(Int(abs(v).rounded())) cm" }
+        var parts: [String] = []
+        if s.y != 0 { parts.append(s.y > 0 ? "\(cm(s.y)) forward (towards the speakers)" : "\(cm(s.y)) back") }
+        if s.x != 0 { parts.append(s.x < 0 ? "\(cm(s.x)) to the left" : "\(cm(s.x)) to the right") }
+        return "Move the mic " + parts.joined(separator: " and ") + " of the centre spot."
+    }
+
+    /// The user can leave the Measure step for the result (at least one position measured, nothing running).
+    public var canContinueToResult: Bool { !busy && !takes.isEmpty && outcome != nil }
+
+    /// Explicit user action: continue to the result with the positions measured so far.
+    public func continueToResult() { goTo(.result) }
+
+    /// Mic-angle reminder matching the selected calibration file's orientation (0° / 90°) where it is known.
+    public var micAimHint: String {
+        let toward = isLeftRight ? "at the point midway between the speakers" : "at the speaker(s)"
+        guard let cal = app.micCals.entry(id: micCalID)?.calibration else {
+            return "No calibration file: point the mic \(toward), the same way at every spot."
+        }
+        switch cal.orientation {
+        case .ninetyDegrees?:
+            return "90° calibration: point the mic straight up at the ceiling at every spot (don't aim it at the speakers)."
+        case .onAxis?:
+            return "0° calibration: point the mic \(toward) at every spot, level with the tweeters."
+        case nil:
+            return "The calibration file doesn't say 0° or 90°: point the mic the same way at every spot — straight up for a 90° file, \(toward) for a 0° file."
+        }
+    }
+
+    /// Ear-height reminder shown with the map.
+    public static let earHeightHint = "Mic capsule at ear height where your head is (seated: usually 1.1–1.2 m), on a stand, not hand-held."
+
+    /// Per-position consistency of `spot` against the other measured positions (T34): one entry per speaker
+    /// (left/right mode: left then right). Empty with fewer than two positions.
+    public func consistency(spot: Int) -> [PositionConsistency] {
+        guard let i = takes.firstIndex(where: { $0.spot == spot }) else { return [] }
+        var out: [PositionConsistency] = []
+        if let c = WizardAnalysis.consistency(takes.map(\.left), usableRange: outcome?.usableRange), i < c.count { out.append(c[i]) }
+        if isLeftRight, takes.allSatisfy({ $0.right != nil }),
+           let c = WizardAnalysis.consistency(takes.compactMap(\.right), usableRange: rightOutcome?.usableRange), i < c.count {
+            out.append(c[i])
+        }
+        return out
+    }
+
+    /// Plain-language consistency notes for `spot` (nil when it agrees with the others or is the only position).
+    public func consistencyNotes(spot: Int) -> [String] {
+        let checks = consistency(spot: spot)
+        return checks.enumerated().compactMap { k, c in
+            let speaker = isLeftRight ? (k == 0 ? "Left speaker: " : "Right speaker: ") : ""
+            return WizardAnalysis.consistencyText(c, spot: spot).map { speaker + $0 }
+        }
+    }
+
+    private func positionsChanged(from old: Int) {
+        let clamped = min(max(positions, 1), MeasurementSpotLayout.maxCount)
+        if clamped != positions { positions = clamped; return }
+        guard positions != old else { return }
+        let before = takes.count
+        takes.removeAll { $0.spot > positions }
+        droppedSpots = droppedSpots.filter { $0 <= positions }
+        if takes.count != before { takesChanged() }
+    }
 
     /// Both (or, in together mode, the one) combined measurements can be fitted.
     public var measurementsUsable: Bool {
@@ -483,11 +584,33 @@ public final class MeasurementWizardModel {
     }
 
     /// Explicit user action: sweep the next microphone position (left/right mode: the left speaker, then the
-    /// right). When all positions are done the result is combined and the wizard moves to `.result`.
+    /// right). Every finished position updates the running average (`outcome`). In "centre only" mode (one
+    /// position) the wizard then moves straight to `.result`; with several positions it stays on `.measure`, so any
+    /// position can be redone or dropped before `continueToResult()`.
     public func measureNextPosition() async {
+        guard let spot = nextSpot else { return }
+        await measure(spot: spot)
+    }
+
+    /// Explicit user action: measure `spot` again, replacing its take (or bringing a dropped spot back).
+    public func redoPosition(_ spot: Int) async {
+        guard (1...positions).contains(spot) else { return }
+        await measure(spot: spot)
+    }
+
+    /// Drops `spot`'s take (if any) and skips that spot; the average is recomputed from the rest.
+    public func dropPosition(_ spot: Int) {
+        guard !busy, (1...positions).contains(spot) else { return }
+        takes.removeAll { $0.spot == spot }
+        droppedSpots.insert(spot)
+        takesChanged()
+    }
+
+    private func measure(spot: Int) async {
         guard !busy else { return }
         guard canStartMeasuring else { return refuse(levelRefusal ?? setupProblems.first ?? .levelNotChecked) }
-        if step < .measure { step = .measure }
+        // A (re)measurement always happens on the Measure step: it replaces the average a later step was built on.
+        if step != .measure { step = .measure }
         do {
             let passes = sweepPasses
             let requests = try passes.map { try makeRequest(tail: 0.5, outputChannels: $0) }
@@ -501,7 +624,7 @@ public final class MeasurementWizardModel {
             let micCal = effectiveMicCalibration
             var measured: [PositionMeasurement] = []
             for (k, (req, _)) in requests.enumerated() {
-                let where_ = positions > 1 ? "position \(nextPosition) of \(positions)" : ""
+                let where_ = positions > 1 ? "position \(spot) of \(positions)" : ""
                 let what = [where_, passLabel(k)].filter { !$0.isEmpty }.joined(separator: " — ")
                 statusText = what.isEmpty ? "Measuring…" : "Measuring \(what)…"
                 let seconds = Double(sweep.playback.count) / o.sampleRate + req.tailSeconds
@@ -512,41 +635,47 @@ public final class MeasurementWizardModel {
                     try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
                 }.value)
             }
-            // Append only after every pass of this position succeeded, so left and right stay paired.
-            completed.append(measured[0])
-            if isLeftRight, measured.count > 1 { completedRight.append(measured[1]) }
+            // Store only after every pass of this position succeeded, so left and right stay paired.
+            let take = PositionTake(spot: spot, left: measured[0], right: isLeftRight && measured.count > 1 ? measured[1] : nil,
+                                    sampleRate: o.sampleRate)
+            takes.removeAll { $0.spot == spot }
+            takes.append(take)
+            takes.sort { $0.spot < $1.spot }
+            droppedSpots.remove(spot)
             app.settings.update {
                 $0.lastMeasurementOutputUID = o.uid
                 $0.lastMeasurementInputUID = self.inputUID
                 $0.sweepDuration = self.sweepDuration
                 $0.sweepRepeats = self.sweepRepeats
             }
-            if allPositionsDone {
-                let settings = SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
-                let left = completed, right = completedRight, lr = isLeftRight
-                var combined = try await Task.detached { try WizardAnalysis.combine(left, sampleRate: o.sampleRate) }.value
-                combined.sweep = settings
-                outcome = combined
-                if lr {
-                    var r = try await Task.detached { try WizardAnalysis.combine(right, sampleRate: o.sampleRate) }.value
-                    r.sweep = settings
-                    rightOutcome = r
-                } else {
-                    rightOutcome = nil
-                }
-                fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
-                step = .result
-            }
+            takesChanged()
             error = nil
+            if isCentreOnly && allPositionsDone && outcome != nil { step = .result }
         } catch {
             self.error = ErrorMapper.map(error, context: "Measurement")
         }
     }
 
+    /// Recomputes the running average(s) from `takes` and invalidates anything derived from the old average.
+    private func takesChanged() {
+        let settings = SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
+        let rate = takes.first?.sampleRate ?? outputDevice?.sampleRate ?? 48_000
+        outcome = try? WizardAnalysis.combine(completed, sampleRate: rate)
+        outcome?.sweep = settings
+        let right = completedRight
+        if isLeftRight, !right.isEmpty, right.count == takes.count {
+            rightOutcome = try? WizardAnalysis.combine(right, sampleRate: rate)
+            rightOutcome?.sweep = settings
+        } else {
+            rightOutcome = nil
+        }
+        fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
+    }
+
     /// Discards the measurements and returns to the level step.
     public func measureAgain() {
         guard !busy else { return }
-        completed = []; completedRight = []; outcome = nil; rightOutcome = nil
+        takes = []; droppedSpots = []; outcome = nil; rightOutcome = nil
         fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
         step = .levelCheck
         lastReading = nil
@@ -651,9 +780,11 @@ public final class MeasurementWizardModel {
         var profile: Profile
         if let st = stereoFit, let r = rightOutcome {
             let snapL = MeasurementSnapshot(label: "Left speaker, \(positionsText.lowercased())", date: app.environment.now(),
-                                            channel: .left, raw: o.response, predictedCorrected: st.left.predicted)
+                                            channel: .left, raw: o.response, predictedCorrected: st.left.predicted,
+                                            positions: positionSnapshots(right: false))
             let snapR = MeasurementSnapshot(label: "Right speaker, \(positionsText.lowercased())", date: app.environment.now(),
-                                            channel: .right, raw: r.response, predictedCorrected: st.right.predicted)
+                                            channel: .right, raw: r.response, predictedCorrected: st.right.predicted,
+                                            positions: positionSnapshots(right: true))
             notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)), "
                 + (st.mode == .linked ? "one linked correction from the left/right average" : "separate left/right corrections")
                 + "; L−R level \(Fmt.db(st.measuredLevelDifferenceDB, decimals: 2)) measured, trims L \(Fmt.db(st.leftTrimDB, decimals: 2)) / R \(Fmt.db(st.rightTrimDB, decimals: 2))."
@@ -668,7 +799,7 @@ public final class MeasurementWizardModel {
             }
         } else {
             let snapshot = MeasurementSnapshot(label: positionsText, date: app.environment.now(), raw: o.response,
-                                               predictedCorrected: fit.predicted)
+                                               predictedCorrected: fit.predicted, positions: positionSnapshots(right: false))
             notes = "Fitted to \(target.displayName) over \(Fmt.range(fit.band)); RMS error in the correctable band \(Fmt.db(fit.correctableBeforeStats.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(fit.correctableAfterStats.rmsDB, decimals: 2, unit: "")) dB. "
                 + (fit.summary ?? ChangeSummary.make(for: fit)).text
             profile = Profile(name: profileName.isEmpty ? "Measured profile" : profileName, kind: profileKind,
@@ -698,6 +829,18 @@ public final class MeasurementWizardModel {
         } catch {
             self.error = ErrorMapper.map(error, context: "Couldn't save the profile")
         }
+    }
+
+    /// T34: the per-position responses of one speaker for the profile's snapshot (nil for a single position).
+    func positionSnapshots(right: Bool) -> [MeasurementSnapshot.PositionResponse]? {
+        guard takes.count > 1 else { return nil }
+        let out = takes.compactMap { t -> MeasurementSnapshot.PositionResponse? in
+            guard let m = right ? t.right : t.left else { return nil }
+            // Magnitude only: the average is a power average, phase isn't used.
+            return .init(spot: t.spot, label: spotLabel(t.spot),
+                         raw: FrequencyResponse(frequencies: m.response.frequencies, magnitudeDB: m.response.magnitudeDB))
+        }
+        return out.count > 1 ? out : nil
     }
 
     // MARK: Verify
@@ -745,6 +888,21 @@ public final class MeasurementWizardModel {
     }
 
     // MARK: Plots
+
+    /// T34: the Measure step's overlay of every measured position plus the running average (left speaker in
+    /// left/right mode; `right: true` for the right speaker).
+    public func positionOverlayPlot(right: Bool = false) -> PlotModel? {
+        let ms: [(spot: Int, measurement: PositionMeasurement)] = takes.compactMap { t in
+            guard let m = right ? t.right : t.left else { return nil }
+            return (t.spot, m)
+        }
+        let checks = WizardAnalysis.consistency(ms.map(\.measurement), usableRange: (right ? rightOutcome : outcome)?.usableRange)
+        let rows = ms.enumerated().map { i, m in (spot: m.spot, measurement: m.measurement, flagged: checks?[i].trebleFlagged ?? false) }
+        let avg = right ? rightOutcome : outcome
+        return WizardAnalysis.positionOverlayPlot(takes: rows, average: avg?.response,
+                                                  target: avg.flatMap { o in effectiveTarget?.response(on: o.response.frequencies) },
+                                                  usableRange: avg?.usableRange)
+    }
 
     public var resultPlot: PlotModel? {
         guard let o = outcome else { return nil }

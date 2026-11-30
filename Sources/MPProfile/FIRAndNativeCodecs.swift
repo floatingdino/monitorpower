@@ -61,6 +61,7 @@ public enum FIRExport {
     public static func writeImpulseWAV(for profile: Profile, sampleRate: Double, length: Int, to url: URL,
                                        fadeOutLength: Int = 0, forceStereo: Bool = false,
                                        format: WAV.SampleFormat = .float32) throws {
+        let profile = profile.trimsAppliedForExport   // T35: trims included in the impulse
         let l = try impulseResponse(of: profile.eq(for: .left), sampleRate: sampleRate, length: length, fadeOutLength: fadeOutLength)
         if profile.isStereoLinked && !forceStereo {
             try writeWAV(taps: l, sampleRate: sampleRate, to: url, format: format)

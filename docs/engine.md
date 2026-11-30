@@ -23,16 +23,21 @@ Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `Render
 
 Tap sources (`CorrectionEngine.TapSource`):
 
-* `.global(mute:excludedPIDs:)` — stereo mixdown of every process except ours. Product default with `.mutedWhenTapped`.
-* `.outputDeviceOnly(mute:)` — experimental: same but restricted (`CATapDescription.deviceUID`) to what is sent to the
-  output device, so apps pinned to *other* devices are not captured/muted/redirected. Unverified live.
-* `.processes(pids:deviceUID:stream:)` — unmuted tap of specific processes (optionally one device stream). Tests/diagnostics.
+* `.outputDeviceStream(mute:excludedPIDs:)` — **product default since T49** (with `.mutedWhenTapped`): every process
+  except ours on the output device's stream that carries the main channels. Unity gain, the stream's channel layout.
+  Falls back to `.global` when it can't be used. See "Device-stream tap (T49)" below.
+* `.global(mute:excludedPIDs:)` — stereo mixdown of every process except ours. **Not unity gain** (−6.2 dB measured on a
+  4-channel Scarlett, ≈ −20.7 dB on a 32-channel device; docs/process-tap.md). Product default until T49; now the fallback.
+* `.outputDeviceOnly(mute:)` — experimental: same mixdown but restricted (`CATapDescription.deviceUID`) to what is sent
+  to the output device, so apps pinned to *other* devices are not captured/muted/redirected. Same unknown gain.
+* `.processes(pids:deviceUID:stream:)` — unmuted tap of specific processes (optionally one device stream). Tests/diagnostics
+  (`LiveSelfTest`); never channel-mapped (its device is not the output device).
 
 Product wiring (T13/T14 is a few lines):
 
 ```swift
 let engine = CorrectionEngine(configuration: .init(output: .followDefault,
-                                                   source: .global(mute: .mutedWhenTapped),
+                                                   source: .outputDeviceStream(mute: .mutedWhenTapped),
                                                    allowPhysicalOutput: true, ioBufferFrames: 256))
 let resolver = ProfileResolver(store: ProfileStore())
 resolver.attach(to: engine)      // per-device profile on every output change + on store edits
@@ -191,6 +196,72 @@ stereo pairs at once, each pair with its own profile.
 * **Unverified live**: rendering several pairs on a real multi-output interface (needs the System Audio Recording
   permission and someone at the outputs). Per-pair *measurement* in the wizard is not built; measure each pair with
   the wizard's output channel selection and assign the result to the pair.
+* **Pair input (T49)**: `PairSetting.input` — `.mainMix` (the T25 behaviour above: the main input duplicated onto the
+  pair) or `.ownChannels` (what apps sent to the pair's own channels; engine default for a bare `PairSetting`). See
+  the next section for what changes with the device-stream tap.
+
+## Device-stream tap (T49)
+
+**Why.** The global stereo mixdown tap is not unity gain: on the user's Scarlett 2i4 (4 outputs, one stream) a
+−40.00 dBFS tone arrived at −46.17 dBFS, so correction-on was ~6 dB quieter than correction-off; on a 32-channel device
+the mixdown scaled by ≈ −20.7 dB. The device-stream tap (`CATapDescription(excludingProcesses:deviceUID:stream:)`)
+delivered −40.00 dBFS on tap channels 0/1 (measurements: docs/process-tap.md). The app's product configuration
+(`LiveCorrectionEngine.productConfiguration`) now uses `.outputDeviceStream(mute: .mutedWhenTapped)`.
+
+**Which stream.** `AudioDevice.outputStreams()` (MPAudio, new: stream index + first device channel + channel count from
+`kAudioDevicePropertyStreams` / `kAudioStreamPropertyVirtualFormat`) and `CorrectionEngine.streamTapPlan(mainChannels:
+streams:)` pick the one stream that carries all main output channels. Channels on other streams are not tapped, so they
+are not muted and play normally (uncorrected).
+
+**Channel mapping rule** (tap channel k = device channel `stream.firstChannel + k`; `RenderState.TapMap`):
+
+| Device channel | Gets |
+|---|---|
+| main output channel c | tap channel `c − first` through the main `EQRenderer` (1:1, unity; pre insert, post insert and `Status.outputLevel` as before — the pre insert now runs on the main channels only) |
+| channel of a lane (additional pair) inside the stream, pair **on** | the pair's `EQRenderer` on `.ownChannels` → tap channels of the pair; `.mainMix` → the main input (after the pre insert), i.e. T25 |
+| channel of a lane inside the stream, pair **off** | its own tap channel, copied bit-exact; the 20 ms enable fade crossfades between that and the rendered pair |
+| any other tap channel (no main, no lane: odd last channel, lanes beyond `maxAdditionalPairs`, a pair straddling the stream edge) | copied bit-exact to its own device channel |
+| channel on another stream | not tapped, not muted; written only by a lane that is on (see below) |
+
+So with the stream tap, audio an app sends to e.g. outs 3–4 keeps playing (it would otherwise vanish: the tap is muted).
+Lanes on another stream can't be served by this tap: `.mainMix` lanes behave as in T25 (main input duplicated, and
+the apps' own, unmuted audio on those channels plays alongside), `.ownChannels` lanes fall back to the main mix; both
+are listed in `Status.pairProblems` while running. With a mixdown tap (`.global` or the fallback) every lane behaves as in
+T25 and `.ownChannels` lanes are noted as playing the main mix. A lane's input is a per-lane word the IO thread reads
+each cycle (`setPairs` changes it without a restart; the switch itself is not faded).
+
+**Pair decision (what a T25 user hears).** The app's Devices tab promises "switch a pair on and the corrected Mac audio
+also plays there" (docs/user-guide.md), so `ProfileResolver.pairSettings` asks for `.mainMix`: an enabled pair sounds
+exactly as before. What changes: (1) channels of pairs that are **off** (and any other untouched channel on the main
+stream) now carry what apps send there instead of being muted/silent; (2) while a pair is **on** with `.mainMix`, audio
+apps send to that pair's own channels is replaced by the main mix (as before, when the mixdown captured and muted it).
+`.ownChannels` is available in the engine for a later UI choice ("process what apps send to this pair").
+
+**Fallback.** If there is no readable stream layout, the main channels are not on one stream, the stream has more than
+`RenderState.maxInputs` (64) channels, creating/starting the stream tap fails, or the tap's channel count differs from
+the stream's, the engine builds `.global` with the same mute behaviour and excluded PIDs. `Status.tapKind`
+(`.outputDeviceStream` / `.global` / …), `Status.tapGainUnknown` (true for every mixdown kind: the app should say that
+corrected audio may be quieter), `Status.tapFallbackReason` and `Status.tapStream` report it; `EngineStatus` mirrors
+`tapKind`, `tapGainUnknown`, `tapFallbackReason`. Every rebuild (device / rate change, watchdog) tries the stream tap
+again. A first-cycle watchdog failure (permission) does not fall back.
+
+**Realtime.** All mapping tables (main tap index, lane tap indices, passthrough list, per-cycle pointers) are
+preallocated at build; per cycle the IO thread only walks the buffer lists. `testMappedIOCycleIsRealtimeSafe`: 8-channel
+tap, main + one own-input lane + 4 passthrough channels ×2000 while another thread toggles the lane's enable and input:
+0 allocations (debug: retain/release on closure contexts as for the other IO-body probes).
+
+**Tests** (`T49StreamTapTests`, offline through the IO-cycle hooks): 4-channel tap with a flat main on outs 1–2 →
+outs 1–4 bit-exact equal to tap 0–3; main on 3–4 with an EQ → outs 1–2 passed through, 3–4 = reference renderer; a
+stream starting at device channel 2; an own-input lane on 3–4 = its EQ on tap 2/3, main unaffected; a `.mainMix` lane =
+its EQ on tap 0/1; a disabled lane passes through bit-exact and fades in monotonically from dry to −6 dB; runtime input
+switch; stereo (2-channel stream) bit-identical to the unmapped path; mono; `tapOptions(for:)` of the new source; stream
+layout helpers; plan/fallback reasons; pair notes; the resolver asks for `.mainMix`; on the Wing Simulator (virtual,
+unmuted) the engine ran with a 48-channel device-stream tap (`tapKind == .outputDeviceStream`).
+
+**Unverified live**: the corrected level on the Scarlett with the stream tap (expected: −40 dBFS in → −40 dBFS out with
+no profile), passthrough of an app playing to outs 3–4, the global fallback on a real device, devices with several
+output streams (stream index ordering assumption, docs/process-tap.md), and whether the excluding stream tap keeps
+capturing apps that start later on other hardware.
 
 ## Level-matched bypass (T31)
 
@@ -218,6 +289,16 @@ corrected sound and every A/B favours "off". Bypass is therefore **level-matched
   increment per frame; toggle / mode switch / program swap while bypassed click-free (2nd-difference ≤ 1.1× steady);
   per-pair lane through the IO cycle within 0.5 dB; mode propagation to lanes; 0 allocations while another thread
   flips mode, bypass and programs.
+
+## Tone trims (T35)
+
+No engine change in the render path: trims are composed above the engine. `ProfileResolver.renderTransform` (new,
+optional) maps every profile handed to an engine — the profile provider, `apply(for:to:)` and the per-pair settings —
+to what is rendered (the app sets it to fitted EQ + trim shelves with a recomputed preamp, `docs/app.md` → Tone trims);
+`resolve(_:)`/`resolvePairs(_:)` still return the stored profile for display, and `renderProfile(_:)` exposes the
+mapping. A trim change saves the profile, the store observer calls `refreshProfile()`, and the renderer crossfades to
+the new program like any profile edit; the level-matched bypass gain is computed from that effective program
+(`T35ToneTrimEngineTests`). Setting `renderTransform` re-applies the attached engine's profile.
 
 ## Latency budget (48 kHz)
 
@@ -250,7 +331,7 @@ of the 10.67 ms period** (0.32 % while crossfading); debug build 1.25 ms (11.7 %
 |---|---|---|
 | Normal apps (Music, Safari/Chrome, Spotify, games, Zoom output) | covered, dry muted | play pink noise in each; bypass toggle must change tone, no doubled (dry+wet) comb filtering |
 | System sounds / alerts | **unknown**: alerts go to the "system output device" | Sound settings → play alert with system output = default and ≠ default |
-| Apps pinned to a non-default device | `.global`: captured + muted there and *redirected* to our output (!); `.outputDeviceOnly`: untouched | pin an app (e.g. DAW) to the displays' speakers |
+| Apps pinned to a non-default device | `.global`: captured + muted there and *redirected* to our output (!); `.outputDeviceOnly` / `.outputDeviceStream` (product): untouched | pin an app (e.g. DAW) to the displays' speakers |
 | Hog-mode / exclusive apps (Audirvana, Roon exclusive, some DAWs) | not covered; engine reports `.outputDeviceHogged` | start exclusive playback before/after the engine |
 | DRM playback (Safari FairPlay, TV app, Netflix) | **unknown** (may be silent in the tap) | play protected content; listen + check status `cycles` |
 | AirPlay outputs | **unknown**; may refuse to join an aggregate; ~2 s latency | select AirPlay as default |

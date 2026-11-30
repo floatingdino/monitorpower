@@ -27,6 +27,8 @@ final class FakeEngine: EngineControlling, @unchecked Sendable {
     private(set) var stopCount = 0
     /// Profiles applied to the "renderer", in order (nil = flat).
     private(set) var appliedProfiles: [UUID?] = []
+    /// The profiles as rendered (resolver's `renderTransform` applied, T35), in order.
+    private(set) var renderedProfiles: [Profile?] = []
     private(set) var auditions: [StereoEQ?] = []
     private(set) var endAuditionCount = 0
     /// Effects handed to the engine, in order.
@@ -87,7 +89,8 @@ final class FakeEngine: EngineControlling, @unchecked Sendable {
         let (r, out, running) = lock.withLock { (resolver, output, _status.phase == .running) }
         guard running, let r, let out else { return }
         let d = r.resolve(out.resolverOutput)
-        lock.withLock { appliedProfiles.append(d.profile?.id) }
+        let rendered = r.renderProfile(d.profile)   // T35: what a CorrectionEngine gets from the resolver's provider
+        lock.withLock { appliedProfiles.append(d.profile?.id); renderedProfiles.append(rendered) }
         setStatus { $0.activeProfileID = d.profile?.id; $0.bypassed = self.lock.withLock { self._bypass } || d.bypassed }
     }
 

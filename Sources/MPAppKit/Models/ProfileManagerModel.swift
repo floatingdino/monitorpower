@@ -127,21 +127,37 @@ public final class ProfileManagerModel {
     public func revertDraft() { loadDraft() }
 
     /// Max gain of the draft's cascade + preamp: positive values can clip (the engine's limiter catches it).
+    /// Tone trims (T35) included.
     public var draftHeadroomDB: Double? {
         guard let d = draft else { return nil }
         let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
-        return d.response(on: grid).magnitudeDB.max()
+        return ToneTrimming.effective(d).response(on: grid).magnitudeDB.max()
     }
 
+    /// Raw / target / predicted (tone trims included when set) or the EQ curve.
     public var draftPlot: PlotModel? {
         guard let d = draft else { return nil }
-        return AppModel.plot(for: d)
+        if !d.trims.isZero, let m = d.measurements.first {
+            return .response(raw: m.raw, target: d.targetCurve?.resampled(to: m.raw.frequencies) ?? d.targetCurve,
+                             predicted: ToneTrimming.predicted(raw: m.raw, profile: ToneTrimming.effective(d)))
+        }
+        return AppModel.plot(for: ToneTrimming.effective(d))
     }
 
     public var draftCorrectionPlot: PlotModel? {
         guard let d = draft else { return nil }
         let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
-        return .correctionOnly(d.response(on: grid))
+        return .correctionOnly(ToneTrimming.effective(d).response(on: grid))
+    }
+
+    // MARK: Tone trims (T35)
+
+    /// Saves `trims` to the selected profile (live: the engine crossfades to the new program) and mirrors them into
+    /// the draft without marking it dirty. See `setTrim(bass:treble:)` / `resetTrims()`.
+    func applyTrims(_ trims: ToneTrims) {
+        guard let id = selectedProfileID, draft != nil, let saved = app.setTrims(trims, forProfile: id) else { return }
+        draft?.trims = saved.trims
+        scheduleAudition()
     }
 
     // MARK: Target (T28)
@@ -219,7 +235,7 @@ public final class ProfileManagerModel {
 
     private func pushAudition() {
         guard auditioning, let d = draft else { return }
-        do { try app.environment.engine.audition(d.stereoEQ, profileID: d.id) } catch {
+        do { try app.environment.engine.audition(ToneTrimming.effective(d).stereoEQ, profileID: d.id) } catch {
             self.error = ErrorMapper.map(error, context: "Audition")
         }
     }

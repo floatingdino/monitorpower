@@ -211,6 +211,7 @@ final class T23WizardTests: XCTestCase {
         await w.measureNextPosition()
         XCTAssertEqual(w.completed.count, 1); XCTAssertEqual(w.completedRight.count, 1)
         await w.measureNextPosition()
+        w.continueToResult()
         XCTAssertEqual(w.step, .result)
         XCTAssertEqual(w.rightOutcome?.positions.count, 2)
         w.stereoFitMode = .linked

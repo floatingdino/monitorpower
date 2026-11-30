@@ -1,5 +1,6 @@
 import MPCurves
 import MPFit
+import MPMeasure
 import MPProfile
 import SwiftUI
 import UniformTypeIdentifiers
@@ -52,7 +53,7 @@ public struct WizardView: View {
         switch wizard.step {
         case .setup: SetupStep(wizard: wizard)
         case .levelCheck: LevelStep(wizard: wizard)
-        case .measure: MeasureStep(wizard: wizard)
+        case .measure: GuidedMeasureStep(wizard: wizard)
         case .result: ResultStep(wizard: wizard)
         case .fit: FitStep(wizard: wizard)
         case .save: SaveStep(wizard: wizard)
@@ -86,8 +87,18 @@ public struct WizardView: View {
             }
             .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
         case .measure:
-            Button("Measure position \(wizard.nextPosition)") { Task { await wizard.measureNextPosition() } }
-                .disabled(wizard.busy || wizard.allPositionsDone).keyboardShortcut(.defaultAction)
+            if wizard.allPositionsDone {
+                Button("Next: Result" + (wizard.takes.count > 1 ? " (average of \(wizard.takes.count))" : "")) { wizard.continueToResult() }
+                    .disabled(!wizard.canContinueToResult).keyboardShortcut(.defaultAction)
+            } else {
+                if wizard.positions > 1 && !wizard.takes.isEmpty {
+                    Button("Continue with \(wizard.takes.count) of \(wizard.positions)") { wizard.continueToResult() }
+                        .disabled(!wizard.canContinueToResult)
+                        .help("Skip the remaining positions and use the average of those measured.")
+                }
+                Button("Measure position \(wizard.nextPosition)") { Task { await wizard.measureNextPosition() } }
+                    .disabled(wizard.busy).keyboardShortcut(.defaultAction)
+            }
         case .result:
             Button("Next: Fit correction") { Task { await wizard.runFit() } }
                 .disabled(!wizard.measurementsUsable || wizard.busy).keyboardShortcut(.defaultAction)
@@ -213,8 +224,12 @@ private struct SetupStep: View {
                 }
                 Stepper("Repeats per sweep: \(wizard.sweepRepeats)", value: $wizard.sweepRepeats, in: WizardAnalysis.sweepRepeatRange)
                     .help("Back-to-back sweeps averaged together: each doubling adds about 3 dB of signal-to-noise.")
-                Stepper("Microphone positions: \(wizard.positions)", value: $wizard.positions, in: 1...9)
-                Text("Longer sweeps or repeats clean up the bass in a noisy room. Several positions around the listening spot are averaged for a steadier result.")
+                Picker("Microphone positions", selection: $wizard.positions) {
+                    ForEach(Set(MeasurementSpotLayout.offeredCounts + [wizard.positions]).sorted(), id: \.self) { n in
+                        Text(n == 1 ? "Centre only (quick)" : "\(n) around the listening position").tag(n)
+                    }
+                }
+                Text("Longer sweeps or repeats clean up the bass in a noisy room. Several positions around the listening spot (30–50 cm apart, shown on a map in the Measure step) are averaged for a steadier result.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Label(wizard.estimatedTimeText, systemImage: "clock").font(.caption)
             }
@@ -361,36 +376,6 @@ struct LevelMeter: View {
         case .hot, .low: return .orange
         case .good: return .green
         case .noSignal: return .gray
-        }
-    }
-}
-
-private struct MeasureStep: View {
-    @Bindable var wizard: MeasurementWizardModel
-
-    static func word(_ m: PositionMeasurement) -> String {
-        m.quality.verdict == .pass ? "good" : m.quality.verdict == .warn ? "usable" : "poor"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Measure").font(.title3.weight(.semibold))
-            if wizard.positions > 1 {
-                Text("Position \(min(wizard.nextPosition, wizard.positions)) of \(wizard.positions)").font(.headline)
-                Text(wizard.completed.isEmpty ? "Put the microphone at the main listening position."
-                     : "Move the microphone about 30–50 cm to a new spot around the listening position, then click **Measure position \(wizard.nextPosition)**.")
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Keep quiet while the sweep plays.")
-            }
-            if wizard.busy { ProgressView(value: wizard.progress) }
-            ForEach(Array(wizard.completed.enumerated()), id: \.offset) { i, m in
-                let right = i < wizard.completedRight.count ? wizard.completedRight[i] : nil
-                Label("Position \(i + 1): " + (wizard.isLeftRight ? "left \(Self.word(m)), right \(right.map(Self.word) ?? "–")" : Self.word(m)),
-                      systemImage: m.quality.verdict == .fail || right?.quality.verdict == .fail ? "exclamationmark.triangle" : "checkmark.circle")
-            }
-            Text("Level \(Fmt.dbfs(wizard.levelDBFS)), \(SweepSettings(duration: wizard.sweepDuration, repeats: wizard.sweepRepeats).label) sweep\(wizard.isLeftRight ? " per speaker" : "").")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

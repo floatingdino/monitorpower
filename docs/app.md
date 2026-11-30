@@ -37,6 +37,7 @@ Every system dependency is behind a protocol in `Services/Protocols.swift`, bund
 | `HostServices.defaultInput` (`DefaultInputSwitching`) | sets `kAudioHardwarePropertyDefaultInputDevice` (explicit click only) | reads, never writes | in-memory fake |
 | `HostServices.inputMetering` | MPAudio `InputLevelMeter` (input-only IOProc) | refuses | fake meter |
 | `DeviceConditionProviding` (T33, passed to `makeSetupAssistant`, not in `AppEnvironment`) | `LiveDeviceConditions`: `AudioDevice.hogModeOwnerPID` + app name, read-only | same | `FakeConditions` / `PreviewHogConditions` |
+| `AppEnvironment.coverage` (`CoverageProbing`, T42; nil = live) | `LiveCoverageProbe`: MPAudio `AudioCoverage.snapshot` + `AudioCoverageMonitor` listeners, app names/icons from `NSRunningApplication`, read-only | same | `FakeCoverageProbe` / `StaticCoverageProbe` |
 | `HostServices.inputFX` (`InputFXHosting`, T27) | `LiveInputFXHost`: one MPHost `InputFXSession` per input device | `InertInputFXHost` (refuses) | `InertInputFXHost(simulateRunning: true)` records applies |
 
 T13 (auto-switching) is the resolver attached to a follow-default engine: on every default-output or
@@ -105,7 +106,7 @@ step.
    loopback reference channel, mic calibration (import; remembered per input device; **Invert** toggle for files
    that store the correction, remembered per file in `AppSettings.invertedMicCalibrations`), target (built-ins,
    import, bass/tilt sliders for parametric room targets), sweep length (3/6/12/20/30 s), repeats (1–8,
-   synchronously averaged), number of mic positions, and the estimated total playback time. A physical output needs
+   synchronously averaged), number of mic positions (1 "centre only", 3, 5, 9), and the estimated total playback time. A physical output needs
    the explicit "sound will play through X, volume is down" checkbox (cleared whenever the device changes).
 2. *Level*: "Play test signal" (1 s sweep 50 Hz–10 kHz) at the shown level; input peak/RMS meter with a
    verdict: clipping (blocks), no signal (blocks), low (warns), good, hot (warns). Level starts at
@@ -115,10 +116,22 @@ step.
    Any change of level or signal path invalidates the reading. "Show live input level" (explicit click; may ask for
    the microphone permission once) runs MPAudio's `InputLevelMeter` on the mic (and loopback) channel: an input-only
    IOProc, nothing is played; it stops when leaving the step, changing the input or starting a sweep.
-3. *Measure*: one click per position (prompt between positions; left/right mode sweeps left then right, and keeps
-   the pair only when both passes succeeded), progress bar. Analysis averages repeats, uses the
-   conformance study's room gate (125 ms half-Hann / 500 ms Tukey 0.5), applies the mic calibration and,
-   with a loopback channel, reports the acoustic delay. Positions are power-averaged.
+3. *Measure* (T34, `GuidedMeasureStep` in `Views/MeasurePositionViews.swift`): position-count picker (Centre only /
+   3 / 5 / 9) and a top-down `PositionMapView` of numbered spots from `MPMeasure.MeasurementSpotLayout` (centre first,
+   then left, right, front, behind, diagonals; 40 cm apart, clamped to 30–50 cm), the next spot highlighted, with the
+   spot's instruction, an ear-height hint and a mic-angle reminder from the selected cal file's `orientation`
+   (90° → point at the ceiling; 0° → at the speakers / the midpoint in left/right mode; unknown → "same way at every
+   spot"). One click per position (left/right mode sweeps left then right, and keeps the pair only when both passes
+   succeeded). Every finished position (`PositionTake`) updates the running power average (`outcome`, and
+   `rightOutcome`) and the overlay plot (`positionOverlayPlot(right:)`: each position thin, the average bold, target).
+   `MPMeasure.PositionConsistency.check` compares each position with the dB average of the others (1/3-octave
+   smoothed, level-aligned over 200 Hz–1 kHz, within the common usable range up to 16 kHz): more than 6 dB above
+   1 kHz flags the spot ("check the mic is pointing the same way"); more than 6 dB below 1 kHz is reported as normal
+   for bass. Each position can be **Redo**ne (replaces it) or **Drop**ped (skipped; "Measure again" brings it back);
+   any change recomputes the average and clears the fit. "Centre only" goes straight to Result as before; with
+   several positions the step stays until **Next: Result** (or "Continue with N of M" early). Analysis averages
+   repeats, uses the conformance study's room gate (125 ms half-Hann / 500 ms Tukey 0.5), applies the mic calibration
+   and, with a loopback channel, reports the acoustic delay.
 4. *Result*: plot with the trusted (usable) range shaded and a plain-language verdict: trusted range,
    noisy bands, the T19 sweep recommendation, mains hum / tonal noise (fans, HVAC), dropouts, mic distance.
    Refused (no fit possible) when the recording clipped, the sweep wasn't found, or less than two octaves
@@ -135,7 +148,9 @@ step.
    Regions are shaded on the plot (`PlotModel.withRegions`, outside-band ones excluded) with one caption line each,
    and a plain change summary (`FitResult.summary`, `ChangeSummary.make(for:)`; per channel for separate L/R) is shown
    and appended to the profile notes.
-6. *Save*: profile with measurement + target snapshots and the fit recipe (`Profile.fitRecipe`, T28: mode, the
+6. *Save*: profile with measurement + target snapshots (T34: with several positions each snapshot also keeps the
+   per-position responses, `MeasurementSnapshot.positions`, magnitude only; optional and omitted when nil, so older
+   profiles decode unchanged and retargeting still fits `raw`, the average) and the fit recipe (`Profile.fitRecipe`, T28: mode, the
    exact `FitConfig` incl. the usable-range clamp, preset, sample rate, usable range, which snapshots), the fitted
    target as the first cached target fit, assigned to the measured output (optionally only
    for its current data source); left/right profiles store `Profile.stereoEQ` (base = left, right override) and one
@@ -323,6 +338,33 @@ submenu switch the profile's target:
   (original target − filters) when only the target is known; otherwise why it can't refit (imported EQ files, hand-made
   profiles) — their cached fits (e.g. "AutoEq's own filters") still switch.
 
+## Tone trims (T35)
+
+Per-profile **Bass** (low shelf 105 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
+corner it acts as a gentle tilt of the top octaves) on top of the fitted correction, 0.5 dB steps, with a **Reset**
+link. Shown in the menu under the Target submenu (`ActiveProfileToneTrims`, active profile of the current output) and
+in More → Profiles under the Target picker (`ProfileToneTrimSection`); views in `Views/ToneTrimViews.swift`.
+
+- Model: `Profile.trims` (`MPProfile/ToneTrims.swift`). The pure composition `Profile.applyingTrims(headroom:)` gives
+  fitted EQ + trim shelves per channel with the preamp lowered by `max(0, headroom(fitted) − headroom(fitted+shelves))`
+  (never raised by a cut); zero trims return the profile unchanged. `ToneTrimming.effective` (MPAppKit) passes MPFit's
+  `PEQFitter.preamp(for:sampleRate:)` (memoised).
+- Live path: `AppModel.setTrims(_:forProfile:)` / `setActiveTrim` / `ProfileManagerModel.setTrim` save the profile at
+  once (editor: independent of the draft's Save, the draft's trims follow without marking it dirty). The store
+  observer → `ProfileResolver` → engine crossfade (20 ms). `ToneTrimming.install(on:)` sets the resolver's
+  `renderTransform`, so engines (main pair and T25 lanes) get the effective profile while `resolve(_:)` — and therefore
+  the menu/editor — keep the stored one. Level-matched bypass (T31) is computed from the effective program.
+- Roll-off: when trims are set, `ToneTrimming.protectionEdge` stores the upper edge of the stored measurement's
+  protected low region (`PEQFitter.regions`, `.rolloffLow`/`.edgeGuardLow`) in `trims.bassProtectionEdgeHz`. A positive
+  bass trim then gets a cancelling low shelf at the lowest corner ≥ the edge that keeps the trim's gain ≤ 1 dB below it;
+  the UI shows "Bass boost kept above … Hz". Imports (no measurement) apply as set.
+- T28 retarget/cached fits only replace the fitted filters; trims never enter `targetFits`.
+- Export (`ProfileIO.export`): filter formats and FIR get the shelves + recomputed preamp; `.mpprofile` keeps `trims`.
+  The codecs' own `export(_ profile:)` compose trims too (`Profile.trimsAppliedForExport`, MPCore-only steady-state
+  headroom), so `mpcal profile export` includes them; its preamp can differ from the app's by the sweep-overshoot term.
+- Tests: `MPProfileTests/T35ToneTrimTests`, `MPEngineTests/T35ToneTrimEngineTests`, `MPAppKitTests/T35ToneTrimAppTests`.
+  Not previewed (no `PreviewRenderer` scene added) and not heard on real outputs.
+
 ## Keyboard shortcuts and Shortcuts actions (T36)
 
 **Global hotkeys.** `Support/GlobalHotkeys.swift`: `KeyCombo` (Carbon key code + Carbon modifier mask, Codable,
@@ -366,13 +408,76 @@ registrar), the recorder UI, the intents appearing in or running from Shortcuts 
 look at Shortcuts.app; if they don't appear, re-login so the metadata is re-indexed), whether the runtime accepts
 intent types defined in the statically linked MPAppKit module, launch-on-demand by an intent.
 
+## Coverage indicator (T42)
+
+A menu line under the output section, shown only while correction is on: "All audio corrected" / "2 apps not
+corrected" / "Output can't be corrected". Clicking it opens a popover (`CoverageListView`) with one row per uncorrected
+app (icon, name, one-line reason, one-line fix) and a "Moved to the corrected output" section.
+
+- **Classification** is MPAudio's pure `AudioCoverage.classify(Snapshot, context:)` over plain values (processes with
+  PID, bundle ID, `IsRunningOutput`, output devices; output devices with transport and hog-mode owner; the default
+  output). Rules, first match wins: ours (own PID, `com.monitorpower.*`) → never listed; holds a device in hog mode →
+  `hogMode`; idle → skipped; on the exclusion list → `excluded`; plays to an aggregate/Multi-Output default →
+  `unsupportedOutput` (plus a device-level `unsupportedDefaultOutput` row); plays only to other devices →
+  `otherDevice` when the tap is limited to the corrected device, `redirected` (a note, not counted) with the product's
+  global tap, which is expected to capture, mute and move them (docs/engine.md coverage matrix).
+- **Probe** (`AudioCoverage.snapshot`, `AudioCoverageMonitor`): HAL process objects (macOS 14.2+) and device
+  properties, read-only; listeners on the process list, device list, default output, each process's
+  `IsRunningOutput`/output `Devices`, each device's `HogMode`, debounced 0.25 s. It never starts I/O, creates a tap,
+  acquires hog mode or prompts.
+- **`CoverageModel`** (`AppModel.makeCoverageModel()`, owned by `CoverageMenuSection` in the menu) observes only while
+  the menu line is on screen (`setVisible`) and correction is on; engine state comes from
+  `AppModel.coverageEngineState` (corrected device = the engine's reported output, else the current output). The app
+  engine has no exclusion list, so `excluded` and `otherDevice` cannot occur in the product today.
+- Previews (the `coverage-line-*` scenes show the line with the popover's list under it, since popovers don't render
+  offscreen): `coverage-line-ok`, `coverage-line-uncorrected`, `coverage-list-ok`, `coverage-list-uncorrected`,
+  `coverage-list-uncorrected-dark` (invented apps, PIDs above `pid_max`).
+- **Unverified:** detection has only been tested offline (synthetic snapshots) and with a read-only live enumeration
+  (29 clients, none playing, no findings). The T16 live tap check against real outputs has not run, so whether each
+  case really bypasses (or, for `redirected`, really is captured) is the documented expectation, not an observation.
+  DRM, AirPlay and alerts on a separate system output can't be detected from process properties. Whether
+  `onAppear`/`onDisappear` fire each time the menu-bar window opens/closes was not seen on screen.
+
+## Chart accessibility and display smoothing (T40)
+
+- **VoiceOver / Audio Graph.** Every `ResponsePlotView` chart is one accessibility element: label "Frequency response
+  plot: Measured, Target, …", value = `PlotSummary.text(for:)` (pure; e.g. "Measured: peaks +6 dB at 50 Hz, dips −7 dB
+  at 120 Hz; within ±1 dB of target from 200 Hz to 8 kHz. Target: flat. Trusted range 35 Hz – 18 kHz. Left alone by
+  design: …"), and `accessibilityChartDescriptor` → `PlotAccessibility.chartDescriptor(for:)` (x: Frequency, log10,
+  20 Hz–20 kHz; y: Level in dB over the plot's range; one continuous series per trace with its drawn points). Peaks and
+  dips are measured against the target when the plot has one (else against 0 dB), only inside the trusted range, and
+  named when ≥ 3 dB; the span is the widest ≥ 1 octave stretch within the tightest of ±1/2/3 dB. Legend and region
+  captions are hidden from VoiceOver (the summary says the same).
+- **Series styles.** `SeriesStyle` (pure, `PlotStyle.swift`): Okabe–Ito based palette with a darker light-mode and a
+  brighter dark-mode variant of each colour (all ≥ 3:1 against the light and dark window backgrounds, checked in
+  tests), a distinct dash pattern and legend marker per entry. `PlotModel.seriesStyles` gives each trace its role's
+  style, or the next unused entry when roles repeat. Markers are also drawn sparsely on the curves, staggered per
+  series, so curves lying exactly on top of each other (Predicted and Verified) stay distinguishable. Predicted changed
+  from solid to long dashes (it used to share "solid" with Measured).
+- **Display smoothing.** `DisplaySmoothing` = None / 1/6 octave (default, the previous look) / 1/3 octave /
+  Psychoacoustic, persisted as `AppSettings.plotSmoothing`, shared by all windows through `PlotDisplayPreferences`
+  (environment, created in `MonitorPowerScenes`). Factories keep the unsmoothed, level-shifted curve in
+  `PlotTrace.source` for Measured / Predicted / Verified / Left / Right (targets, EQ curves and mic calibrations are not
+  re-smoothed); the view draws `model.displayed(with:)`. Display only: fitted, verified and stored data never change.
+  1/6 and 1/3 reuse MPCore's power smoothing; psychoacoustic is `PsychoacousticSmoothing` (MPAppKit): 1/3 octave ≤
+  100 Hz, 1/6 octave ≥ 1 kHz, linear in log-frequency between, cubic mean of linear pressure `(mean |H|³)^(1/3)`
+  (REW's description). Long FFT responses are reduced by `PlotTrace.compact` (14 Hz–28 kHz; > 2048 points → 1/48
+  octave, 96 points/octave), so "None" means plot resolution. The selector is a small menu under non-compact plots
+  with smoothable curves; the menu-bar plot follows the setting.
+- **Controls.** Accessibility labels/values added to unlabelled controls in More (PEQ table, assignments, device pairs,
+  targets, mic calibrations), Effects, Input effects and mic calibration. PEQ table rows use large controls, a 24 × 24
+  pt checkbox (`HitTargetCheckboxStyle`) and 24 × 24 pt remove buttons (`minimumHitTarget()`).
+- Previews: `plot-verify-overlap`, `plot-verify-overlap-dark`, `plot-psychoacoustic`, `plot-unsmoothed-dark`.
+- **Unverified:** VoiceOver and Audio Graph have not been run against the live app; only the descriptor and summary
+  values are tested. Contrast is checked numerically against fixed background colours, not on screen.
+
 ## Offscreen previews
 
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
 with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` — no screen capture, no Screen Recording
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
-`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-lr-1-setup`, `wizard-lr-2-level`,
+`menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-3-measure-map`, `wizard-3-measure-overlay` (position 3 flagged), `wizard-3-measure-done` (T34, own preview room whose bass changes per spot), `wizard-lr-1-setup`, `wizard-lr-2-level`, `wizard-lr-3-measure`,
 `wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,

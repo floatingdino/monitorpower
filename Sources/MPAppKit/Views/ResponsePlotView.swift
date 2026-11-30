@@ -1,85 +1,152 @@
+import AppKit
 import Charts
 import SwiftUI
 
-extension TraceRole {
-    /// Okabe–Ito colours (colour-blind safe); each role also has its own dash pattern.
+extension RGB {
+    var color: Color { Color(red: r, green: g, blue: b) }
+    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+}
+
+extension SeriesStyle {
+    /// The light or dark variant, resolved by the view's appearance.
     var color: Color {
-        switch self {
-        case .measurement: return Color(red: 0.00, green: 0.45, blue: 0.70)   // blue
-        case .target: return Color(red: 0.90, green: 0.62, blue: 0.00)        // orange
-        case .predicted: return Color(red: 0.00, green: 0.62, blue: 0.45)     // bluish green
-        case .correction: return Color(red: 0.84, green: 0.37, blue: 0.00)    // vermillion
-        case .verification: return Color(red: 0.80, green: 0.47, blue: 0.65)  // reddish purple
-        case .reference: return Color.secondary
-        }
+        let l = light.nsColor, d = dark.nsColor
+        return Color(nsColor: NSColor(name: nil) { ap in ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l })
     }
 
-    var stroke: StrokeStyle {
-        switch self {
-        case .measurement: return StrokeStyle(lineWidth: 1.4)
-        case .target: return StrokeStyle(lineWidth: 1.6, dash: [6, 4])
-        case .predicted: return StrokeStyle(lineWidth: 2.0)
-        case .correction: return StrokeStyle(lineWidth: 1.6, dash: [2, 2])
-        case .verification: return StrokeStyle(lineWidth: 1.8, dash: [8, 2, 2, 2])
-        case .reference: return StrokeStyle(lineWidth: 1, dash: [1, 3])
+    var stroke: StrokeStyle { StrokeStyle(lineWidth: lineWidth, lineCap: dash.isEmpty ? .butt : .round, dash: dash.map { CGFloat($0) }) }
+
+    var symbol: BasicChartSymbolShape {
+        switch marker {
+        case .circle: return .circle
+        case .square: return .square
+        case .triangle: return .triangle
+        case .diamond: return .diamond
+        case .cross: return .cross
+        case .pentagon: return .pentagon
+        case .plus: return .plus
+        case .asterisk: return .asterisk
         }
     }
 }
 
+extension TraceRole {
+    /// Okabe–Ito based colour of the role's default style (colour-blind safe; light/dark variants).
+    var color: Color { SeriesStyle.default(for: self).color }
+    /// Dash pattern of the role's default style (every role has its own).
+    var stroke: StrokeStyle { SeriesStyle.default(for: self).stroke }
+}
+
 /// Log-frequency response plot (20 Hz–20 kHz) with several traces, optional usable-range shading
-/// and a legend. Colours are paired with dash patterns so traces are distinguishable in both
-/// appearances and without colour vision.
+/// and a legend. Each series has its own colour, dash pattern and marker (T40) so traces are distinguishable in both
+/// appearances, without colour vision, and when two curves lie exactly on top of each other.
+///
+/// Accessibility (T40): the chart is one VoiceOver element with a text summary (`PlotSummary`) as its value and an
+/// Audio Graph descriptor (`PlotAccessibility`). Display smoothing comes from `PlotDisplayPreferences` in the
+/// environment (or local state) and is offered as a menu under non-compact plots with smoothable curves.
 public struct ResponsePlotView: View {
     public let model: PlotModel
     public var compact: Bool
     public var showLegend: Bool
 
+    @Environment(PlotDisplayPreferences.self) private var preferences: PlotDisplayPreferences?
+    @State private var localSmoothing: DisplaySmoothing = .default
+
     public init(model: PlotModel, compact: Bool = false, showLegend: Bool = true) {
         self.model = model; self.compact = compact; self.showLegend = showLegend
     }
 
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            chart
-            if showLegend { legend }
-            if showLegend && !model.regions.isEmpty { regionCaptions }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary)
+    private var smoothing: DisplaySmoothing { preferences?.smoothing ?? localSmoothing }
+
+    private var smoothingBinding: Binding<DisplaySmoothing> {
+        Binding(get: { smoothing }, set: { v in
+            if let preferences { preferences.smoothing = v } else { localSmoothing = v }
+        })
     }
 
-    private var chart: some View {
-        Chart {
-            if let r = model.usableRange, model.shadeUntrusted {
+    public var body: some View {
+        let shown = model.displayed(with: smoothing)
+        let styles = shown.seriesStyles
+        VStack(alignment: .leading, spacing: 4) {
+            chart(shown, styles)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.accessibilityLabel(shown))
+                .accessibilityValue(PlotSummary.text(for: shown))
+                .accessibilityChartDescriptor(ResponsePlotChartDescriptor(model: shown))
+            if showLegend || (!compact && model.hasSmoothableTraces) {
+                HStack(alignment: .top, spacing: 8) {
+                    if showLegend {
+                        VStack(alignment: .leading, spacing: 2) {
+                            legend(shown, styles)
+                            if !shown.regions.isEmpty { regionCaptions(shown) }
+                        }
+                        .accessibilityHidden(true)   // the chart element's summary already says all of this
+                    }
+                    Spacer(minLength: 0)
+                    if !compact && model.hasSmoothableTraces { smoothingPicker }
+                }
+            }
+        }
+    }
+
+    static func accessibilityLabel(_ m: PlotModel) -> String {
+        let names = m.traces.map(\.label)
+        return names.isEmpty ? "Frequency response plot" : "Frequency response plot: " + names.joined(separator: ", ")
+    }
+
+    private var smoothingPicker: some View {
+        Picker("Smoothing", selection: smoothingBinding) {
+            ForEach(DisplaySmoothing.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.menu)
+        .controlSize(.small)
+        .font(.caption2)
+        .fixedSize()
+        .help("Smoothing of the measured curves on this plot (display only; the fit and saved data don't change)")
+        .accessibilityLabel("Plot smoothing")
+        .accessibilityHint("Display only. Does not change the fit or saved data.")
+    }
+
+    private func chart(_ shown: PlotModel, _ styles: [SeriesStyle]) -> some View {
+        let traces = Array(zip(shown.traces, styles).enumerated())
+        return Chart {
+            if let r = shown.usableRange, shown.shadeUntrusted {
                 ForEach(untrustedSpans(r), id: \.lowerBound) { span in
                     RectangleMark(xStart: .value("From", span.lowerBound), xEnd: .value("To", span.upperBound),
-                                  yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
+                                  yStart: .value("Low", shown.dbRange.lowerBound), yEnd: .value("High", shown.dbRange.upperBound))
                         .foregroundStyle(Color.secondary.opacity(0.18))
                 }
-            } else if let r = model.usableRange {
+            } else if let r = shown.usableRange {
                 RectangleMark(xStart: .value("From", r.lowerBound), xEnd: .value("To", r.upperBound),
-                              yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
+                              yStart: .value("Low", shown.dbRange.lowerBound), yEnd: .value("High", shown.dbRange.upperBound))
                     .foregroundStyle(Color.green.opacity(0.08))
             }
-            ForEach(model.regions) { region in
+            ForEach(shown.regions) { region in
                 RectangleMark(xStart: .value("From", max(region.lowHz, PlotModel.frequencyDomain.lowerBound)),
                               xEnd: .value("To", min(region.highHz, PlotModel.frequencyDomain.upperBound)),
-                              yStart: .value("Low", model.dbRange.lowerBound), yEnd: .value("High", model.dbRange.upperBound))
+                              yStart: .value("Low", shown.dbRange.lowerBound), yEnd: .value("High", shown.dbRange.upperBound))
                     .foregroundStyle(Self.regionColor.opacity(0.16))
             }
-            ForEach(model.traces) { trace in
+            ForEach(traces, id: \.element.0.id) { index, pair in
+                let (trace, style) = pair
                 ForEach(trace.points) { p in
                     LineMark(x: .value("Frequency", p.frequency),
-                             y: .value("Level", min(max(p.db, model.dbRange.lowerBound), model.dbRange.upperBound)),
+                             y: .value("Level", clamp(p.db, shown)),
                              series: .value("Trace", trace.label))
-                        .foregroundStyle(trace.role.color)
-                        .lineStyle(trace.role.stroke)
+                        .foregroundStyle(style.color)
+                        .lineStyle(style.stroke)
                         .interpolationMethod(.linear)
+                }
+                ForEach(Self.markerPoints(trace.points, series: index, of: traces.count, compact: compact)) { p in
+                    PointMark(x: .value("Frequency", p.frequency), y: .value("Level", clamp(p.db, shown)))
+                        .symbol(style.symbol)
+                        .symbolSize(compact ? 10 : 22)
+                        .foregroundStyle(style.color)
                 }
             }
         }
         .chartXScale(domain: PlotModel.frequencyDomain, type: .log)
-        .chartYScale(domain: model.dbRange)
+        .chartYScale(domain: shown.dbRange)
         .chartXAxis {
             AxisMarks(values: compact ? [20, 100, 1000, 10_000] : PlotModel.axisFrequencies) { v in
                 AxisGridLine()
@@ -96,19 +163,34 @@ public struct ResponsePlotView: View {
         .frame(minHeight: compact ? 110 : 220)
     }
 
-    private var legend: some View {
+    private func clamp(_ db: Double, _ m: PlotModel) -> Double { min(max(db, m.dbRange.lowerBound), m.dbRange.upperBound) }
+
+    /// A few points per curve to carry its marker, staggered between series so markers of curves lying on top of
+    /// each other don't coincide (about 8 per curve, 5 when compact).
+    static func markerPoints(_ points: [PlotPoint], series: Int, of count: Int, compact: Bool) -> [PlotPoint] {
+        guard points.count >= 4 else { return points }
+        let perCurve = compact ? 5 : 8
+        let step = max(points.count / perCurve, 2)
+        let offset = (step * series / max(count, 1) + step / (2 * max(count, 1))) % step
+        return stride(from: offset, to: points.count, by: step).map { points[$0] }
+    }
+
+    private func legend(_ shown: PlotModel, _ styles: [SeriesStyle]) -> some View {
         HStack(spacing: 12) {
-            ForEach(model.traces) { t in
+            ForEach(Array(zip(shown.traces, styles)), id: \.0.id) { t, style in
                 HStack(spacing: 4) {
-                    Path { p in p.move(to: CGPoint(x: 0, y: 5)); p.addLine(to: CGPoint(x: 18, y: 5)) }
-                        .stroke(t.role.color, style: t.role.stroke)
-                        .frame(width: 18, height: 10)
+                    ZStack {
+                        Path { p in p.move(to: CGPoint(x: 0, y: 5)); p.addLine(to: CGPoint(x: 22, y: 5)) }
+                            .stroke(style.color, style: style.stroke)
+                        style.symbol.fill(style.color).frame(width: 7, height: 7)
+                    }
+                    .frame(width: 22, height: 10)
                     Text(t.label).font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            if model.usableRange != nil {
+            if shown.usableRange != nil {
                 HStack(spacing: 4) {
-                    if model.shadeUntrusted {
+                    if shown.shadeUntrusted {
                         Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 12, height: 8)
                         Text("Not trustworthy").font(.caption2).foregroundStyle(.secondary)
                     } else {
@@ -124,9 +206,9 @@ public struct ResponsePlotView: View {
     static let regionColor = Color(red: 0.35, green: 0.40, blue: 0.55)
 
     /// One line per region left alone, with the swatch used on the chart.
-    private var regionCaptions: some View {
+    private func regionCaptions(_ shown: PlotModel) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(model.regions) { r in
+            ForEach(shown.regions) { r in
                 HStack(spacing: 4) {
                     Rectangle().fill(Self.regionColor.opacity(0.35)).frame(width: 12, height: 8)
                     Text("Left alone — \(r.caption)").font(.caption2).foregroundStyle(.secondary)
@@ -143,12 +225,10 @@ public struct ResponsePlotView: View {
         if trusted.upperBound < d.upperBound * 0.999 { out.append(trusted.upperBound...d.upperBound) }
         return out
     }
+}
 
-    private var accessibilitySummary: String {
-        let names = model.traces.map(\.label).joined(separator: ", ")
-        var s = "Frequency response plot with \(names)."
-        if let r = model.usableRange { s += " Trusted range \(Fmt.range(r))." }
-        for r in model.regions { s += " Left alone by design: \(r.caption)." }
-        return s
-    }
+/// Audio Graph support: hands VoiceOver the chart descriptor of the plot as drawn.
+struct ResponsePlotChartDescriptor: AXChartDescriptorRepresentable {
+    let model: PlotModel
+    func makeChartDescriptor() -> AXChartDescriptor { PlotAccessibility.chartDescriptor(for: model) }
 }

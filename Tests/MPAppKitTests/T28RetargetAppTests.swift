@@ -56,6 +56,7 @@ final class T28RetargetAppTests: XCTestCase {
         await w.playLevelCheck()
         await w.measureNextPosition()
         await w.measureNextPosition()
+        w.continueToResult()  // T34: several positions stay on Measure until the user continues
         XCTAssertEqual(w.step, .result)
         await w.runFit()
         w.profileName = "Desk"

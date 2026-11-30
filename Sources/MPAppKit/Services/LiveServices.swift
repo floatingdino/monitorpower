@@ -9,15 +9,17 @@ import ServiceManagement
 
 // MARK: - Engine
 
-/// `CorrectionEngine` in product configuration: follow the default output, global stereo tap of
-/// every other process with `.mutedWhenTapped` (originals are silenced only while our IOProc runs,
-/// so if we stop or crash the system falls straight back to normal playback), physical output
-/// allowed, 256-frame IO buffer. The engine never changes default devices, volumes or rates.
+/// `CorrectionEngine` in product configuration: follow the default output, device-stream tap of
+/// every other process on the output's main stream (T49: unity gain; the engine falls back to the
+/// global stereo mixdown and reports `tapGainUnknown` when the stream tap can't be used) with
+/// `.mutedWhenTapped` (originals are silenced only while our IOProc runs, so if we stop or crash the
+/// system falls straight back to normal playback), physical output allowed, 256-frame IO buffer.
+/// The engine never changes default devices, volumes or rates.
 public final class LiveCorrectionEngine: EngineControlling, @unchecked Sendable {
     public let engine: CorrectionEngine
 
     public static let productConfiguration = CorrectionEngine.Configuration(
-        output: .followDefault, source: .global(mute: .mutedWhenTapped),
+        output: .followDefault, source: .outputDeviceStream(mute: .mutedWhenTapped),
         allowPhysicalOutput: true, ioBufferFrames: 256)
 
     public init(configuration: CorrectionEngine.Configuration = LiveCorrectionEngine.productConfiguration) {
@@ -102,6 +104,9 @@ extension EngineStatus {
         }
         levelMatchedBypass = s.bypassMode == .levelMatched
         bypassGainDB = s.bypassGainDB
+        tapKind = s.tapKind
+        tapGainUnknown = s.tapGainUnknown
+        tapFallbackReason = s.tapFallbackReason
     }
 }
 

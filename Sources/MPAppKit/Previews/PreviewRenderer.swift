@@ -60,8 +60,9 @@ public enum PreviewRenderer {
         try? await Task.sleep(nanoseconds: 300_000_000)
         save("wizard-2-level", WizardView(wizard: wizard), size: wizardSize)
         await wizard.measureNextPosition()
-        save("wizard-3-measure", WizardView(wizard: wizard), size: wizardSize)
+        save("wizard-3-measure", WizardView(wizard: wizard), size: CGSize(width: 700, height: 1000))
         await wizard.measureNextPosition()
+        wizard.continueToResult()   // T34: several positions stay on Measure until the user continues
         save("wizard-4-result", WizardView(wizard: wizard), size: wizardSize)
         await wizard.runFit()
         wizard.profileName = "Studio monitors (measured)"
@@ -71,10 +72,14 @@ public enum PreviewRenderer {
         await wizard.runVerification()
         save("wizard-7-verify", WizardView(wizard: wizard), size: CGSize(width: 700, height: 1000))
         if let e = wizard.error { problems.append("wizard: \(e.title): \(e.message)") }
+        // Series styles and display smoothing of the response plot (T40).
+        for p in PlotPreviews.views() { save(p.name, p.view, size: CGSize(width: 700, height: 340), dark: p.dark) }
 
         // First-run setup assistant (T33), after the wizard preview assigned a mic calibration to the interface input.
         let setupProblems = SetupAssistantPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })
         problems += setupProblems
+        problems += CoveragePreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T42
+        problems += await MeasureStepPreviews.render(root: scratch, save: { save($0, $1, size: $2, dark: $3) })   // T34
 
         // Separate left/right calibration (T23): loopback on output 1, speakers on outputs 2 and 3.
         let lr = app.makeWizard()

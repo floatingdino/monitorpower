@@ -36,6 +36,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hotkeys: [String: KeyCombo] = [:]
     /// Bypass plays at the correction's loudness (T31; default). False = bit-transparent bypass.
     public var levelMatchedBypass = true
+    /// Display smoothing of response plots (T40). Display only: never changes what is fitted or stored.
+    public var plotSmoothing: DisplaySmoothing = .default
 
     public init() {}
 
@@ -59,6 +61,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         setupAssistantSeen = (try? c.decodeIfPresent(Bool.self, forKey: .setupAssistantSeen)) ?? d.setupAssistantSeen
         hotkeys = (try? c.decodeIfPresent([String: KeyCombo].self, forKey: .hotkeys)) ?? [:]
         levelMatchedBypass = (try? c.decodeIfPresent(Bool.self, forKey: .levelMatchedBypass)) ?? d.levelMatchedBypass
+        plotSmoothing = (try? c.decodeIfPresent(DisplaySmoothing.self, forKey: .plotSmoothing)) ?? d.plotSmoothing
     }
 }
 

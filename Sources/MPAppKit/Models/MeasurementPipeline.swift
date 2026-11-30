@@ -83,6 +83,35 @@ public struct PositionMeasurement: Sendable {
     public var cleanIO: Bool
 }
 
+/// One measured microphone spot (T34): its number on the position map and the sweep of each speaker.
+public struct PositionTake: Sendable {
+    /// Spot number on the map (1 = centre).
+    public var spot: Int
+    /// The measurement (together mode), or the left speaker's (left/right mode).
+    public var left: PositionMeasurement
+    /// The right speaker's measurement (left/right mode only).
+    public var right: PositionMeasurement?
+    public var sampleRate: Double
+
+    public init(spot: Int, left: PositionMeasurement, right: PositionMeasurement? = nil, sampleRate: Double) {
+        self.spot = spot; self.left = left; self.right = right; self.sampleRate = sampleRate
+    }
+}
+
+/// How a spot is drawn on the position map (T34).
+public enum SpotState: String, Sendable {
+    /// Not measured yet.
+    case pending
+    /// The spot to measure next (highlighted).
+    case next
+    /// Measured and consistent with the others.
+    case measured
+    /// Measured, but its treble differs from the others by more than 6 dB.
+    case flagged
+    /// Dropped by the user (skipped; can be measured again).
+    case dropped
+}
+
 /// The combined (averaged) measurement and its verdict in plain language.
 public struct MeasurementOutcome: Sendable {
     public var response: FrequencyResponse
@@ -308,6 +337,50 @@ public enum WizardAnalysis {
         }
         return MeasurementOutcome(response: response, positions: positions, verdict: verdict, usableRange: usable,
                                   refusalReason: refusal, sampleRate: sampleRate)
+    }
+
+    // MARK: Multi-position (T34)
+
+    /// Per-position consistency of `positions` (the responses, mic-corrected) over their common usable range.
+    /// Nil for fewer than two positions.
+    public static func consistency(_ positions: [PositionMeasurement], usableRange: ClosedRange<Double>?) -> [PositionConsistency]? {
+        guard positions.count > 1 else { return nil }
+        let c = PositionConsistency.check(positions.map(\.response), band: usableRange)
+        return c.count == positions.count ? c : nil
+    }
+
+    /// Plain-language note for one position's consistency (nil when it agrees with the others).
+    public static func consistencyText(_ c: PositionConsistency, spot: Int) -> String? {
+        let treble = Fmt.db(abs(c.trebleDeviationDB), decimals: 0, unit: " dB").replacingOccurrences(of: "+", with: "")
+        let bass = Fmt.db(abs(c.bassDeviationDB), decimals: 0, unit: " dB").replacingOccurrences(of: "+", with: "")
+        var parts: [String] = []
+        if c.bassDiffers {
+            parts.append("Position \(spot) differs from the others by \(bass) at \(Fmt.hz(c.bassFrequency)) — normal for bass: room modes change from spot to spot, which is why positions are averaged.")
+        }
+        if c.trebleFlagged {
+            parts.append("Above 1 kHz position \(spot) differs by \(treble) at \(Fmt.hz(c.trebleFrequency)) — check the mic is pointing the same way as at the other spots, then redo it (or drop it).")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// The Measure step's overlay: every measured position (thin), the running average (bold) and optionally the
+    /// target, all 1/6-octave smoothed and shifted by the average's 200 Hz–2 kHz mean so level differences stay
+    /// visible. Flagged positions are drawn in the "check" style and labelled so.
+    public static func positionOverlayPlot(takes: [(spot: Int, measurement: PositionMeasurement, flagged: Bool)],
+                                           average: FrequencyResponse?, target: FrequencyResponse?,
+                                           usableRange: ClosedRange<Double>?) -> PlotModel? {
+        guard !takes.isEmpty else { return nil }
+        let band: ClosedRange<Double> = 200...2000
+        func smooth(_ r: FrequencyResponse) -> FrequencyResponse { r.count > 2 ? r.smoothed(octaveFraction: 6) : r }
+        let avg = average.map(smooth)
+        let ref = avg?.meanLevel(in: band) ?? smooth(takes[0].measurement.response).meanLevel(in: band) ?? 0
+        var traces = takes.map { t in
+            PlotTrace(label: "Position \(t.spot)" + (t.flagged ? " (check)" : ""), role: t.flagged ? .correction : (takes.count == 1 ? .measurement : .reference),
+                      response: smooth(t.measurement.response).offset(by: -ref))
+        }
+        if let a = avg, takes.count > 1 { traces.append(PlotTrace(label: "Average", role: .measurement, response: a.offset(by: -ref))) }
+        if let t = target { traces.append(PlotTrace(label: "Target", role: .target, response: t.offset(by: -(t.meanLevel(in: band) ?? 0)))) }
+        return PlotModel(traces: traces, usableRange: usableRange)
     }
 
     /// Plain-language explanation of a measurement outcome.

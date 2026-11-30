@@ -71,9 +71,11 @@ public enum ProfileIO {
         return Imported(profile: p, warnings: imported.warnings.map(\.description))
     }
 
-    /// Writes `profile` in `format` to `url`.
+    /// Writes `profile` in `format` to `url`. Filter formats get the tone trims (T35) as extra shelves with the
+    /// preamp recomputed by MPFit's headroom helper (`ToneTrimming.effective`); the native format keeps them as trims.
     public static func export(_ profile: Profile, as format: ExportFormat, to url: URL,
                               sampleRate: Double = 48_000, firLength: Int = 32_768) throws {
+        let profile = format == .native ? profile : ToneTrimming.effective(profile)
         switch format {
         case .equalizerAPO:
             try Data(EqualizerAPOCodec.export(profile, includeHeader: true).utf8).write(to: url, options: .atomic)

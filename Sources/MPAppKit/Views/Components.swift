@@ -78,6 +78,31 @@ enum FilePanels {
     }
 }
 
+/// Minimum hit target of small table controls (T40: at least 24 × 24 pt).
+enum HitTarget { static let minimum: CGFloat = 24 }
+
+extension View {
+    /// Pads the view's clickable area to at least 24 × 24 pt (for plain-style icon buttons).
+    func minimumHitTarget() -> some View {
+        frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum).contentShape(Rectangle())
+    }
+}
+
+/// A checkbox whose whole 24 × 24 pt cell toggles it (T40: PEQ table hit targets); reads as a toggle to VoiceOver.
+struct HitTargetCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+                .font(.system(size: 15))
+                .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
+                .minimumHitTarget()
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
 /// Labeled value row.
 struct InfoRow: View {
     let label: String

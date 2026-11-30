@@ -92,22 +92,24 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 
 ### Wave 4 — discovery picks (user picked T31–T43 minus T41 on 2026-11-30; full task text in docs/discovery.md §c)
 
-Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36, T39 · B = T34, T35, T40, T42 · C = T37, T38, T43, T48.
+Build order (shared MPAppKit/MPEngine files force waves): A = T31, T32, T33, T36, T39 · B = T34, T35, T40, T42 · C = T37, T38, T43, T48, T50.
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
 | T31 | done (offline; 0.5 dB match holds for moderate filters, ~1 dB with heavy sub-bass boost; blind A/B skipped; not heard on real outputs) | T12 | `Sources/MPEngine`, `Sources/MPAppKit` | Loudness-matched bypass (default on; setting for bit-transparent), optional blind A/B. |
 | T32 | done (simulated data; preview room still fails 62.5 Hz and 125 Hz as real leftovers) | T21 | `Sources/MPFit`, `Sources/MPAppKit`, `Sources/mpcal` | Honest scoring: fit RMS and verify assess only the correctable band; protected/skipped regions shaded and explained; plain change summary. |
 | T33 | done (offscreen renders only; first-launch auto-open unverified on screen) | T14,T24 | `Sources/MPAppKit` | First-run setup assistant + readiness checklist. Skippable, silent, never prompts by itself. |
-| T34 | todo | T14 | `Sources/MPAppKit`, `Sources/MPMeasure` | Guided multi-position measurement: position map, live overlays, consistency check, redo/drop, centre-only mode; keep per-position responses. |
-| T35 | todo | T12,T09 | `Sources/MPProfile`, `Sources/MPEngine`, `Sources/MPAppKit` | Preference trims: per-profile bass/treble shelves after the fitted EQ, live, no refit. |
+| T34 | done (offscreen renders + simulated data; thresholds untested in real rooms) | T14 | `Sources/MPAppKit`, `Sources/MPMeasure` | Guided multi-position measurement: position map, live overlays, consistency check, redo/drop, centre-only mode; keep per-position responses. |
+| T35 | done (offline; not heard on real outputs; `mpcal` export preamp can differ slightly from the app's) | T12,T09 | `Sources/MPProfile`, `Sources/MPEngine`, `Sources/MPAppKit` | Preference trims: per-profile bass/treble shelves after the fitted EQ, live, no refit. |
 | T36 | done (offline; hotkeys firing and intents appearing in Shortcuts unverified until next signed bundle) | T14 | `Sources/MPAppKit`, `Sources/MonitorPowerApp` | Global hotkeys (Carbon, no Accessibility permission) + App Intents. |
 | T37 | todo | T28 | `Sources/MPProfile`, `Sources/MPAppKit` | Measurement history per output, overlay any two, drift warning. |
 | T38 | todo | T19,T08 | `Sources/MPMeasure`, `Sources/MPSim`, `Sources/MPAppKit` | Moving-mic (pink-noise RTA average) measurement. |
 | T39 | desk spike done — docs/iphone-mic-spike.md: needs the user's 15-min iPhone test; leaning no-go as default path; no wizard work until it passes | T26 | `docs/iphone-mic-spike.md` | iPhone-as-mic spike: go/no-go report. |
-| T40 | todo | T14 | `Sources/MPAppKit` | Chart accessibility: VoiceOver descriptors, Audio Graph, colour-blind-safe dashes, display smoothing selector. |
-| T42 | todo (detection can only be verified offline until T16 runs live) | T16 | `Sources/MPAudio`, `Sources/MPAppKit` | Coverage indicator: processes not being corrected, each with a fix. |
+| T40 | done (VoiceOver/Audio Graph not run against the live app) | T14 | `Sources/MPAppKit` | Chart accessibility: VoiceOver descriptors, Audio Graph, colour-blind-safe dashes, display smoothing selector. |
+| T42 | done offline (classification still assumes the old global tap — fix in T50; live detection unverified) | T16 | `Sources/MPAudio`, `Sources/MPAppKit` | Coverage indicator: processes not being corrected, each with a fix. |
 | T43 | todo | T12,T23 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-channel level, delay (0–10 ms), polarity; pre-filled from wizard distances; EAPO/CamillaDSP Delay import/export. |
+| T49 | done — verified live on the Scarlett 2026-11-30: engine output −44.74 dBFS vs −44.71 expected for a −40 dBFS probe; outs 3–4 passthrough, multi-stream devices and the global fallback unverified live | T12,T29 | `Sources/MPEngine`, `Sources/MPAudio` | Volume drop with correction on: the global stereo-mixdown tap delivers −6.2 dB on the 4-ch Scarlett (−20.7 dB on the 32-ch X32 sim); a device-stream tap (`excludingProcesses:deviceUID:stream:`) is unity gain and picks up late-starting apps. Switch the product path to the device-stream tap with per-channel mapping and passthrough of unrendered channels; fall back to `.global` with a status warning. Diagnostic: `MonitorPower --tap-gaincheck <json>`. |
+| T50 | todo | T42,T49 | `Sources/MPAppKit` | Tap status in the app: coverage indicator's scope follows `EngineStatus.tapKind` (device-stream tap leaves other devices alone; global fallback moves them); menu warning when `tapGainUnknown`/`tapFallbackReason` is set; user docs for outputs passing through. |
 | T48 | todo (user asked 2026-11-30; was on discovery's rejected list) | T28,T35 | `Sources/MPCurves`, `Sources/MPAppKit` | Target curve editor: drag-a-node editing of a target (add/move/delete nodes on the log-frequency plot, numeric entry, start from any built-in or imported target), optional limit of the corrected range, save as a named custom target usable everywhere targets are (wizard, retarget, `mpcal`), export/import as CSV. Editing a profile's target refits from the stored measurement (T28), no new sweep. |
 
 ### Stretch — host + sidetone

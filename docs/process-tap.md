@@ -108,6 +108,30 @@ Observed timeline (this host, permission **not determined** for the Claude app):
   mixdown taps (with or without `deviceUID`) pick up later-starting output. The live self-test keeps a silent IOProc on
   X32 running before it starts the engine. Note: a stereo mixdown of the 32-ch X32 scales ch 1/2 by about −20.7 dB.
 
+## Tap gain: mixdown vs device stream (T49, measured live)
+
+Measured on the user's Scarlett 2i4 USB (one output stream, 4 channels, 48 kHz), correction on, no profile: a
+**−40.00 dBFS** 1 kHz probe tone played by another process arrives in the tap at
+
+| Tap | `CATapDescription` | Level in the tap |
+|---|---|---|
+| global stereo mixdown (product default until T49, `.global`) | `stereoGlobalTapButExcludeProcesses:` | **−46.17 dBFS** (−6.2 dB) |
+| stereo mixdown restricted to the device (`.outputDeviceOnly`) | same + `deviceUID` | −46.18 dBFS |
+| global mono mixdown | `monoGlobalTapButExcludeProcesses:` | −46.16 dBFS |
+| **device stream, excluding** (`.outputDeviceStream`, T49) | `excludingProcesses:deviceUID:stream: 0` | **−40.00 dBFS** on tap channels 0/1, silence on 2/3 |
+
+* The device-stream tap is **unity gain** and has the stream's own format (4 channels here): tap channel k = device
+  output channel (stream's first channel + k).
+* Mixdown gain depends on the device's channel count in a way we don't know (−6.2 dB on this 4-channel stream, about
+  −20.7 dB on the 32-channel X32 Simulator, see T29 above). Do not compensate it with a formula; use the stream tap.
+* The **excluding** device-stream tap also captured a process that started playing 4 s *after* the tap started — the
+  "binds at start" problem (T29) was seen with the include-list variant `processes:deviceUID:stream:`, not with this one
+  (one test; keep an eye on it).
+* The product engine therefore taps the output stream that carries the main output channels (docs/engine.md → "Device-
+  stream tap"). Channels on other streams of the same device are not tapped, so they are not muted and play normally.
+  Assumption (unverified on a multi-stream device): the `stream` index is the position in `kAudioDevicePropertyStreams`
+  (output scope), and device channels are numbered across streams in that order (`AudioDevice.outputStreams()`).
+
 ## Unverified
 
 * Real captured system audio content (needs System Audio Recording permission + something playing).

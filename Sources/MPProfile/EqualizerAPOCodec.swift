@@ -63,8 +63,9 @@ public enum EqualizerAPOCodec {
 
     /// Text for a profile (per-channel overrides become `Channel:` sections). With
     /// `includeHeader`, the profile name is written as a leading comment.
+    /// Tone trims (T35) are written as extra shelves with the recomputed preamp (`Profile.trimsAppliedForExport`).
     public static func export(_ profile: Profile, includeHeader: Bool = false) -> String {
-        export(profile.stereoEQ, header: includeHeader ? profile.name : nil)
+        export(profile.trimsAppliedForExport.stereoEQ, header: includeHeader ? profile.name : nil)
     }
 
     static func section(_ eq: EQSettings) -> [String] {
@@ -153,7 +154,7 @@ public enum REWFilterCodec {
     /// ``writePerChannel(_:to:date:slotCount:)`` to get every channel.
     public static func export(_ profile: Profile, channel: AudioChannel = .left, date: Date? = nil,
                               slotCount: Int? = nil) -> String {
-        export(profile.eq(for: channel), title: profile.name, notes: profile.notes, date: date, slotCount: slotCount)
+        export(profile.trimsAppliedForExport.eq(for: channel), title: profile.name, notes: profile.notes, date: date, slotCount: slotCount)
     }
 
     /// One channel's REW text, as produced by ``exportPerChannel(_:date:slotCount:)``.
@@ -172,6 +173,7 @@ public enum REWFilterCodec {
     /// becomes one block per channel (left, right), each titled `<name> — Left/Right`; a
     /// stereo-linked profile gives a single block with `channel == nil`.
     public static func exportPerChannel(_ profile: Profile, date: Date? = nil, slotCount: Int? = nil) -> [ChannelText] {
+        let profile = profile.trimsAppliedForExport   // T35: trims as extra shelves
         if profile.isStereoLinked || profile.eq(for: .left) == profile.eq(for: .right) {
             return [ChannelText(channel: nil, text: export(profile, channel: .left, date: date, slotCount: slotCount))]
         }

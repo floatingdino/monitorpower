@@ -90,6 +90,7 @@ public final class AppModel {
         let trash = environment.trash
         store = ProfileStore(directory: paths.support, now: environment.now, trash: { try trash.trash($0) })
         resolver = ProfileResolver(store: store)
+        ToneTrimming.install(on: resolver)   // T35: engines play fitted EQ + tone trims
         targets = TargetLibrary(directory: paths.targets)
         micCals = MicCalLibrary(directory: paths.micCalibrations)
         settings = SettingsStore(url: paths.settingsFile)

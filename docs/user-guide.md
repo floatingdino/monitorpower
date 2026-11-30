@@ -29,9 +29,18 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one.
 - **Target: …** for the active profile: switch its target curve without measuring again
   ([Switching targets](#switching-targets-without-measuring-again)).
+- **Tone: Bass / Treble** for the active profile: turn the bass (±6 dB below ~105 Hz) or treble (±3 dB, the top
+  octaves from ~2.5 kHz) up or down to taste on top of the correction. Changes play at once, are saved with the
+  profile, and stay when you switch targets. **Reset** goes back to the correction alone
+  ([Tone trims](#tone-trims-bass-and-treble)).
 - **Bypass (compare)**: a ramped, click-free A/B against the uncorrected sound.
 - A small plot (measured / target / predicted, or the EQ curve), the output level meter, a limiter indicator, DSP
   load, added latency, and "Effects" when plug-ins are in the path.
+- **Coverage line** (only while correction is on): "All audio corrected", or e.g. "2 apps not corrected". Click it
+  for a list of each app that bypasses the correction, why, and how to fix it (usually: turn off exclusive/hog mode
+  in that app, or pick a real device instead of a Multi-Output device). Apps you sent to another device show under
+  "Moved to the corrected output". The list is based on what macOS reports and hasn't yet been checked against every
+  kind of app.
 - **Hear yourself (sidetone)** toggle ([Sidetone](#sidetone)).
 - **Measure…**, **Headphones…**, **More…**, **Setup assistant…**, **Quit**.
 
@@ -102,7 +111,8 @@ The wizard has seven steps: **Setup → Level → Measure → Result → Fit →
   See [Mic calibration files](#mic-calibration-files).
 - **Target** ([Targets](#targets)), with bass/tilt sliders for the parametric room targets.
 - **Sweep**: length 3, 6, 12, 20 or 30 s, **repeats per sweep** 1–8 (back-to-back sweeps, synchronously averaged;
-  each doubling adds about 3 dB SNR), and **microphone positions** 1–9. The estimated total playback time
+  each doubling adds about 3 dB SNR), and **microphone positions**: *Centre only* (quick), 3, 5 or 9 (also
+  changeable on the Measure step). The estimated total playback time
   (positions × passes × sweep, e.g. "≈ 54 s of playback (left + right, 2 × 12 s)") is shown here and on the Level step,
   before anything plays.
 
@@ -130,15 +140,37 @@ for the Microphone permission once.
 
 ### 3. Measure (`wizard-3-measure.png`)
 
-One click per microphone position, with a prompt between positions (in left/right mode one click sweeps the left
-speaker, then the right). Analysis averages the repeats, uses a 125 ms / 500 ms room gate, applies the mic calibration,
-and (with a loopback) reports the acoustic delay. Positions are **power-averaged**, per speaker.
+A map of the listening area shows numbered mic spots (`wizard-3-measure-map.png`): the centre (where your head is)
+first, then around it 40 cm apart (left, right, in front, behind, then the diagonals). The next spot is highlighted,
+with where to put the mic, a reminder to keep the capsule at ear height on a stand, and which way to point it: up at
+the ceiling for a 90° calibration file, at the speakers for a 0° file (the file name or header says which; if it
+doesn't, just point it the same way every time).
+
+One click per position (in left/right mode one click sweeps the left speaker, then the right). Each finished
+position's curve is drawn on a plot with the **running average** (`wizard-3-measure-overlay.png`). Each position is
+compared with the others:
+
+- *Bass differs* ("position 2 differs by 9 dB at 70 Hz — normal for bass"): expected. Room modes change from spot to
+  spot; that is why positions are averaged.
+- *Above 1 kHz it differs by more than 6 dB*: the spot turns orange. Usually the mic was pointing a different way.
+  Check it and **Redo** the position.
+
+**Redo** measures a position again and replaces it; **Drop** leaves it out (**Measure again** brings it back). The
+average updates either way. With *Centre only* the wizard goes straight to the result; with several positions click
+**Next: Result** when you're happy (`wizard-3-measure-done.png`), or **Continue with N of M** to stop early.
+Positions are **power-averaged**, per speaker; the saved profile keeps every position's curve as well as the average.
 
 <a id="reading-the-result"></a>
 
 ### 4. Result: reading the messages (`wizard-4-result.png`)
 
 The plot shades the trusted range (in left/right mode it shows both speakers; messages are prefixed "Left:"/"Right:").
+
+**Reading the plots.** Each curve has its own colour, dash pattern and marker (see the legend), so curves that lie on
+top of each other stay visible. The **Smoothing** menu under a plot (None, 1/6 octave, 1/3 octave, Psychoacoustic)
+changes how the measured curves are drawn everywhere in the app; it is display only and never changes the fit or what
+is saved. With VoiceOver, a plot reads as a summary ("Measured: peaks +6 dB at 50 Hz, dips −7 dB at 120 Hz; …") and
+supports Audio Graphs (VoiceOver rotor → Audio Graph).
 The messages, and what to do about them:
 
 | Message | Meaning |
@@ -280,6 +312,20 @@ it to another target in a moment (`more-profiles-retarget.png`):
   click away. Imported EQ files and hand-made profiles have no measurement, so they can't be refitted (the picker says
   why): measure them, or import AutoEq's measurement in Headphones….
 - Command line: `mpcal profile retarget "<profile>" --target <id>` (see `docs/cli.md`).
+
+### Tone trims (bass and treble)
+
+Want a bit more bass or a little less treble than the target gives? Use the **Bass** and **Treble** sliders (menu, or
+More → Profiles) instead of a new target: no refit, no measuring.
+
+- Bass is a low shelf at 105 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
+- Each profile keeps its own trims. They are a layer on top of the fitted filters, so switching targets keeps them.
+- MonitorPower lowers the preamp by exactly the headroom a boost needs, so trims never clip more than the correction
+  alone. Turning something down never makes the rest louder.
+- For a measured speaker, a bass boost stops above the speaker's natural bass roll-off (the same rule the fitter uses):
+  the note under the sliders says from which frequency, and how much boost is left.
+- Exports (Equalizer APO, REW, CamillaDSP, FIR) include the trims as extra shelf filters with the adjusted preamp;
+  a `.mpprofile` keeps them as trims.
 
 **Importing a target**: More → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
 2- or 3-column CSV/TSV/whitespace tables (frequency, dB[, phase]), REW text exports (`*` comment header), and AutoEq
@@ -573,6 +619,7 @@ Xcode installed (the bundle script needs Xcode's App Intents tool) and log out a
 | Correction on but sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check More → Devices or `mpcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
 | Doubled, phasey or comb-filtered sound | The original isn't muted. Switch off and report it: unexpected. |
 | "Output device hogged" | Another app has exclusive access (Audirvana, Roon exclusive, some DAWs). Its audio can't be corrected. |
+| Menu says "N apps not corrected" | Click the line: each app is listed with the reason and a fix (hog mode, a Multi-Output default). |
 | Unsupported output device | A Multi-Output or aggregate device is the default. Taps can't nest aggregates. Pick a real device. |
 | Wizard: sample rates differ | Set both devices to the same rate in Audio MIDI Setup. |
 | Wizard: "No signal" | Wrong input channel (the app numbers from 1), no phantom power, mic cable. Use "Show live input level" and clap. |

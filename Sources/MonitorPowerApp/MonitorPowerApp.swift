@@ -13,6 +13,7 @@ enum Launcher {
         let args = CommandLine.arguments
         // Headless live self-test (T24): before anything else, so no engine / store / login item / UI starts.
         _ = LiveSelfTestCommand.runIfRequested(arguments: args)
+        _ = TapGainCheckCommand.runIfRequested(arguments: args)
         if let code = AppCommandLine.run(arguments: args) { exit(code) }
         if let i = args.firstIndex(of: "--render-previews") {
             guard AppLaunchFlags.from().safeMode else {

@@ -47,8 +47,8 @@ public enum CorrectionEngineError: Error, Equatable, Sendable, CustomStringConve
 /// The live "slot-in" correction engine.
 ///
 /// A process tap captures what other apps play, a process-private aggregate device wraps the tap with the real
-/// output device as clock main, and one IOProc runs tap → ``EQRenderer`` → output device channels. With the
-/// default configuration (`.global(mute: .mutedWhenTapped)`, `.followDefault`) the user keeps using the normal
+/// output device as clock main, and one IOProc runs tap → ``EQRenderer`` → output device channels. With a muting
+/// source (the app uses `.outputDeviceStream(mute: .mutedWhenTapped)`, T49) and `.followDefault` the user keeps using the normal
 /// default output while every app's output is corrected; the dry originals are silenced only while our IOProc
 /// runs, so a crash or stop falls back to uncorrected audio rather than silence.
 ///
@@ -72,21 +72,80 @@ public final class CorrectionEngine: @unchecked Sendable {
 
     /// What gets captured.
     public enum TapSource: Sendable, Equatable {
-        /// Stereo mixdown of every process except this one (MPAudio `SystemAudioTap`) — the product path.
+        /// Stereo mixdown of every process except this one (MPAudio `SystemAudioTap`). Its gain is **not** unity and
+        /// depends on the device (measured −6.2 dB on a 4-channel Scarlett, about −20.7 dB on a 32-channel virtual
+        /// device; docs/process-tap.md, T49). Kept as the fallback of ``outputDeviceStream(mute:excludedPIDs:)``.
         case global(mute: SystemAudioTap.MuteBehavior, excludedPIDs: [pid_t] = [])
         /// Experimental: stereo mixdown of every process except this one, restricted to what is sent to the
-        /// output device (apps pinned to other devices are left alone). Unverified live.
+        /// output device (apps pinned to other devices are left alone). Same unknown gain as `.global`.
         case outputDeviceOnly(mute: SystemAudioTap.MuteBehavior)
+        /// Product path (T49): every process except this one on the output device's stream that carries the main
+        /// output channels (`CATapDescription(excludingProcesses:deviceUID:stream:)`). Unity gain; the tap has the
+        /// stream's own channel layout, tap channel k = device channel (stream's first channel + k). Channels the
+        /// engine does not render are passed through unchanged. Falls back to `.global` (reported in
+        /// ``Status/tapKind`` / ``Status/tapFallbackReason``) when the stream tap can't be built or started.
+        case outputDeviceStream(mute: SystemAudioTap.MuteBehavior, excludedPIDs: [pid_t] = [])
         /// Unmuted tap of the given processes' output on one device stream (or, with `deviceUID == nil`, a
         /// stereo mixdown of everything they play). For tests and diagnostics; never mutes anything.
         case processes(pids: [pid_t], deviceUID: String?, stream: Int = 0)
 
         var mutes: Bool {
             switch self {
-            case let .global(m, _), let .outputDeviceOnly(m): return m != .unmuted
+            case let .global(m, _), let .outputDeviceOnly(m), let .outputDeviceStream(m, _): return m != .unmuted
             case .processes: return false
             }
         }
+
+        /// The kind of tap this source builds when nothing falls back.
+        public var kind: TapKind {
+            switch self {
+            case .global: return .global
+            case .outputDeviceOnly: return .outputDeviceOnly
+            case .outputDeviceStream: return .outputDeviceStream
+            case let .processes(_, uid, _): return uid == nil ? .processesMixdown : .processesStream
+            }
+        }
+    }
+
+    /// The kind of process tap running (T49).
+    public enum TapKind: String, Sendable, Equatable, Codable {
+        /// Global stereo mixdown (unknown, device-dependent gain).
+        case global
+        /// Stereo mixdown restricted to the output device (unknown gain).
+        case outputDeviceOnly
+        /// The output device's stream, every process but ours (unity gain, stream channel layout).
+        case outputDeviceStream
+        /// Stereo mixdown of an include-list of processes (unknown gain).
+        case processesMixdown
+        /// An include-list of processes on one device stream (unity gain).
+        case processesStream
+
+        /// The tap delivers the apps' samples at unity gain (a device-stream tap). Mixdown taps scale by an amount
+        /// that depends on the device's channel count, which we do not know and do not compensate.
+        public var isUnityGain: Bool { self == .outputDeviceStream || self == .processesStream }
+    }
+
+    /// What a ``TapSource/outputDeviceStream(mute:excludedPIDs:)`` source does on a device (pure; T49).
+    public enum StreamTapPlan: Sendable, Equatable {
+        /// Tap this output stream.
+        case stream(AudioDeviceStreamChannels)
+        /// Use the global mixdown instead, for this reason.
+        case fallback(reason: String)
+    }
+
+    /// Which output stream to tap for the main output channels `mainChannels` on a device with `streams` (output
+    /// streams in device order), or why the global fallback is needed: no readable streams, main channels on no
+    /// stream or spread over several, or more channels in the stream than the IO path preallocates.
+    public static func streamTapPlan(mainChannels: [Int], streams: [AudioDeviceStreamChannels]) -> StreamTapPlan {
+        guard !streams.isEmpty else { return .fallback(reason: "the device's output streams could not be read") }
+        guard let s = AudioDevice.stream(containingAll: mainChannels, in: streams) else {
+            let names = mainChannels.map { String($0 + 1) }.joined(separator: "–")
+            return .fallback(reason: "main outputs \(names) are not all on one output stream")
+        }
+        guard s.channelCount <= RenderState.maxInputs else {
+            return .fallback(reason: "output stream \(s.index) has \(s.channelCount) channels (at most \(RenderState.maxInputs) supported)")
+        }
+        return .stream(s)
     }
 
     /// Engine options.
@@ -173,20 +232,37 @@ public final class CorrectionEngine: @unchecked Sendable {
         }
     }
 
-    /// What to render on one additional stereo pair of the output device (T25). System audio (the stereo tap) is
-    /// duplicated to every enabled pair, each through its own ``EQRenderer`` (preamp, limiter, crossfaded swaps).
+    /// What an additional pair renders (T49).
+    public enum PairInput: String, Sendable, Equatable, Codable {
+        /// The audio apps sent to this pair's own channels (needs a device-stream tap whose stream carries the pair;
+        /// otherwise the pair falls back to ``mainMix`` and ``Status/pairProblems`` says so).
+        case ownChannels
+        /// The main output's input duplicated onto this pair (the T25 behaviour: "the corrected Mac audio also plays
+        /// there"). What apps sent to the pair's own channels is replaced while the pair is on.
+        case mainMix
+    }
+
+    /// What to render on one additional stereo pair of the output device (T25). Each enabled pair runs its own
+    /// ``EQRenderer`` (preamp, limiter, crossfaded swaps) on ``input``: the pair's own tapped channels or the main
+    /// output's input duplicated (T49).
     public struct PairSetting: Sendable {
         /// Two 0-based output channels (left, right).
         public var channels: [Int]
-        /// Rendered at all (a disabled pair fades out over 20 ms and its channels are left untouched).
+        /// Rendered at all. A disabled pair fades out over 20 ms; then its channels are passed through unchanged from
+        /// a device-stream tap (what apps sent there), or left untouched with a mixdown tap.
         public var enabled: Bool
-        /// Profile for this pair (nil = flat duplicate of the tap).
+        /// Profile for this pair (nil = flat).
         public var profile: Profile?
         /// Ramped bypass of this pair's EQ (combined with the user bypass; level-matched per the engine's bypass mode).
         public var bypassed: Bool
+        /// What the pair processes. Default ``PairInput/ownChannels``; ``ProfileResolver`` asks for
+        /// ``PairInput/mainMix``, which is what the app's channel-pair UI promises.
+        public var input: PairInput
 
-        public init(channels: [Int], enabled: Bool = true, profile: Profile? = nil, bypassed: Bool = false) {
+        public init(channels: [Int], enabled: Bool = true, profile: Profile? = nil, bypassed: Bool = false,
+                    input: PairInput = .ownChannels) {
             self.channels = channels; self.enabled = enabled; self.profile = profile; self.bypassed = bypassed
+            self.input = input
         }
     }
 
@@ -301,6 +377,15 @@ public final class CorrectionEngine: @unchecked Sendable {
         /// bit-transparent or flat).
         public var bypassMode: EQRenderer.BypassMode = .levelMatched
         public var bypassGainDB: Double = 0
+        /// The tap running since the last successful (re)start (T49); nil while not started.
+        public var tapKind: TapKind?
+        /// The running tap is a mixdown whose gain is unknown (device-dependent, e.g. −6.2 dB on a 4-channel
+        /// interface): corrected audio may be quieter than uncorrected. False for device-stream taps.
+        public var tapGainUnknown: Bool = false
+        /// Why a configured device-stream tap fell back to the global mixdown (nil when it did not).
+        public var tapFallbackReason: String?
+        /// The output stream tapped (device-stream taps only): tap channel k = device channel `firstChannel + k`.
+        public var tapStream: AudioDeviceStreamChannels?
 
         public init(phase: Phase = .stopped, output: OutputInfo? = nil, sampleRate: Double = 0, tapSampleRate: Double = 0,
                     tapChannels: Int = 0, activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0,
@@ -364,6 +449,18 @@ public final class CorrectionEngine: @unchecked Sendable {
     private var pairSettings: [PairSetting] = []
     /// Lane renderers by pair, kept across rebuilds (their programs survive a device restart).
     private var laneRenderers: [ChannelPair: EQRenderer] = [:]
+    /// The tap of the running stream (nil while torn down), for pair notes.
+    private var runningTap: TapAttempt?
+    /// Pair problems from the settings alone (without notes about the running tap).
+    private var settingsPairProblems: [String] = []
+
+    /// The tap a rebuild builds: the source actually used, its kind, the tapped stream and any fallback reason.
+    struct TapAttempt {
+        var source: TapSource
+        var kind: TapKind
+        var stream: AudioDeviceStreamChannels?
+        var fallbackReason: String?
+    }
 
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -626,6 +723,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         }
         backend?.invalidate()
         backend = nil
+        runningTap = nil
         statusLock.withLock { liveRender = nil }
         render = nil      // IOProc destroyed above, safe to free
     }
@@ -750,7 +848,8 @@ public final class CorrectionEngine: @unchecked Sendable {
     }
 
     /// The MPAudio tap options for the configured source.
-    static func tapOptions(for source: TapSource, outputDeviceUID: String) throws -> SystemAudioTap.Options {
+    /// `stream` is the output stream index for `.outputDeviceStream` (ignored by the other sources).
+    static func tapOptions(for source: TapSource, outputDeviceUID: String, stream: Int = 0) throws -> SystemAudioTap.Options {
         switch source {
         case let .global(mute, excluded):
             return .init(mono: false, excludeCurrentProcess: true, excludedPIDs: excluded, muteBehavior: mute,
@@ -758,6 +857,9 @@ public final class CorrectionEngine: @unchecked Sendable {
         case let .outputDeviceOnly(mute):
             return .init(mono: false, excludeCurrentProcess: true, muteBehavior: mute,
                          name: "MonitorPower Correction Tap (device)", deviceUID: outputDeviceUID)
+        case let .outputDeviceStream(mute, excluded):
+            return .init(mono: false, excludeCurrentProcess: true, excludedPIDs: excluded, muteBehavior: mute,
+                         name: "MonitorPower Correction Tap (stream)", deviceUID: outputDeviceUID, stream: max(0, stream))
         case let .processes(pids, deviceUID, stream):
             guard pids.contains(where: { SystemAudioTap.processObject(pid: $0) != nil }) else {
                 throw CorrectionEngineError.invalidConfiguration("none of pids \(pids) is a HAL audio process yet")
@@ -767,20 +869,107 @@ public final class CorrectionEngine: @unchecked Sendable {
         }
     }
 
-    private func makeBackend(output dev: AudioDevice) throws -> TapBackend {
+    private func makeBackend(_ attempt: TapAttempt, output dev: AudioDevice) throws -> TapBackend {
         do {
-            return try SystemTapBackend(options: Self.tapOptions(for: configuration.source, outputDeviceUID: dev.uid))
+            return try SystemTapBackend(options: Self.tapOptions(for: attempt.source, outputDeviceUID: dev.uid,
+                                                                 stream: attempt.stream?.index ?? 0))
         } catch let e as CorrectionEngineError {
             throw e
         } catch {
-            throw CorrectionEngineError.coreAudio("creating process tap: \(error)")
+            throw CorrectionEngineError.coreAudio("creating \(attempt.kind.rawValue) process tap: \(error)")
         }
+    }
+
+    /// The tap to try first for `dev` (T49): the configured source, with `.outputDeviceStream` resolved to the stream
+    /// carrying the main channels (or the global fallback when there is none).
+    private func plannedTap(for dev: AudioDevice, mainChannels: [Int]) -> TapAttempt {
+        guard case let .outputDeviceStream(mute, excluded) = configuration.source else {
+            return TapAttempt(source: configuration.source, kind: configuration.source.kind)
+        }
+        switch Self.streamTapPlan(mainChannels: mainChannels, streams: dev.outputStreams()) {
+        case let .stream(s):
+            return TapAttempt(source: configuration.source, kind: .outputDeviceStream, stream: s)
+        case let .fallback(reason):
+            return Self.globalFallback(mute: mute, excludedPIDs: excluded, reason: reason)
+        }
+    }
+
+    static func globalFallback(mute: SystemAudioTap.MuteBehavior, excludedPIDs: [pid_t], reason: String) -> TapAttempt {
+        TapAttempt(source: .global(mute: mute, excludedPIDs: excludedPIDs), kind: .global, stream: nil, fallbackReason: reason)
+    }
+
+    /// Builds tap + render state for `attempt` and starts the aggregate (at the aggregate's real rate). On success the
+    /// backend and render state are installed; on failure everything built here is torn down by the caller.
+    private func startIO(_ attempt: TapAttempt, output dev: AudioDevice, info out: OutputInfo)
+        throws -> (backend: TapBackend, render: RenderState, inserts: (pair: (pre: RenderInsert?, post: RenderInsert?), error: String?)) {
+        let channels = out.channels
+        let b = try makeBackend(attempt, output: dev)
+        if let s = attempt.stream, b.tapChannelCount != s.channelCount {
+            b.invalidate()
+            throw CorrectionEngineError.coreAudio(
+                "device-stream tap has \(b.tapChannelCount) channels, output stream \(s.index) has \(s.channelCount)")
+        }
+        let tapMap = attempt.stream.map { RenderState.TapMap(firstDeviceChannel: $0.firstChannel, channelCount: $0.channelCount) }
+        var rate = dev.nominalSampleRate > 0 ? dev.nominalSampleRate : b.tapSampleRate
+        try? renderer.setSampleRate(rate)
+        let lanePairs = planLanes(for: out).lanes
+        let lanes = lanePairs.map { p -> RenderState.Lane in
+            let r = laneRenderer(for: p)
+            try? r.setSampleRate(rate)
+            let s = pairSettings.first { $0.channels == p.channels }
+            return RenderState.Lane(renderer: r, pair: p, enabled: s?.enabled ?? false,
+                                    ownInput: (s?.input ?? .ownChannels) == .ownChannels)
+        }
+        let maxFrames = max(RenderState.defaultMaxFrames, 2 * (configuration.ioBufferFrames ?? 0))
+        // Mapped (device-stream) taps feed the main path (and the pre insert) with the main channels' tap channels only.
+        let tapCh = tapMap == nil ? max(1, b.tapChannelCount) : channels.count
+        var prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
+        let rs = RenderState(renderer: renderer, outputChannels: channels, sampleRate: rate, tapChannels: tapCh,
+                             maxFrames: maxFrames,
+                             inserts: InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post), lanes: lanes,
+                             tapMap: tapMap)
+        rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
+        rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
+        let block = rs.makeBlock()
+        do {
+            try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout,
+                        bufferFrames: configuration.ioBufferFrames, render: block)
+        } catch {
+            b.invalidate()
+            throw CorrectionEngineError.coreAudio("starting \(attempt.kind.rawValue) tap aggregate on \(dev.name): \(error)")
+        }
+        backend = b
+        render = rs
+        // The aggregate runs at the output's rate; if it differs from the snapshot, restart once at the real rate
+        // (inserts must be re-prepared with the stream stopped).
+        if let aggRate = b.aggregateSampleRate, aggRate > 0, aggRate != rate {
+            b.stop()
+            rate = aggRate
+            try? renderer.setSampleRate(rate)
+            for l in lanes { try? l.renderer.setSampleRate(rate) }
+            rs.setSampleRate(rate)
+            prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
+            _ = rs.mailbox.post(InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post))
+            rs.mailbox.adoptNow()
+            rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
+            rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
+            do {
+                try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout,
+                            bufferFrames: configuration.ioBufferFrames, render: block)
+            } catch {
+                throw CorrectionEngineError.coreAudio("restarting tap aggregate on \(dev.name) at \(rate) Hz: \(error)")
+            }
+        }
+        return (b, rs, prepared)
     }
 
     /// Tear down and build tap + aggregate + IOProc for the current target output. Throws and records failures.
     private func rebuild(reason: String) throws {
         teardownIO()
-        setBase { $0.phase = .starting; $0.lastRebuildReason = reason }
+        setBase {
+            $0.phase = .starting; $0.lastRebuildReason = reason
+            $0.tapKind = nil; $0.tapGainUnknown = false; $0.tapFallbackReason = nil; $0.tapStream = nil
+        }
         publish()
         do {
             guard let dev = try resolveOutputDevice() else {
@@ -802,58 +991,29 @@ public final class CorrectionEngine: @unchecked Sendable {
             currentOutput = out
             applyProvider(for: out)
 
-            let b = try makeBackend(output: dev)
-            var rate = dev.nominalSampleRate > 0 ? dev.nominalSampleRate : b.tapSampleRate
-            try? renderer.setSampleRate(rate)
-            let lanePairs = planLanes(for: out).lanes
-            let lanes = lanePairs.map { p -> RenderState.Lane in
-                let r = laneRenderer(for: p)
-                try? r.setSampleRate(rate)
-                return RenderState.Lane(renderer: r, pair: p, enabled: pairSettings.contains { $0.enabled && $0.channels == p.channels })
-            }
-            let maxFrames = max(RenderState.defaultMaxFrames, 2 * (configuration.ioBufferFrames ?? 0))
-            let tapCh = max(1, b.tapChannelCount)
-            var prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
-            let rs = RenderState(renderer: renderer, outputChannels: channels, sampleRate: rate, tapChannels: tapCh,
-                                 maxFrames: maxFrames,
-                                 inserts: InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post), lanes: lanes)
-            rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
-            rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
-            let block = rs.makeBlock()
+            // T49: a device-stream tap (unity gain) first; if it can't be built or started, the global mixdown.
+            var attempt = plannedTap(for: dev, mainChannels: channels)
+            var started: (backend: TapBackend, render: RenderState, inserts: (pair: (pre: RenderInsert?, post: RenderInsert?), error: String?))
             do {
-                try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout,
-                            bufferFrames: configuration.ioBufferFrames, render: block)
-            } catch {
-                b.invalidate()
-                throw CorrectionEngineError.coreAudio("starting tap aggregate on \(dev.name): \(error)")
+                started = try startIO(attempt, output: dev, info: out)
+            } catch let e as CorrectionEngineError {
+                guard attempt.kind == .outputDeviceStream, case let .outputDeviceStream(mute, excluded) = configuration.source else { throw e }
+                teardownIO()
+                attempt = Self.globalFallback(mute: mute, excludedPIDs: excluded, reason: "device-stream tap failed: \(e)")
+                started = try startIO(attempt, output: dev, info: out)
             }
-            backend = b
-            render = rs
-            // The aggregate runs at the output's rate; if it differs from the snapshot, restart once at the real rate
-            // (inserts must be re-prepared with the stream stopped).
-            if let aggRate = b.aggregateSampleRate, aggRate > 0, aggRate != rate {
-                b.stop()
-                rate = aggRate
-                try? renderer.setSampleRate(rate)
-                for l in lanes { try? l.renderer.setSampleRate(rate) }
-                rs.setSampleRate(rate)
-                prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
-                _ = rs.mailbox.post(InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post))
-                rs.mailbox.adoptNow()
-                rs.activeOwners = [prepared.pair.pre?.owner, prepared.pair.post?.owner].compactMap { $0 }
-                rs.setInsertLatency(pre: prepared.pair.pre, post: prepared.pair.post)
-                do {
-                    try b.start(outputDeviceUID: dev.uid, timeout: configuration.aggregateTimeout,
-                                bufferFrames: configuration.ioBufferFrames, render: block)
-                } catch {
-                    throw CorrectionEngineError.coreAudio("restarting tap aggregate on \(dev.name) at \(rate) Hz: \(error)")
-                }
-            }
+            let b = started.backend, rs = started.render, prepared = started.inserts
+            runningTap = attempt
             setBase {
                 $0.hasPreInsert = prepared.pair.pre != nil
                 $0.hasPostInsert = prepared.pair.post != nil
                 $0.insertError = prepared.error
+                $0.tapKind = attempt.kind
+                $0.tapGainUnknown = !attempt.kind.isUnityGain
+                $0.tapFallbackReason = attempt.fallbackReason
+                $0.tapStream = attempt.stream
             }
+            publishPairProblemsLocked()
             // Permission state comes from the first-cycle watchdog alone: without System Audio Recording the HAL never
             // calls the IOProc. The TCC status string is diagnostic (`unknown` in release builds, where MPAudio's
             // private preflight is disabled).
@@ -951,6 +1111,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         let out = currentOutput
         let rs = render
         var enabledByPair: [ChannelPair: Bool] = [:]
+        var ownByPair: [ChannelPair: Bool] = [:]
         let plannable = Set(out.map { planLanes(for: $0).lanes } ?? [])
         for s in pairSettings {
             guard let p = ChannelPair(channels: s.channels) else {
@@ -965,15 +1126,49 @@ public final class CorrectionEngine: @unchecked Sendable {
             }
             r.setBypass(userBypass || s.bypassed)
             enabledByPair[p] = s.enabled
+            ownByPair[p] = s.input == .ownChannels
             if let rs, s.enabled, plannable.contains(p), rs.laneIndex(of: p) == nil { needRebuild = true }
             statuses.append(PairStatus(channels: s.channels, enabled: s.enabled, profileID: s.profile?.id,
                                        bypassed: userBypass || s.bypassed))
         }
+        // Inputs before targets: a lane switched on in the same call starts on the right input.
+        rs?.setLaneInputs { ownByPair[$0] ?? true }
         rs?.setLaneTargets { enabledByPair[$0] ?? false }
         if let out { problems += planLanes(for: out).problems.filter { !problems.contains($0) } }
         statuses.sort { ($0.channels.first ?? 0) < ($1.channels.first ?? 0) }
-        setBase { $0.pairs = statuses; $0.pairProblems = problems }
+        settingsPairProblems = problems
+        setBase { $0.pairs = statuses }
+        publishPairProblemsLocked()
         if needRebuild { scheduleRestart("channel pairs changed") }
+    }
+
+    /// `Status.pairProblems` = the settings' problems + notes about what the running tap can serve (queue).
+    private func publishPairProblemsLocked() {
+        let notes = runningTap.map { Self.pairTapNotes(pairSettings, tap: $0, primary: currentOutput?.channels ?? []) } ?? []
+        let all = settingsPairProblems + notes.filter { !settingsPairProblems.contains($0) }
+        setBase { $0.pairProblems = all }
+    }
+
+    /// Notes for enabled pairs the running tap can't serve as asked (T49): pairs off the tapped stream (their apps'
+    /// audio is not tapped, so it keeps playing uncorrected next to what the pair renders) and own-channel pairs that
+    /// fall back to the main mix because the tap has no channels of theirs (a mixdown or another stream).
+    static func pairTapNotes(_ settings: [PairSetting], tap: TapAttempt, primary: [Int]) -> [String] {
+        var notes: [String] = []
+        for s in settings where s.enabled {
+            guard let p = ChannelPair(channels: s.channels), p.isWellFormed,
+                  !primary.contains(p.left), !primary.contains(p.right) else { continue }
+            if let st = tap.stream {
+                if !(st.contains(p.left) && st.contains(p.right)) {
+                    var n = "pair \(p.displayName) is not on the tapped output stream (outputs "
+                        + "\(st.firstChannel + 1)–\(st.firstChannel + st.channelCount)): audio apps send there is not tapped and plays uncorrected"
+                    if s.input == .ownChannels { n += "; the pair plays the main mix instead of its own channels" }
+                    notes.append(n)
+                }
+            } else if s.input == .ownChannels {
+                notes.append("pair \(p.displayName) plays the main mix: the running \(tap.kind.rawValue) tap has no channels of its own")
+            }
+        }
+        return notes
     }
 }
 
@@ -1037,13 +1232,54 @@ final class RenderState: @unchecked Sendable {
     var retiredOwners: [AnyObject] = []
     var sampleRate: Double { rate.pointee }
 
-    /// An additional stereo pair (T25): its own renderer writing `pair`'s two channels from the same tap input.
+    /// An additional stereo pair (T25): its own renderer writing `pair`'s two channels.
     struct Lane {
         var renderer: EQRenderer
         var pair: ChannelPair
         /// Initial state (no fade-in at stream start).
         var enabled: Bool
+        /// Initial input (T49): the pair's own tap channels (when the tap has them) instead of the main input.
+        var ownInput: Bool = false
     }
+
+    /// Channel layout of a device-stream tap (T49): tap channel k = device output channel `firstDeviceChannel + k`.
+    /// With a map, the main path reads the tap channels of its own output channels, lanes on the stream can read
+    /// theirs, and every other tap channel is copied unchanged to its device channel (the tap is muted, so anything
+    /// not written would be lost). Without a map (mixdown taps), the IO cycle is the T25 one.
+    struct TapMap: Equatable {
+        var firstDeviceChannel: Int
+        var channelCount: Int
+    }
+
+    /// Mapped (device-stream) tap.
+    let mapped: Bool
+    /// Mapped: tap channel feeding main output k (−1 = not in the stream).
+    private let mainTap: UnsafeMutablePointer<Int>
+    /// Mapped: tap channels of lane l's left/right at [2l], [2l+1] (−1 = not in the stream).
+    private let laneTap: UnsafeMutablePointer<Int>
+    /// Input per lane, written by the control side (1 = own tap channels, 0 = main input; plain word stores).
+    private let laneOwn: UnsafeMutablePointer<Int>
+    /// Per-cycle pointers to lane l's own tap channels at [2l], [2l+1]; `laneTapValid[l]` = both present.
+    private let laneIn: UnsafeMutablePointer<EQChannelPointer>
+    private let laneTapValid: UnsafeMutablePointer<Int>
+    private let laneDrySlice: UnsafeMutablePointer<EQChannelPointer>
+    /// Mapped: tap channels nobody renders, copied to device channels `passOut[j]` from tap channel `passTap[j]`.
+    private let passTap: UnsafeMutablePointer<Int>
+    private let passOut: UnsafeMutablePointer<Int>
+    let passCount: Int
+    private let passInPtr: UnsafeMutablePointer<EQChannelPointer>
+    private let passOutPtr: UnsafeMutablePointer<EQChannelPointer>
+    private let passValid: UnsafeMutablePointer<Int>
+
+    /// Sets every lane's input (control side; 1 = own channels when the tap has them).
+    func setLaneInputs(_ own: (ChannelPair) -> Bool) {
+        for l in 0..<laneCount { laneOwn[l] = own(lanePairs[l]) ? 1 : 0 }
+    }
+
+    func laneOwnInput(_ p: ChannelPair) -> Bool { laneIndex(of: p).map { laneOwn[$0] != 0 } ?? false }
+
+    /// Device channels passed through unchanged (inspection/tests).
+    var passthroughChannels: [Int] { (0..<passCount).map { passOut[$0] } }
 
     /// Lane renderers (strong owners, control side only).
     let laneOwners: [EQRenderer]
@@ -1080,7 +1316,44 @@ final class RenderState: @unchecked Sendable {
     }
 
     init(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double, tapChannels: Int = 2,
-         maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty, lanes: [Lane] = []) {
+         maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty, lanes: [Lane] = [],
+         tapMap: TapMap? = nil) {
+        // T49 channel map (all control side, preallocated for the IO thread).
+        let mapCount = min(tapMap?.channelCount ?? 0, Self.maxInputs)
+        let first = tapMap?.firstDeviceChannel ?? 0
+        func tapIndex(_ deviceChannel: Int) -> Int {
+            let t = deviceChannel - first
+            return tapMap != nil && t >= 0 && t < mapCount ? t : -1
+        }
+        mapped = tapMap != nil
+        mainTap = .allocate(capacity: max(1, outputChannels.count))
+        for (k, c) in outputChannels.enumerated() { mainTap[k] = tapIndex(c) }
+        let lc0 = max(1, lanes.count)
+        laneTap = .allocate(capacity: 2 * lc0)
+        laneOwn = .allocate(capacity: lc0)
+        laneIn = .allocate(capacity: 2 * lc0)
+        laneTapValid = .allocate(capacity: lc0)
+        laneDrySlice = .allocate(capacity: 2)
+        var covered = Set(outputChannels.map(tapIndex).filter { $0 >= 0 })
+        for (i, l) in lanes.enumerated() {
+            let a = tapIndex(l.pair.left), b = tapIndex(l.pair.right)
+            let both = a >= 0 && b >= 0
+            laneTap[2 * i] = both ? a : -1
+            laneTap[2 * i + 1] = both ? b : -1
+            laneOwn[i] = l.ownInput ? 1 : 0
+            laneTapValid[i] = 0
+            if both { covered.insert(a); covered.insert(b) }   // lanes pass their own channels through while off
+        }
+        let pass = (0..<mapCount).filter { !covered.contains($0) }
+        passCount = pass.count
+        passTap = .allocate(capacity: max(1, pass.count))
+        passOut = .allocate(capacity: max(1, pass.count))
+        for (j, t) in pass.enumerated() { passTap[j] = t; passOut[j] = first + t }
+        passInPtr = .allocate(capacity: max(1, pass.count))
+        passOutPtr = .allocate(capacity: max(1, pass.count))
+        passValid = .allocate(capacity: max(1, pass.count))
+        passValid.initialize(repeating: 0, count: max(1, pass.count))
+
         laneOwners = lanes.map(\.renderer)
         lanePairs = lanes.map(\.pair)
         laneCount = lanes.count
@@ -1147,6 +1420,9 @@ final class RenderState: @unchecked Sendable {
         rate.deallocate()
         laneRefs.deallocate(); laneChannels.deallocate(); laneTarget.deallocate(); laneGain.deallocate()
         lanePeak.deallocate(); laneOut.deallocate(); laneValid.deallocate(); laneSlice.deallocate()
+        mainTap.deallocate(); laneTap.deallocate(); laneOwn.deallocate(); laneIn.deallocate(); laneTapValid.deallocate()
+        laneDrySlice.deallocate(); passTap.deallocate(); passOut.deallocate(); passInPtr.deallocate()
+        passOutPtr.deallocate(); passValid.deallocate()
     }
 
     func setSampleRate(_ r: Double) { rate.pointee = r }
@@ -1177,14 +1453,33 @@ final class RenderState: @unchecked Sendable {
         mailboxRef._withUnsafeGuaranteedRef { $0.poll() }
         let pair = activePair.pointee
         let inList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: io.input))
-        var nIn = 0
-        for c in 0..<min(io.tapChannelCount, Self.maxInputs) {
-            if let p = Self.channel(inList, io.tapFirstChannel + c) { inPtrs[nIn] = p; nIn += 1 }
-        }
         let outList = UnsafeMutableAudioBufferListPointer(io.output)
+        let tapCount = min(io.tapChannelCount, Self.maxInputs)
+        var nIn = 0
         var nOut = 0
-        for k in 0..<outCount {
-            if let p = Self.channel(outList, outChannels[k]) { outPtrs[nOut] = p; nOut += 1 }
+        if mapped {
+            // Main output k reads its own tap channel (unity, 1:1); inputs and outputs stay index-aligned.
+            for k in 0..<outCount {
+                let t = mainTap[k]
+                guard t >= 0, t < tapCount, let i = Self.channel(inList, io.tapFirstChannel + t),
+                      let o = Self.channel(outList, outChannels[k]) else { continue }
+                inPtrs[nIn] = i; outPtrs[nOut] = o; nIn += 1; nOut += 1
+            }
+            for j in 0..<passCount {
+                let t = passTap[j]
+                if t < tapCount, let i = Self.channel(inList, io.tapFirstChannel + t), let o = Self.channel(outList, passOut[j]) {
+                    passInPtr[j] = i; passOutPtr[j] = o; passValid[j] = 1
+                } else {
+                    passValid[j] = 0
+                }
+            }
+        } else {
+            for c in 0..<tapCount {
+                if let p = Self.channel(inList, io.tapFirstChannel + c) { inPtrs[nIn] = p; nIn += 1 }
+            }
+            for k in 0..<outCount {
+                if let p = Self.channel(outList, outChannels[k]) { outPtrs[nOut] = p; nOut += 1 }
+            }
         }
         for l in 0..<laneCount {
             if let a = Self.channel(outList, laneChannels[2 * l]), let b = Self.channel(outList, laneChannels[2 * l + 1]) {
@@ -1192,12 +1487,25 @@ final class RenderState: @unchecked Sendable {
             } else {
                 laneValid[l] = 0
             }
+            let ta = laneTap[2 * l], tb = laneTap[2 * l + 1]
+            if mapped, ta >= 0, tb >= 0, ta < tapCount, tb < tapCount,
+               let a = Self.channel(inList, io.tapFirstChannel + ta), let b = Self.channel(inList, io.tapFirstChannel + tb) {
+                laneIn[2 * l] = a; laneIn[2 * l + 1] = b; laneTapValid[l] = 1
+            } else {
+                laneTapValid[l] = 0
+            }
         }
         let frames = io.frameCount
         if nIn > 0, nOut > 0, frames > 0 {
             var done = 0
             while done < frames {
                 let n = min(maxFrames, frames - done)
+                // Untouched tap channels first (bit-exact copy); a lane straddling the stream edge may overwrite one.
+                for j in 0..<passCount where passValid[j] != 0 {
+                    let s = passInPtr[j], d = passOutPtr[j]
+                    let sb = s.base + done * s.stride, db = d.base + done * d.stride
+                    for i in 0..<n { db[i * d.stride] = sb[i * s.stride] }
+                }
                 for c in 0..<nOut {
                     let o = outPtrs[c]
                     outSlice[c] = EQChannelPointer(base: o.base + done * o.stride, stride: o.stride)
@@ -1245,8 +1553,9 @@ final class RenderState: @unchecked Sendable {
         st.pointee.lastFrames = io.frameCount
     }
 
-    /// Renders every enabled (or fading) lane from the same input slice into its pair's channels (IO thread).
-    /// Lanes run after the primary EQ and before the post insert, which only processes the primary pair.
+    /// Renders every enabled (or fading) lane into its pair's channels (IO thread), from the main input slice or (T49,
+    /// device-stream tap, `laneOwn`) from the pair's own tap channels. Lanes run after the primary EQ and before the
+    /// post insert, which only processes the primary pair.
     @inline(__always)
     private func renderLanes(inputs: UnsafeMutablePointer<EQChannelPointer>, inputCount: Int, offset: Int, frames n: Int) {
         let step = Float(1 / max(1, rate.pointee * Self.laneFadeSeconds))
@@ -1255,28 +1564,63 @@ final class RenderState: @unchecked Sendable {
             let target = laneTarget[l]
             var g = laneGain[l]
             if laneValid[l] == 0 { continue }
-            if target == 0 && g == 0 { lanePeak[l] *= decay; continue }
             for c in 0..<2 {
                 let o = laneOut[2 * l + c]
                 laneSlice[c] = EQChannelPointer(base: o.base + offset * o.stride, stride: o.stride)
             }
-            let ls = laneSlice
+            // T49: with the pair's own tap channels available, "off" means passing them through unchanged and the
+            // enable fade crossfades between them and the rendered pair; without, "off" leaves the channels untouched.
+            let dry = laneTapValid[l] != 0
+            if dry {
+                for c in 0..<2 {
+                    let s = laneIn[2 * l + c]
+                    laneDrySlice[c] = EQChannelPointer(base: s.base + offset * s.stride, stride: s.stride)
+                }
+            }
+            if target == 0 && g == 0 {
+                lanePeak[l] *= decay
+                if dry {
+                    for c in 0..<2 {
+                        let s = laneDrySlice[c], d = laneSlice[c]
+                        for i in 0..<n { d.base[i * d.stride] = s.base[i * s.stride] }
+                    }
+                }
+                continue
+            }
+            let own = dry && laneOwn[l] != 0
+            let (ls, ds) = (laneSlice, laneDrySlice)
+            let src = own ? ds : inputs
+            let srcCount = own ? 2 : inputCount
             (laneRefs + l).pointee._withUnsafeGuaranteedRef {
-                $0.process(inputs: inputs, inputCount: inputCount, outputs: ls, outputCount: 2, frameCount: n)
+                $0.process(inputs: src, inputCount: srcCount, outputs: ls, outputCount: 2, frameCount: n)
             }
             var pk: Float = 0
             if g == target {
                 for c in 0..<2 {
                     let p = laneSlice[c]
-                    if g != 1 { for i in 0..<n { p.base[i * p.stride] *= g } }
+                    if g != 1 {
+                        if dry {
+                            let s = laneDrySlice[c], h = 1 - g
+                            for i in 0..<n { p.base[i * p.stride] = p.base[i * p.stride] * g + s.base[i * s.stride] * h }
+                        } else {
+                            for i in 0..<n { p.base[i * p.stride] *= g }
+                        }
+                    }
                     for i in 0..<n { let a = abs(p.base[i * p.stride]); if a > pk { pk = a } }
                 }
             } else {
                 let a = laneSlice[0], b = laneSlice[1]
+                let da = laneDrySlice[0], db = laneDrySlice[1]
                 for i in 0..<n {
                     if g < target { g = min(target, g + step) } else if g > target { g = max(target, g - step) }
-                    a.base[i * a.stride] *= g
-                    b.base[i * b.stride] *= g
+                    if dry {
+                        let h = 1 - g
+                        a.base[i * a.stride] = a.base[i * a.stride] * g + da.base[i * da.stride] * h
+                        b.base[i * b.stride] = b.base[i * b.stride] * g + db.base[i * db.stride] * h
+                    } else {
+                        a.base[i * a.stride] *= g
+                        b.base[i * b.stride] *= g
+                    }
                     let m = max(abs(a.base[i * a.stride]), abs(b.base[i * b.stride]))
                     if m > pk { pk = m }
                 }
@@ -1336,10 +1680,15 @@ extension CorrectionEngine {
                                        inputSampleTime: Double = 0, outputSampleTime: Double = 0,
                                        pre: RenderInsert? = nil, post: RenderInsert? = nil,
                                        maxFrames: Int? = nil,
-                                       additionalPairs: [(renderer: EQRenderer, channels: [Int])] = []) -> Status {
+                                       additionalPairs: [(renderer: EQRenderer, channels: [Int])] = [],
+                                       pairInputs: [PairInput] = [],
+                                       tapStreamFirstChannel: Int? = nil) -> Status {
+        let map = tapStreamFirstChannel.map { RenderState.TapMap(firstDeviceChannel: $0, channelCount: tapChannelCount) }
         let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
-                             tapChannels: tapChannelCount, maxFrames: maxFrames ?? RenderState.defaultMaxFrames,
-                             inserts: InsertPairRT(pre: pre, post: post), lanes: testLanes(additionalPairs))
+                             tapChannels: map == nil ? tapChannelCount : outputChannels.count,
+                             maxFrames: maxFrames ?? RenderState.defaultMaxFrames,
+                             inserts: InsertPairRT(pre: pre, post: post), lanes: testLanes(additionalPairs, inputs: pairInputs),
+                             tapMap: map)
         rs.setInsertLatency(pre: pre, post: post)
         rs.renderCycle(TapIO(input: input, output: output, frameCount: frameCount, tapFirstChannel: tapFirstChannel,
                              tapChannelCount: tapChannelCount, inputSampleTime: inputSampleTime,
@@ -1351,8 +1700,27 @@ extension CorrectionEngine {
         return s
     }
 
-    static func testLanes(_ pairs: [(renderer: EQRenderer, channels: [Int])]) -> [RenderState.Lane] {
-        pairs.compactMap { p in ChannelPair(channels: p.channels).map { RenderState.Lane(renderer: p.renderer, pair: $0, enabled: true) } }
+    static func testLanes(_ pairs: [(renderer: EQRenderer, channels: [Int])], inputs: [PairInput] = []) -> [RenderState.Lane] {
+        pairs.enumerated().compactMap { i, p in
+            ChannelPair(channels: p.channels).map {
+                RenderState.Lane(renderer: p.renderer, pair: $0, enabled: true,
+                                 ownInput: (i < inputs.count ? inputs[i] : .ownChannels) == .ownChannels)
+            }
+        }
+    }
+
+    /// Sets the input of additional pair `index` of a ``makeIOCycleBody`` body (T49; takes effect on the next cycle).
+    @_spi(Testing)
+    public static func setIOCyclePairInput(_ keepAlive: AnyObject, index: Int, input: PairInput) {
+        guard let rs = keepAlive as? RenderState, index >= 0, index < rs.laneCount else { return }
+        let target = rs.lanePairs[index]
+        rs.setLaneInputs { $0 == target ? input == .ownChannels : rs.laneOwnInput($0) }
+    }
+
+    /// Device channels a ``makeIOCycleBody`` body passes through unchanged (T49, device-stream tap map).
+    @_spi(Testing)
+    public static func ioCyclePassthroughChannels(_ keepAlive: AnyObject) -> [Int] {
+        (keepAlive as? RenderState)?.passthroughChannels ?? []
     }
 
     /// Sets the enable target of additional pair `index` of a ``makeIOCycleBody`` body (the IO side fades to it).
@@ -1371,11 +1739,15 @@ extension CorrectionEngine {
     public static func makeIOCycleBody(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double,
                                        tapFirstChannel: Int, tapChannelCount: Int,
                                        pre: RenderInsert? = nil, post: RenderInsert? = nil,
-                                       additionalPairs: [(renderer: EQRenderer, channels: [Int])] = [])
+                                       additionalPairs: [(renderer: EQRenderer, channels: [Int])] = [],
+                                       pairInputs: [PairInput] = [],
+                                       tapStreamFirstChannel: Int? = nil)
         -> (keepAlive: AnyObject, body: (UnsafePointer<AudioBufferList>, UnsafeMutablePointer<AudioBufferList>, Int) -> Void) {
+        let map = tapStreamFirstChannel.map { RenderState.TapMap(firstDeviceChannel: $0, channelCount: tapChannelCount) }
         let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
-                             tapChannels: tapChannelCount, inserts: InsertPairRT(pre: pre, post: post),
-                             lanes: testLanes(additionalPairs))
+                             tapChannels: map == nil ? tapChannelCount : outputChannels.count,
+                             inserts: InsertPairRT(pre: pre, post: post),
+                             lanes: testLanes(additionalPairs, inputs: pairInputs), tapMap: map)
         rs.activeOwners = [pre?.owner, post?.owner].compactMap { $0 }
         rs.setInsertLatency(pre: pre, post: post)
         let block = rs.makeBlock()
@@ -1416,7 +1788,14 @@ extension CorrectionEngine {
 extension CorrectionEngine {
     /// The `SystemAudioTap.Options` the engine builds for `source` (no tap is created).
     @_spi(Testing)
-    public static func tapOptionsForTesting(_ source: TapSource, outputDeviceUID: String) throws -> SystemAudioTap.Options {
-        try tapOptions(for: source, outputDeviceUID: outputDeviceUID)
+    public static func tapOptionsForTesting(_ source: TapSource, outputDeviceUID: String, stream: Int = 0) throws -> SystemAudioTap.Options {
+        try tapOptions(for: source, outputDeviceUID: outputDeviceUID, stream: stream)
+    }
+
+    /// Notes ``Status/pairProblems`` gets for `settings` while a tap of `kind` on `stream` runs (T49).
+    @_spi(Testing)
+    public static func pairTapNotesForTesting(_ settings: [PairSetting], kind: TapKind, stream: AudioDeviceStreamChannels?,
+                                              primary: [Int]) -> [String] {
+        pairTapNotes(settings, tap: TapAttempt(source: .global(mute: .unmuted), kind: kind, stream: stream), primary: primary)
     }
 }

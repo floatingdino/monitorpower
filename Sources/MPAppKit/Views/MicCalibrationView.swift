@@ -262,9 +262,9 @@ private struct MicCalLevelStep: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Output level").frame(width: 110, alignment: .leading)
-                        Button { model.lowerLevel() } label: { Image(systemName: "minus") }.disabled(model.levelLocked)
+                        Button { model.lowerLevel() } label: { Image(systemName: "minus") }.disabled(model.levelLocked).accessibilityLabel("Lower output level")
                         Text(Fmt.dbfs(model.levelDBFS)).font(.title3.monospacedDigit()).frame(width: 110)
-                        Button { model.raiseLevel() } label: { Image(systemName: "plus") }.disabled(!model.canRaiseLevel)
+                        Button { model.raiseLevel() } label: { Image(systemName: "plus") }.disabled(!model.canRaiseLevel).accessibilityLabel("Raise output level")
                         Picker("Step", selection: $model.fineLevelSteps) {
                             Text("3 dB").tag(false); Text("1 dB").tag(true)
                         }

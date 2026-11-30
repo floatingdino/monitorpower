@@ -73,11 +73,28 @@ public struct MeasurementSnapshot: Codable, Equatable, Sendable, Identifiable {
     public var raw: FrequencyResponse
     /// The predicted response with the profile's EQ applied (raw + EQ), if computed.
     public var predictedCorrected: FrequencyResponse?
+    /// T34: the per-position responses `raw` was averaged from (nil = not kept: one position, older profiles,
+    /// imports). Informational; fitting and retargeting use `raw`. Absent from the JSON when nil.
+    public var positions: [PositionResponse]?
+
+    /// One microphone position of a multi-position measurement (T34).
+    public struct PositionResponse: Codable, Equatable, Sendable {
+        /// Spot number on the wizard's position map (1 = centre).
+        public var spot: Int
+        /// e.g. "Position 2 (left)".
+        public var label: String
+        /// The position's response (after mic calibration, magnitude only).
+        public var raw: FrequencyResponse
+
+        public init(spot: Int, label: String = "", raw: FrequencyResponse) {
+            self.spot = spot; self.label = label; self.raw = raw
+        }
+    }
 
     public init(id: UUID = UUID(), label: String = "", date: Date = Date(), channel: AudioChannel? = nil,
-                raw: FrequencyResponse, predictedCorrected: FrequencyResponse? = nil) {
+                raw: FrequencyResponse, predictedCorrected: FrequencyResponse? = nil, positions: [PositionResponse]? = nil) {
         self.id = id; self.label = label; self.date = date.roundedToMilliseconds; self.channel = channel
-        self.raw = raw; self.predictedCorrected = predictedCorrected
+        self.raw = raw; self.predictedCorrected = predictedCorrected; self.positions = positions
     }
 }
 
@@ -159,6 +176,10 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     /// Fitted corrections per target (most recently used first, at most `maxCachedTargetFits`): switching
     /// to a cached target is instant. The active target is `targetID`.
     public var targetFits: [TargetFit]
+    /// Bass/treble preference trims layered on top of the fitted correction (T35; JSON key `trims`, written only when
+    /// non-zero; older profiles decode as `.zero`). Not part of any fit: retargeting keeps them. The engine and the
+    /// exports play `applyingTrims(headroom:)`.
+    public var trims: ToneTrims = .zero
 
     public init(id: UUID = UUID(), name: String, kind: Kind = .speakers, filters: [PEQFilter] = [],
                 preampDB: Double = 0, channelOverrides: ChannelOverrides? = nil, targetID: String? = nil,
@@ -216,7 +237,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     private static let knownKeys: [String] = [
         "schemaVersion", "id", "name", "kind", "filters", "preampDB", "channelOverrides", "targetID",
         "targetCurve", "measurements", "notes", "createdAt", "modifiedAt", "source", "pluginChain",
-        "attribution", "fitRecipe", "targetFits",
+        "attribution", "fitRecipe", "targetFits", "trims",
     ]
 
     public init(from decoder: Decoder) throws {
@@ -252,6 +273,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         unknownFields = unknown
         fitRecipe = try c.decodeIfPresent(FitRecipe.self, forKey: k("fitRecipe"))
         targetFits = try c.decodeIfPresent([TargetFit].self, forKey: k("targetFits")) ?? []
+        trims = try c.decodeIfPresent(ToneTrims.self, forKey: k("trims")) ?? .zero
         try validateResponses(codingPath: c.codingPath)
     }
 
@@ -279,6 +301,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(attribution, forKey: k("attribution"))
         try c.encodeIfPresent(fitRecipe, forKey: k("fitRecipe"))
         if !targetFits.isEmpty { try c.encode(targetFits, forKey: k("targetFits")) }
+        if !trims.isZero { try c.encode(trims, forKey: k("trims")) }
     }
 
     /// Synthesized `FrequencyResponse` decoding bypasses its count preconditions; check here so a
@@ -289,6 +312,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         for (i, m) in measurements.enumerated() {
             curves.append(("measurements[\(i)].raw", m.raw))
             if let p = m.predictedCorrected { curves.append(("measurements[\(i)].predictedCorrected", p)) }
+            for (j, p) in (m.positions ?? []).enumerated() { curves.append(("measurements[\(i)].positions[\(j)].raw", p.raw)) }
         }
         for (i, f) in targetFits.enumerated() {
             if let t = f.targetCurve { curves.append(("targetFits[\(i)].targetCurve", t)) }

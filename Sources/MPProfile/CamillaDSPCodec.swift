@@ -96,8 +96,9 @@ public enum CamillaDSPCodec {
     }
 
     /// YAML for a profile (title = profile name).
+    /// Tone trims (T35) are written as extra shelves with the recomputed preamp (`Profile.trimsAppliedForExport`).
     public static func export(_ profile: Profile, devices: Devices? = nil) -> String {
-        export(profile.stereoEQ, title: profile.name, description: "MonitorPower profile \(profile.id.uuidString)",
+        export(profile.trimsAppliedForExport.stereoEQ, title: profile.name, description: "MonitorPower profile \(profile.id.uuidString)",
                devices: devices)
     }
 

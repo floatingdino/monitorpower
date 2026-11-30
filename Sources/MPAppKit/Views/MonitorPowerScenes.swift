@@ -4,12 +4,18 @@ import SwiftUI
 /// All scenes of the app: the menu-bar extra (window style) and the Measure / Headphones / More windows.
 public struct MonitorPowerScenes: Scene {
     let model: AppModel
+    /// Plot display smoothing shared by every window (T40), persisted in the settings.
+    @State private var plotPreferences: PlotDisplayPreferences
 
-    public init(model: AppModel) { self.model = model }
+    public init(model: AppModel) {
+        self.model = model
+        _plotPreferences = State(initialValue: PlotDisplayPreferences(store: model.settings))
+    }
 
     public var body: some Scene {
         MenuBarExtra {
             MenuBarView(model: model)
+                .environment(plotPreferences)
         } label: {
             Image(systemName: menuBarSymbol)
                 .accessibilityLabel("MonitorPower")
@@ -18,22 +24,22 @@ public struct MonitorPowerScenes: Scene {
         .menuBarExtraStyle(.window)
 
         Window("Measure", id: WindowID.wizard) {
-            WizardWindowRoot(app: model)
+            WizardWindowRoot(app: model).environment(plotPreferences)
         }
         .windowResizability(.contentMinSize)
 
         Window("Headphones", id: WindowID.headphones) {
-            HeadphonesWindowRoot(app: model)
+            HeadphonesWindowRoot(app: model).environment(plotPreferences)
         }
         .windowResizability(.contentMinSize)
 
         Window("MonitorPower", id: WindowID.more) {
-            MoreWindowRoot(app: model)
+            MoreWindowRoot(app: model).environment(plotPreferences)
         }
         .windowResizability(.contentMinSize)
 
         Window("Calibrate a Microphone", id: WindowID.micCalibration) {
-            MicCalibrationWindowRoot(app: model)
+            MicCalibrationWindowRoot(app: model).environment(plotPreferences)
         }
         .windowResizability(.contentMinSize)
 

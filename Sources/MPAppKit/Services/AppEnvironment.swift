@@ -17,6 +17,8 @@ public struct AppEnvironment: @unchecked Sendable {
     public var now: @Sendable () -> Date
     /// Effects, sidetone, processed mic, default-input switch, live input meter (T22).
     public var host: HostServices
+    /// Coverage probe for the "what isn't corrected" line (T42); nil = `LiveCoverageProbe` (read-only HAL access).
+    public var coverage: CoverageProbing? = nil
 
     public init(paths: AppPaths, flags: AppLaunchFlags, engine: EngineControlling, devices: AudioDeviceProviding,
                 audio: MeasurementAudioRunning, permissions: PermissionProviding, trash: FileTrashing,

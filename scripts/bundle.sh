@@ -1,8 +1,9 @@
 #!/bin/bash
 # Builds dist/MonitorPower.app from the SwiftPM executable `MonitorPowerApp`.
 #
-#   scripts/bundle.sh [--release] [--sign <identity>] [--scratch-path <dir>] [--no-build]
+#   scripts/bundle.sh [--release] [--sign <identity>] [--scratch-path <dir>] [--no-build] [--output <dir>]
 #
+# - --output <dir> writes <dir>/MonitorPower.app (and its entitlements file) instead of dist/.
 # - Default signing is ad-hoc (`codesign -s -`). Pass --sign "<identity>" to use a real identity
 #   (e.g. a Developer ID); nothing else ever picks one from the keychain.
 # - Hardened runtime is on, with only the audio-input entitlement (the app needs no others).
@@ -11,6 +12,9 @@
 # - App Intents (T36): SwiftPM has no App Intents metadata step, so the build asks the compiler for
 #   `.swiftconstvalues` and Xcode's `appintentsmetadataprocessor` writes Contents/Resources/Metadata.appintents
 #   (what makes the Shortcuts actions appear). Without Xcode the step warns and the app is built without it.
+# - App icon (T63): Resources/AppIcon.icns (made by scripts/make-icon.swift) → Contents/Resources, CFBundleIconFile.
+# - Uninstallers (T62): scripts/uninstall.sh → Contents/Resources/uninstall.sh and Driver/uninstall.sh →
+#   Contents/Resources/uninstall-driver.sh (each only if present), for a terminal uninstall from the app bundle.
 # - Check the result with scripts/verify-bundle.sh [--launch].
 # - Version: CFBundleShortVersionString = latest git tag (or 0.1.0), CFBundleVersion = commit count,
 #   plus the short commit hash in MPGitCommit.
@@ -23,20 +27,24 @@ CONFIG=debug
 IDENTITY="-"
 SCRATCH="$ROOT/.build-bundle"
 BUILD=1
+DIST_OVERRIDE=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --release) CONFIG=release; shift ;;
         --sign) IDENTITY="${2:?--sign needs an identity}"; shift 2 ;;
         --scratch-path) SCRATCH="${2:?}"; shift 2 ;;
         --no-build) BUILD=0; shift ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        --output) DIST_OVERRIDE="${2:?--output needs a directory}"; shift 2 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 64 ;;
     esac
 done
 
 APP_NAME=MonitorPower
 BUNDLE_ID=com.monitorpower.app
-DIST="$ROOT/dist"
+DIST="${DIST_OVERRIDE:-$ROOT/dist}"
+mkdir -p "$DIST"
+DIST="$(cd "$DIST" && pwd)"
 APP="$DIST/$APP_NAME.app"
 
 # App Intents metadata needs compile-time constant values from the compiler (same protocol list Xcode uses).
@@ -73,6 +81,19 @@ for b in "$BIN_DIR"/*.bundle; do
 done
 shopt -u nullglob
 [[ -d "$APP/Contents/Resources/MonitorPower_MPCurves.bundle" ]] || { echo "MPCurves resource bundle missing" >&2; exit 1; }
+
+# App icon (T63; regenerate with scripts/make-icon.swift) and the driver uninstaller (T62).
+[[ -f "$ROOT/Resources/AppIcon.icns" ]] || { echo "missing Resources/AppIcon.icns (see scripts/make-icon.swift)" >&2; exit 1; }
+cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# scripts/uninstall.sh looks for the driver uninstaller next to itself as uninstall-driver.sh inside the bundle.
+if [[ -f "$ROOT/scripts/uninstall.sh" ]]; then
+    cp "$ROOT/scripts/uninstall.sh" "$APP/Contents/Resources/uninstall.sh"
+    chmod 755 "$APP/Contents/Resources/uninstall.sh"
+fi
+if [[ -f "$ROOT/Driver/uninstall.sh" ]]; then
+    cp "$ROOT/Driver/uninstall.sh" "$APP/Contents/Resources/uninstall-driver.sh"
+    chmod 755 "$APP/Contents/Resources/uninstall-driver.sh"
+fi
 
 # App Intents metadata (T36). Two passes, as Xcode does for a statically linked package: MPAppKit (where the
 # intents live) first, then the app module, which merges MPAppKit's actions via --static-metadata-file-list.
@@ -119,6 +140,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>$APP_NAME</string>
     <key>CFBundleExecutable</key><string>$APP_NAME</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>$APP_NAME</string>

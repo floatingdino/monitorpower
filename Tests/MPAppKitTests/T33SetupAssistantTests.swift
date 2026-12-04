@@ -105,6 +105,25 @@ final class T33SetupAssistantTests: XCTestCase {
         }
     }
 
+    /// T54: the menu's empty state opens the assistant; both routes are one click away on the first step.
+    func testShortcutRoutesOpenMeasureOrHeadphones() async throws {
+        let h = try Harness(devices: [Devices.speakers, Devices.builtInSpeakers]); defer { h.cleanup() }
+        let app = await makeApp(h, permissions: RecordingPermissions())
+        let speakers = app.makeSetupAssistant(conditions: FakeConditions())
+        XCTAssertEqual(speakers.step, .subject)
+        XCTAssertEqual(speakers.takeShortcut(.speakers), WindowID.wizard)
+        XCTAssertTrue(speakers.isFinished)
+        XCTAssertFalse(app.setupAssistantShouldAutoShow)
+        XCTAssertEqual(app.settings.settings.lastMeasurementOutputUID, Devices.speakers.uid, "the default output is preselected")
+        let phones = app.makeSetupAssistant(conditions: FakeConditions())
+        XCTAssertEqual(phones.takeShortcut(.headphones), WindowID.headphones)
+        XCTAssertTrue(phones.isFinished)
+        XCTAssertEqual(M.routeTitle(.speakers), "Measure speakers")
+        XCTAssertEqual(M.routeTitle(.headphones), "Find headphones")
+        XCTAssertEqual(h.engine.startCount, 0)
+        XCTAssertEqual(h.audio.callCount, 0)
+    }
+
     func testMeasureRoutePreselectsTheWizardDevices() async throws {
         let h = try Harness(devices: [Devices.speakers, Devices.otherRateMic, Devices.builtInSpeakers]); defer { h.cleanup() }
         let app = await makeApp(h, permissions: RecordingPermissions())

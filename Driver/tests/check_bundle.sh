@@ -1,11 +1,12 @@
 #!/bin/bash
 # Static checks on the built MonitorPowerDevice.driver bundle (no install, no coreaudiod).
-# Usage: check_bundle.sh <bundle dir> <entry point symbol> <factory UUID>
+# Usage: check_bundle.sh <bundle dir> <entry point symbol> <factory UUID> [version]
 set -uo pipefail
 
 bundle="$1"
 entry="$2"
 factory="$3"
+version="${4:-}"
 plist="$bundle/Contents/Info.plist"
 exe="$bundle/Contents/MacOS/MonitorPowerDevice"
 fail=0
@@ -30,6 +31,9 @@ check "CFBundleIdentifier = com.monitorpower.driver" test "$(plist_get CFBundleI
 check "CFPlugInFactories[$factory] = $entry" test "$(plist_get "CFPlugInFactories:$factory")" = "$entry"
 check "CFPlugInTypes[kAudioServerPlugInTypeUUID] lists the factory" \
     test "$(plist_get "CFPlugInTypes:443ABAB8-E7B3-491A-B985-BEB9187030DB:0")" = "$factory"
+if [ -n "$version" ]; then
+    check "CFBundleShortVersionString = $version" test "$(plist_get CFBundleShortVersionString)" = "$version"
+fi
 check "AudioServerPlugIn_MachServices present (empty)" test "$(plist_get AudioServerPlugIn_MachServices)" != ""
 
 exported="$(nm -gU -arch arm64 "$exe" | awk '{print $3}')"

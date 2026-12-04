@@ -34,6 +34,10 @@ final class PreviewEngine: EngineControlling, @unchecked Sendable {
     func endAudition() {}
     var status: EngineStatus { lock.withLock { _status } }
     func statusUpdates() -> AsyncStream<EngineStatus> { let s = status; return AsyncStream { $0.yield(s) } }
+    /// T56: a synthetic music-like spectrum while "running".
+    func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot? {
+        status.isRunning ? .synthetic(bandsPerOctave: bandsPerOctave, time: Date().timeIntervalSinceReferenceDate) : nil
+    }
 }
 
 final class PreviewDevices: AudioDeviceProviding, @unchecked Sendable {

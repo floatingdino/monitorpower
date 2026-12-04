@@ -1,0 +1,175 @@
+# Builds the release artefacts with scripts/release.sh and creates a DRAFT GitHub release for a pushed v* tag.
+# A manual run (Actions → Release → Run workflow) is a dry run: it builds the same artefacts and keeps them as a
+# workflow artifact for 7 days, without creating a release. See docs/releasing.md.
+#
+# Signing: ad-hoc unless the repository has the secrets MACOS_CERT_P12_BASE64 + MACOS_CERT_PASSWORD (Developer ID
+# Application certificate); notarisation additionally needs NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (must match the VERSION file, e.g. 0.1.0). Dry run: no release is created."
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # macos-26 (arm64) ships Xcode 26.6 / Swift 6.3, the toolchain this package is developed with; the app targets
+    # macOS 14.4+ via LSMinimumSystemVersion and the package's platforms entry.
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
+      HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' && secrets.NOTARY_TEAM_ID != '' && secrets.NOTARY_PASSWORD != '' }}
+      # Never set on CI: MP_HW_TESTS (audible), MP_LIVE_ENGINE_TEST (routes system audio), MP_NETWORK_TESTS.
+    steps:
+      - name: Checkout (full history for the build number)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            dry=false
+          else
+            version="${INPUT_VERSION#v}"
+            dry=true
+          fi
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          if [ "$version" != "$file_version" ]; then
+            echo "::error::Version $version does not match the VERSION file ($file_version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dry=$dry" >> "$GITHUB_OUTPUT"
+          echo "Building $version (dry run: $dry)"
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          cmake --version | head -1
+
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ runner.arch }}-xcode26.6-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ runner.arch }}-xcode26.6-
+
+      - name: Test
+        timeout-minutes: 45
+        run: swift test
+
+      - name: Import the Developer ID certificate into a temporary keychain
+        id: keychain
+        if: env.HAS_CERT == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password="$(uuidgen)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          # Put the temporary keychain first in the search list so codesign finds the identity.
+          existing="$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')"
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$keychain" $existing
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/^ *[0-9]+\) [0-9A-F]+ "(Developer ID Application: .*)"$/\1/p' | head -1)"
+          if [ -z "$identity" ]; then
+            echo "::error::No 'Developer ID Application' identity in MACOS_CERT_P12_BASE64"
+            exit 1
+          fi
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "Signing as: $identity"
+
+      - name: Store notarisation credentials in the temporary keychain
+        if: env.HAS_CERT == 'true' && env.HAS_NOTARY == 'true'
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+        run: |
+          xcrun notarytool store-credentials monitorpower-notary \
+            --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD" \
+            --keychain "$KEYCHAIN"
+
+      - name: Build the release artefacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITY: ${{ steps.keychain.outputs.identity }}
+          MP_NOTARY_KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+        run: |
+          args=("$VERSION" --skip-tests --output "$RUNNER_TEMP/release")
+          if [ -n "$IDENTITY" ]; then
+            args+=(--sign "$IDENTITY")
+            if [ "$HAS_NOTARY" = "true" ]; then args+=(--notarize monitorpower-notary); fi
+          else
+            echo "::warning::No Developer ID secrets: building ad-hoc signed, un-notarised artefacts (Gatekeeper will warn users)."
+          fi
+          scripts/release.sh "${args[@]}"
+
+      - name: Keep the artefacts (dry run)
+        if: steps.version.outputs.dry == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MonitorPower-${{ steps.version.outputs.version }}-dry-run
+          path: ${{ runner.temp }}/release/${{ steps.version.outputs.version }}/
+          retention-days: 7
+
+      - name: Create the draft GitHub release
+        if: steps.version.outputs.dry == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          dir="$RUNNER_TEMP/release/$VERSION"
+          # A release made locally with `scripts/release.sh --publish` (which pushes this tag) is left alone.
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .html_url")"
+          if [ -n "$existing" ]; then
+            echo "::notice::A release for $tag already exists ($existing); not replacing its files."
+            exit 0
+          fi
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          shopt -s nullglob
+          gh release create "$tag" "$dir"/*.zip "$dir"/*.dmg "$dir/SHA256SUMS.txt" \
+            --draft --verify-tag --title "MonitorPower $VERSION" --notes-file "$dir/RELEASE_NOTES.md" \
+            "${prerelease[@]}"
+          echo "::notice::Draft release created for $tag. Review it on GitHub and click Publish."
+
+      - name: Remove the temporary keychain
+        if: always() && steps.keychain.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+        run: security delete-keychain "$KEYCHAIN" || true

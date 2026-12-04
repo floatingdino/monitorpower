@@ -127,7 +127,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
 
     public var title: String {
         switch self {
-        case .toggleCorrection: return "Correction on/off"
+        case .toggleCorrection: return "Correction on/off (bypass)"
         case .toggleBypass: return "Bypass (A/B)"
         case .nextProfile: return "Next profile"
         }

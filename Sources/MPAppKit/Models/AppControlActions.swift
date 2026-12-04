@@ -20,10 +20,10 @@ public enum AppControlError: Error, Equatable, Sendable {
     public var message: String {
         switch self {
         case .needsFirstRun:
-            return "Turn correction on once from the MonitorPower menu first (macOS asks for System Audio Recording the first time)."
+            return "Open the MonitorPower menu and click Continue once first (macOS asks for System Audio Recording the first time)."
         case .safeMode: return "MonitorPower is running in safe mode; correction is disabled."
         case .couldNotStart(let m): return "Correction couldn't start: \(m)"
-        case .correctionOff: return "Correction is off, so there is nothing to bypass."
+        case .correctionOff: return "Correction isn't running, so there is nothing to bypass."
         case .noOutput: return "There is no output device."
         case .noProfiles: return "There are no profiles yet."
         case .profileNotFound: return "That profile no longer exists."
@@ -37,28 +37,34 @@ extension AppControlError: LocalizedError {
 }
 
 /// The control surface shared by global hotkeys (T36) and App Intents: small, synchronous where possible, and
-/// the same code paths the menu uses (`setEngineEnabled`, `bypass`, `assignToCurrentOutput`).
+/// the same code paths the menu uses (`setCorrected`, `bypass`, `assignToCurrentOutput`).
+///
+/// T53: there is no master on/off any more. "Correction on/off" (hotkey, Set/Toggle Correction intents — identifiers
+/// unchanged so saved shortcuts keep working) means corrected vs bypassed; "on" also (re)starts the engine when it
+/// isn't running (e.g. after a failure). Nothing here stops the engine.
 extension AppModel {
-    /// Turns correction on or off. Never shows the first-run explanation or a permission prompt by itself: if
-    /// correction was never turned on, this throws `.needsFirstRun`. Returns the resulting state.
+    /// Corrected (on) or bypassed (off). Never shows the first-run explanation or a permission prompt by itself: if
+    /// the explanation was never acknowledged, "on" throws `.needsFirstRun`. Returns whether the correction is audible.
     @discardableResult
     public func setCorrection(_ on: Bool) async throws(AppControlError) -> Bool {
         if on {
             if safeMode { throw .safeMode }
             if !settings.settings.introAcknowledged { throw .needsFirstRun }
-            if engineEnabled && !engineBusy { return true }
-            await setEngineEnabled(true)
-            guard engineEnabled else { throw .couldNotStart(error?.message ?? "unknown error") }
+            if !engineEnabled || !engineStatus.isActive {
+                await setEngineEnabled(true)
+                guard engineEnabled else { throw .couldNotStart(error?.message ?? "unknown error") }
+            }
+            bypass = false
             return true
         }
-        await setEngineEnabled(false)
-        return engineEnabled
+        if engineEnabled { bypass = true }
+        return isCorrecting
     }
 
-    /// Flips correction on/off. Returns the new state.
+    /// Flips between corrected and bypassed. Returns whether the correction is audible now.
     @discardableResult
     public func toggleCorrection() async throws(AppControlError) -> Bool {
-        try await setCorrection(!engineEnabled)
+        try await setCorrection(!isCorrecting)
     }
 
     /// Flips the A/B bypass of the running correction. Returns the new bypass state.
@@ -101,7 +107,7 @@ extension AppModel {
             case .toggleCorrection:
                 if !engineEnabled && !settings.settings.introAcknowledged && !safeMode {
                     // Same as the menu switch: queue the first-run explanation instead of prompting from a key press.
-                    await setEngineEnabled(true)
+                    await setCorrected(true)
                     return
                 }
                 try await toggleCorrection()

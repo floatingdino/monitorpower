@@ -13,7 +13,7 @@ struct PreviewHogConditions: DeviceConditionProviding {
 enum SetupAssistantPreviews {
     /// Names of the files written (without extension).
     static let names = ["setup-1-subject", "setup-2-microphone", "setup-3-output", "setup-4-measure",
-                        "setup-4-nomic-speakers", "setup-4-headphones-dark"]
+                        "setup-4-nomic-speakers", "setup-4-headphones-dark", "menu-empty", "menu-empty-dark"]
 
     /// Returns problems (empty when every scene reached its expected state).
     static func render(app: AppModel, save: (String, AnyView, CGSize, Bool) -> Void) -> [String] {
@@ -52,6 +52,19 @@ enum SetupAssistantPreviews {
         hp.goTo(.summary)
         save("setup-4-headphones-dark", AnyView(SetupAssistantView(model: hp)), CGSize(width: 620, height: 760), true)
         if hp.destination != .noMicHeadphones { problems.append("setup assistant: headphone route not reached") }
+
+        // The menu's empty state (T54): the current output without a profile. The assignments are put back afterwards.
+        let savedAssignments = app.assignments
+        app.dismissIntro()   // only shows before the first-run explanation was acknowledged (tests)
+        app.error = nil
+        app.updateAssignments { t in
+            t.defaultProfileID = nil
+            if let out = app.currentOutput { t.assign(nil, to: out.match(dataSourceOnly: out.dataSource != nil)) }
+        }
+        if !app.showsEmptyState { problems.append("menu: empty state not shown for an output without a profile") }
+        save("menu-empty", AnyView(MenuBarView(model: app)), CGSize(width: 340, height: 420), false)
+        save("menu-empty-dark", AnyView(MenuBarView(model: app)), CGSize(width: 340, height: 420), true)
+        app.updateAssignments { $0 = savedAssignments }
         return problems
     }
 }

@@ -9,14 +9,20 @@ extension AppPaths {
     public var inputStripsFile: URL { support.appendingPathComponent(InputStripStore.fileName) }
 }
 
-/// "Input effects" (More → Monitoring): per input device, its channels grouped into mono/stereo strips, each with its
-/// own plug-in chain, trim, mute, pan/balance, meters and routes (monitor output pair, sidetone, processed mic).
+/// The one input section (T27, merged with the old "Processed microphone" in T55): pick an input device, group its
+/// inputs into mono channels or stereo pairs ("strips" in the code, "inputs" in the UI), and give each its own
+/// plug-ins, level and destinations — **Other apps** ("MonitorPower Mic", needs the driver) and/or **My headphones**.
+/// One On/Off for the device, with a status line, input/output meters and a "no signal" hint.
 /// Persisted in `input-strips.json` (MPHost `InputStripStore`), separate from output-correction profiles.
 ///
 /// Safety (stricter than MPHost's policy, like ``SidetoneModel``): a route to a **physical** output is only handed
 /// to the engine after the user confirmed that output (device + data source) as headphones; loudspeakers are
 /// refused outright. Confirmations are shared with the sidetone. Input effects never start by themselves (not at
 /// launch, never in safe mode).
+///
+/// The old standalone processed-microphone route (`AppSettings.processedMic`, a `PassthroughEngine` into Mic Feed)
+/// is migrated once into a strip with an "Other apps" route (``migrateLegacyProcessedMic()``); its settings stay in
+/// the settings file as a backup.
 @MainActor
 @Observable
 public final class InputFXModel {
@@ -26,16 +32,39 @@ public final class InputFXModel {
         public var outputName: String { traits.dataSourceName.map { "\(traits.name) — \($0)" } ?? traits.name }
     }
 
+    /// Where an input can go, in the UI's words.
+    public enum Destination: String, Sendable, CaseIterable {
+        /// "Other apps (MonitorPower Mic)": the driver's hidden Mic Feed.
+        case otherApps
+        /// "My headphones": a monitor/sidetone route to a (confirmed) headphone output.
+        case headphones
+    }
+
+    /// The section's status line.
+    public struct RunStatus: Equatable, Sendable {
+        public enum Level: Sendable, Equatable { case off, starting, running, warning, problem }
+        public var level: Level
+        public var title: String
+        public var details: [String] = []
+    }
+
     @ObservationIgnored public let app: AppModel
     @ObservationIgnored public let store: InputStripStore
     @ObservationIgnored private var applyTask: Task<Void, Never>?
+    @ObservationIgnored private var permissionTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var startAfterConfirmation = false
+    /// Last time each strip's input meter saw signal (for the "no signal" hint); polled by the view.
+    @ObservationIgnored private var lastSignal: [UUID: Date] = [:]
+    @ObservationIgnored private var runningSince: Date?
+    @ObservationIgnored var now: () -> Date = { Date() }
 
     public private(set) var document: InputStripsDocument
     /// The input device being edited.
     public private(set) var deviceUID: String?
     public private(set) var runningDevices: Set<String> = []
+    /// An apply is in flight (the switch shows "Starting…").
+    public private(set) var isStarting = false
     /// Destinations that could not run, grouping problems, refused outputs.
     public private(set) var issues: [String] = []
     public private(set) var confirmation: ConfirmationRequest?
@@ -54,6 +83,7 @@ public final class InputFXModel {
         let ins = Self.inputDevices(app)
         deviceUID = document.devices.first { d in ins.contains { $0.uid == d.deviceUID } }?.deviceUID
             ?? ins.first(where: \.isDefaultInput)?.uid ?? ins.first?.uid
+        migrateLegacyProcessedMic()
     }
 
     // MARK: Devices
@@ -64,7 +94,7 @@ public final class InputFXModel {
 
     /// Input devices to choose from (MonitorPower's own devices excluded).
     public var inputs: [DeviceSummary] { Self.inputDevices(app) }
-    /// Output devices for monitor/sidetone routes.
+    /// Output devices for headphone routes.
     public var outputs: [DeviceSummary] {
         app.environment.devices.devices().filter { $0.outputChannels > 0 && !MonitorPowerVirtualDevice.isVirtualDeviceUID($0.uid) }
     }
@@ -74,9 +104,15 @@ public final class InputFXModel {
     /// Live channel count (the saved one while the device is absent).
     public var channelCount: Int { device?.inputChannels ?? config?.channelCount ?? 0 }
     public var isRunning: Bool { deviceUID.map { runningDevices.contains($0) } ?? false }
-    public var isProcessedMicAvailable: Bool { app.processedMic.isAvailable }
+    /// The driver is installed ("Other apps" can be chosen).
+    public var isProcessedMicAvailable: Bool { app.environment.host.processedMic.isDriverInstalled }
     public var groupingProblems: [String] { InputStripGrouping.validate(strips, channelCount: channelCount).map(\.description) }
     public var unusedChannels: [Int] { InputStripGrouping.unusedChannels(strips, channelCount: channelCount) }
+
+    /// Any running input device currently feeds "MonitorPower Mic".
+    public var isProcessedMicRunning: Bool {
+        runningDevices.contains { app.environment.host.inputFX.destinationStates(deviceUID: $0)[MonitorPowerVirtualDevice.micFeedUID] == .running }
+    }
 
     public func selectDevice(_ uid: String?) {
         guard uid != deviceUID else { return }
@@ -88,17 +124,29 @@ public final class InputFXModel {
     // MARK: Grouping
 
     public func applyPreset(_ preset: InputStripGrouping.Preset) {
-        edit { $0.strips = InputStripGrouping.apply(preset, to: $0.strips, channelCount: channelCount) }
-        notice = preset == .allMono ? "One mono strip per input." : "Inputs grouped as stereo pairs."
+        let before = Set(strips.map(\.id))
+        edit { cfg in
+            cfg.strips = InputStripGrouping.apply(preset, to: cfg.strips, channelCount: channelCount)
+            for i in cfg.strips.indices where !before.contains(cfg.strips[i].id) && cfg.strips[i].routes.isEmpty {
+                cfg.strips[i].routes = defaultRoutes()
+            }
+        }
+        notice = preset == .allMono ? "One mono channel per input." : "Inputs grouped as stereo pairs."
+    }
+
+    /// New inputs go to other apps when the driver is installed (no acoustic path, nothing to confirm); headphones
+    /// are always the user's explicit choice.
+    func defaultRoutes() -> [InputStripRoute] {
+        isProcessedMicAvailable ? [InputStripRoute(destination: .processedMic)] : []
     }
 
     public func addStrip(stereo: Bool) {
         guard let layout = InputStripGrouping.nextFreeLayout(stereo: stereo, in: strips, channelCount: channelCount) else {
-            error = UserFacingError(title: "Input effects", message: stereo ? "There are no two free inputs left for a stereo strip." : "Every input is already in a strip.", recovery: nil)
+            error = UserFacingError(title: "Inputs", message: stereo ? "There are no two free inputs left for a stereo pair." : "Every input is already in use.", recovery: nil)
             return
         }
-        let routes = strips.first(where: { !$0.routes.isEmpty })?.routes.map { InputStripRoute(destination: $0.destination, levelDB: $0.levelDB, enabled: $0.enabled) } ?? []
-        edit { $0.strips.append(InputStrip(layout: layout, routes: routes)) }
+        let copied = strips.first(where: { !$0.routes.isEmpty })?.routes.map { InputStripRoute(destination: $0.destination, levelDB: $0.levelDB, enabled: $0.enabled) }
+        edit { $0.strips.append(InputStrip(layout: layout, routes: copied ?? defaultRoutes())) }
     }
 
     public func removeStrip(_ id: UUID) { edit { $0.strips.removeAll { $0.id == id } } }
@@ -153,7 +201,7 @@ public final class InputFXModel {
 
     public func addEffect(_ d: PluginDescriptor, to stripID: UUID) {
         editChain(stripID) { $0.slots.append(ChainStateEditing.newSlot(for: d)) }
-        notice = d.identifier.isApple ? "Added \(d.name)." : "Added \(d.name) (runs isolated, out of process)."
+        notice = "Added \(d.name)" + (d.identifier.isApple ? "" : " (runs isolated, out of process)") + ". Click Edit… to set it up: most plug-ins do nothing audible at their default settings."
     }
     public func removeEffect(_ slotID: UUID, from stripID: UUID) { editChain(stripID) { $0.slots.removeAll { $0.id == slotID } } }
     public func moveEffect(_ slotID: UUID, in stripID: UUID, by offset: Int) { editChain(stripID) { ChainStateEditing.move(&$0, slot: slotID, by: offset) } }
@@ -177,7 +225,69 @@ public final class InputFXModel {
         catch { self.error = ErrorMapper.map(error, context: "Couldn't open \(s.name)"); return nil }
     }
 
-    // MARK: Routes
+    // MARK: Destinations (the UI's two choices)
+
+    /// The input is sent there (an enabled route of that kind exists).
+    public func sends(_ id: UUID, to d: Destination) -> Bool {
+        strips.first { $0.id == id }?.routes.contains { $0.enabled && Self.destination(of: $0) == d } ?? false
+    }
+
+    static func destination(of r: InputStripRoute) -> Destination {
+        r.destination.kind == .processedMic ? .otherApps : .headphones
+    }
+
+    /// Routes to physical outputs ("My headphones"): monitor and (older) sidetone routes.
+    public func headphoneRoutes(_ id: UUID) -> [InputStripRoute] {
+        strips.first { $0.id == id }?.routes.filter { $0.destination.kind != .processedMic } ?? []
+    }
+
+    public func otherAppsRoute(_ id: UUID) -> InputStripRoute? {
+        strips.first { $0.id == id }?.routes.first { $0.destination.kind == .processedMic }
+    }
+
+    /// Turns a destination on or off. On: re-enables existing routes of that kind or adds one (headphones: the
+    /// first confirmed output, else the input device itself, else the first output the policy does not refuse).
+    /// Off: disables them (device/level choices are kept).
+    public func setSends(_ id: UUID, to d: Destination, _ on: Bool) {
+        guard let s = strips.first(where: { $0.id == id }) else { return }
+        let existing = s.routes.filter { Self.destination(of: $0) == d }
+        if on && existing.isEmpty {
+            switch d {
+            case .otherApps:
+                guard isProcessedMicAvailable else {
+                    error = UserFacingError(title: "Other apps", message: "Install the optional MonitorPower audio driver to send an input to other apps (see the driver guide).", recovery: nil)
+                    return
+                }
+                editStrip(id) { $0.routes.append(InputStripRoute(destination: .processedMic)) }
+            case .headphones:
+                guard let out = defaultHeadphoneOutput() else {
+                    error = UserFacingError(title: "My headphones", message: "There is no headphone output to send to. Connect headphones (MonitorPower never plays inputs on speakers).", recovery: nil)
+                    return
+                }
+                let ch = out.outputChannels >= 2 ? [0, 1] : [0]
+                editStrip(id) { $0.routes.append(InputStripRoute(destination: .monitor(deviceUID: out.uid, channels: ch))) }
+            }
+        } else {
+            editStrip(id) { s in for i in s.routes.indices where Self.destination(of: s.routes[i]) == d { s.routes[i].enabled = on } }
+        }
+        if !on, d == .otherApps { restoreDefaultInputIfNoLongerFed() }
+    }
+
+    func defaultHeadphoneOutput() -> DeviceSummary? {
+        let confirmed = app.settings.settings.sidetoneConfirmations.map(\.uid)
+        let outs = outputs
+        if let c = outs.first(where: { confirmed.contains($0.uid) }) { return c }
+        let host = app.environment.host.inputFX
+        func refused(_ d: DeviceSummary) -> Bool {
+            guard let t = host.traits(outputUID: d.uid) else { return false }
+            if case .refused = policy.evaluate(t) { return true }
+            return false
+        }
+        if let same = outs.first(where: { $0.uid == deviceUID }), !refused(same) { return same }
+        return outs.first { !refused($0) }
+    }
+
+    // MARK: Routes (detail controls)
 
     /// Output channel choices for a device: its stereo pairs, then each single channel.
     public func channelChoices(forOutput uid: String) -> [[Int]] {
@@ -197,7 +307,7 @@ public final class InputFXModel {
         case .monitor, .sidetone:
             let out = outputs.first { $0.uid == deviceUID } ?? outputs.first
             guard let out else {
-                error = UserFacingError(title: "Input effects", message: "There is no output device to route to.", recovery: nil)
+                error = UserFacingError(title: "Inputs", message: "There is no output device to send to.", recovery: nil)
                 return
             }
             let ch = out.outputChannels >= 2 ? [0, 1] : [0]
@@ -244,22 +354,52 @@ public final class InputFXModel {
 
     public func setEnabled(_ on: Bool) { if on { start() } else { stop() } }
 
-    /// Starts this device's strips, or asks for a headphone confirmation first.
-    public func start() {
+    /// Starts this device's inputs, or asks for the microphone permission / a headphone confirmation first.
+    public func start() { start(permissionChecked: false) }
+
+    private func start(permissionChecked: Bool) {
         error = nil
         if app.safeMode { error = ErrorMapper.map(WizardRefusal.safeMode); return }
         guard let cfg = config, !cfg.strips.isEmpty else {
-            error = UserFacingError(title: "Input effects", message: "Add an input strip first.", recovery: nil)
+            error = UserFacingError(title: "Inputs", message: "Choose how to use the inputs first (all mono, stereo pairs, or add one).", recovery: nil)
             return
         }
         let problems = groupingProblems
         guard problems.isEmpty else {
-            error = UserFacingError(title: "Input effects", message: problems.joined(separator: "\n"), recovery: nil)
+            error = UserFacingError(title: "Inputs", message: problems.joined(separator: "\n"), recovery: nil)
             return
         }
         guard cfg.strips.contains(where: { $0.routes.contains(where: \.enabled) }) else {
-            error = UserFacingError(title: "Input effects", message: "Give at least one strip a route (monitor, sidetone or processed microphone).", recovery: nil)
+            error = UserFacingError(title: "Inputs", message: isProcessedMicAvailable
+                ? "Choose where at least one input goes: Other apps (MonitorPower Mic) or My headphones."
+                : "Choose My headphones for at least one input.", recovery: nil)
             return
+        }
+        // T55: without the microphone permission every input is silent — say so instead of "running" silently.
+        if !permissionChecked {
+            switch app.environment.permissions.microphone() {
+            case .denied:
+                error = UserFacingError(title: "Microphone access is off",
+                                        message: "MonitorPower may not use your inputs, so they would be silent. Allow MonitorPower in System Settings → Privacy & Security → Microphone, then turn this on again.",
+                                        recovery: .openMicrophoneSettings)
+                return
+            case .notDetermined:
+                isStarting = true
+                let perms = app.environment.permissions
+                permissionTask = Task { [weak self] in
+                    let ok = await perms.requestMicrophone()
+                    guard let self else { return }
+                    self.isStarting = false
+                    if ok { self.start(permissionChecked: true) } else {
+                        self.error = UserFacingError(title: "Microphone access is off",
+                                                     message: "Without it your inputs are silent. Allow MonitorPower in System Settings → Privacy & Security → Microphone.",
+                                                     recovery: .openMicrophoneSettings)
+                    }
+                }
+                return
+            case .granted, .unknown:
+                break
+            }
         }
         let (_, unconfirmed, _) = effective(cfg)
         if let t = unconfirmed {
@@ -270,6 +410,8 @@ public final class InputFXModel {
             return
         }
         edit { $0.enabled = true }
+        lastSignal = [:]
+        runningSince = now()
         push(force: true)
     }
 
@@ -278,10 +420,37 @@ public final class InputFXModel {
         generation += 1
         startAfterConfirmation = false
         confirmation = nil
-        app.environment.host.inputFX.stop(deviceUID: uid)
+        isStarting = false
+        let fedMic = sendsToOtherApps(document[deviceUID: uid])
         runningDevices.remove(uid)
+        if fedMic { restoreDefaultInputIfNoLongerFed() }   // put the user's default input back before the feed stops
+        app.environment.host.inputFX.stop(deviceUID: uid)
         issues = []
+        runningSince = nil
         edit { $0.enabled = false }
+    }
+
+    /// Stops every input device that sends to other apps (the old processed-mic switch, ``ProcessedMicModel/stop()``).
+    func stopProcessedMicDevices() {
+        for uid in runningDevices where sendsToOtherApps(document[deviceUID: uid]) {
+            app.environment.host.inputFX.stop(deviceUID: uid)
+            runningDevices.remove(uid)
+            if uid == deviceUID { issues = []; runningSince = nil }
+        }
+        generation += 1
+    }
+
+    private func sendsToOtherApps(_ cfg: InputDeviceStrips?) -> Bool {
+        cfg?.strips.contains { $0.routes.contains { $0.enabled && $0.destination.kind == .processedMic } } ?? false
+    }
+
+    /// "MonitorPower Mic" was made the default input but nothing feeds it any more → put the previous default back.
+    private func restoreDefaultInputIfNoLongerFed() {
+        guard app.settings.settings.processedMic.madeDefault else { return }
+        let stillFed = runningDevices.contains { uid in
+            uid != deviceUID ? sendsToOtherApps(document[deviceUID: uid]) : (isRunning && sendsToOtherApps(config))
+        }
+        if !stillFed { app.processedMic.restoreDefaultInput() }
     }
 
     /// "I'm using headphones on this output": remembered (shared with the sidetone), then continue.
@@ -292,7 +461,7 @@ public final class InputFXModel {
             if !s.sidetoneConfirmations.contains(conf) { s.sidetoneConfirmations.append(conf) }
         }
         confirmation = nil
-        if startAfterConfirmation { startAfterConfirmation = false; start() } else if isRunning { push() }
+        if startAfterConfirmation { startAfterConfirmation = false; start(permissionChecked: true) } else if isRunning { push() }
     }
 
     public func cancelConfirmation() { confirmation = nil; startAfterConfirmation = false }
@@ -305,7 +474,10 @@ public final class InputFXModel {
     }
 
     /// Waits for pending engine updates (tests).
-    public func settled() async { await applyTask?.value }
+    public func settled() async {
+        await permissionTask?.value
+        while let t = applyTask { await t.value; if applyTask == t { break } }
+    }
 
     var policy: LoudspeakerPolicy { LoudspeakerPolicy(confirmedHeadphones: Set(app.settings.settings.sidetoneConfirmations)) }
 
@@ -346,36 +518,88 @@ public final class InputFXModel {
         if let t = unconfirmed, confirmation == nil {
             confirmation = ConfirmationRequest(traits: t, reason: policy.evaluate(t).reason)
         }
-        let refusedText = refused.map { "Refused: \($0). Input effects only play to headphones." }
+        let refusedText = refused.map { "Not played: \($0). Inputs only play to headphones." }
         let host = app.environment.host.inputFX
         let options = InputFXSession.Options(allowPhysicalOutput: true, policy: policy)
         generation += 1
         let g = generation
         let previous = applyTask
+        isStarting = force || isStarting
         applyTask = Task { [weak self] in
             await previous?.value
             guard let self, g == self.generation else { return }
             let result = await host.apply(eff, options: options)
             guard g == self.generation else { return }
+            self.isStarting = false
             self.issues = refusedText + result.map { Self.describe($0, name: self.outputName($0.deviceUID)) }
             if host.isRunning(deviceUID: uid) { self.runningDevices.insert(uid) } else { self.runningDevices.remove(uid) }
+            self.restoreDefaultInputIfNoLongerFed()
         }
     }
 
     static func describe(_ i: InputFXSession.Issue, name: String) -> String {
         switch i.kind {
-        case .needsConfirmation: return "\(name): confirm headphones first (\(i.message))"
+        case .needsConfirmation: return "\(name): confirm that you are on headphones first (\(i.message))"
         case .refused: return "\(name) refused: \(i.message)"
-        case .missingDevice: return i.message
-        case .failed: return "\(name): \(i.message)"
+        case .missingDevice, .failed: return i.message
         }
     }
 
-    // MARK: Readouts
+    // MARK: Status and readouts
+
+    /// The status line next to the On/Off switch (polled by the view: engine states are not observable).
+    public var status: RunStatus {
+        if isStarting { return RunStatus(level: .starting, title: "Starting…") }
+        guard let uid = deviceUID else { return RunStatus(level: .off, title: "Off") }
+        guard isRunning else {
+            if config?.enabled == true, !issues.isEmpty { return RunStatus(level: .problem, title: "Couldn't start", details: issues) }
+            return RunStatus(level: .off, title: "Off", details: confirmation == nil ? [] : ["Waiting for your headphone confirmation."])
+        }
+        let states = app.environment.host.inputFX.destinationStates(deviceUID: uid)
+        var details: [String] = []
+        var running: [String] = []
+        for (dev, st) in states.sorted(by: { $0.key < $1.key }) {
+            let name = dev == MonitorPowerVirtualDevice.micFeedUID ? "Other apps" : outputName(dev)
+            switch st {
+            case .running: running.append(name)
+            case .idle: details.append("\(name): stopped.")
+            case let .autoMuted(r): details.append("\(name) muted for safety: \(r). Turn the inputs off and on again once you are on headphones.")
+            case let .waitingForDevice(u): details.append("\(name): waiting for \(u == uid ? (device?.name ?? config?.deviceName ?? "the input device") : outputName(u)) to come back.")
+            case let .failed(r): details.append("\(name) stopped: \(r)")
+            }
+        }
+        details += issues
+        if running.isEmpty { return RunStatus(level: .problem, title: "Not playing anywhere", details: details) }
+        let title = "On — playing to " + running.joined(separator: " and ")
+        return RunStatus(level: details.isEmpty ? .running : .warning, title: title, details: details)
+    }
 
     public func meters(_ stripID: UUID) -> [StripMeterReading]? {
         guard let uid = deviceUID, isRunning else { return nil }
         return app.environment.host.inputFX.meters(deviceUID: uid, stripID: stripID)
+    }
+
+    /// Raw input level (before level and plug-ins); also feeds the "no signal" hint.
+    public func inputMeters(_ stripID: UUID) -> [StripMeterReading]? {
+        guard let uid = deviceUID, isRunning else { return nil }
+        let m = app.environment.host.inputFX.inputMeters(deviceUID: uid, stripID: stripID)
+        if let m, m.contains(where: { $0.peakDB > Self.signalFloorDB }) { lastSignal[stripID] = now() }
+        return m
+    }
+
+    /// Below this peak an input counts as silent (a quiet room through a mic preamp is far above it).
+    static let signalFloorDB = -80.0
+    static let noSignalAfter: TimeInterval = 3
+
+    /// "Nothing arrives on In 1…" after 3 s of silence while running (call after ``inputMeters(_:)``).
+    public func noSignalHint(_ stripID: UUID) -> String? {
+        guard isRunning, let since = runningSince, let s = strips.first(where: { $0.id == stripID }) else { return nil }
+        let last = lastSignal[stripID] ?? since
+        guard now().timeIntervalSince(last) > Self.noSignalAfter else { return nil }
+        let micDenied = app.environment.permissions.microphone() == .denied
+        return micDenied
+            ? "No signal: MonitorPower may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone."
+            : "No signal on \(s.layout.displayName). Check the cable, the input's gain knob, and that it's the right input."
     }
 
     /// "6.0 ms → Headphones · 5.3 ms → MonitorPower Mic" (chain + IO + device latencies), nil while stopped.
@@ -384,6 +608,52 @@ public final class InputFXModel {
         let l = app.environment.host.inputFX.latency(deviceUID: uid, stripID: stripID)
         guard !l.isEmpty else { return nil }
         return l.map { String(format: "%.1f ms → %@", $0.totalMilliseconds, outputName($0.deviceUID)) }.joined(separator: " · ")
+    }
+
+    // MARK: Migration of the old processed-microphone route (T55)
+
+    /// The old "Processed microphone" (`AppSettings.processedMic`: mic, channel(s), plug-ins) becomes an input of
+    /// the same device sending to Other apps. Runs once: afterwards `processedMic.inputUID` is cleared (the old chain
+    /// stays in the settings file as a backup). Never starts anything.
+    func migrateLegacyProcessedMic() {
+        let pm = app.settings.settings.processedMic
+        guard let uid = pm.inputUID, !uid.isEmpty else { return }
+        let chs = Array((pm.inputChannels.isEmpty ? [0] : pm.inputChannels).prefix(2)).map { max(0, $0) }
+        let layout: InputStripLayout = chs.count == 2 && chs[0] != chs[1] ? .stereo(left: chs[0], right: chs[1]) : .mono(channel: chs[0])
+        let dev = app.environment.devices.devices().first { $0.uid == uid }
+        var cfg = document[deviceUID: uid]
+            ?? InputDeviceStrips(deviceUID: uid, deviceName: dev?.name ?? uid, channelCount: max(dev?.inputChannels ?? 0, (layout.channels.max() ?? 0) + 1))
+        let legacySlots = pm.chain?.slots ?? []
+        var text: String
+        if let i = cfg.strips.firstIndex(where: { $0.layout == layout || !Set($0.layout.channels).isDisjoint(with: layout.channels) }) {
+            if !cfg.strips[i].routes.contains(where: { $0.destination == .processedMic }) {
+                cfg.strips[i].routes.append(InputStripRoute(destination: .processedMic))
+            }
+            text = "Your processed microphone is now “\(cfg.strips[i].name)” below, sending to Other apps."
+            if !legacySlots.isEmpty {
+                if cfg.strips[i].chain?.slots.isEmpty ?? true {
+                    cfg.strips[i].chain = PluginChainState(role: cfg.strips[i].chainRole, channelCount: cfg.strips[i].layout.width, slots: legacySlots)
+                } else {
+                    text += " It already had its own plug-ins, so your old microphone plug-ins (\(legacySlots.map(\.name).joined(separator: ", "))) were not added; add them again if you want them."
+                }
+            }
+        } else {
+            var s = InputStrip(name: "Microphone", layout: layout, routes: [InputStripRoute(destination: .processedMic)])
+            if !legacySlots.isEmpty { s.chain = PluginChainState(role: s.chainRole, channelCount: layout.width, slots: legacySlots) }
+            cfg.strips.append(s)
+            text = "Your processed microphone is now the input “Microphone” below, sending to Other apps."
+        }
+        if pm.enabled { text += " Turn it on with the switch above." }
+        var doc = document
+        doc[deviceUID: uid] = cfg
+        do { try store.save(doc) } catch {
+            loadProblem = "Couldn't move the processed-microphone settings into the inputs (\(error.localizedDescription)); they are kept and tried again next time."
+            return
+        }
+        document = doc
+        app.settings.update { $0.processedMic.inputUID = nil; $0.processedMic.enabled = false }
+        if inputs.contains(where: { $0.uid == uid }) { deviceUID = uid }
+        notice = text
     }
 
     // MARK: Editing plumbing
@@ -398,7 +668,7 @@ public final class InputFXModel {
         guard cfg != before || document[deviceUID: uid] == nil else { return }
         document[deviceUID: uid] = cfg
         do { try store.save(document); loadProblem = nil } catch {
-            self.error = ErrorMapper.map(error, context: "Couldn't save the input effects")
+            self.error = ErrorMapper.map(error, context: "Couldn't save the input settings")
         }
         push()
     }

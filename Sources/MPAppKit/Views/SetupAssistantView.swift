@@ -51,7 +51,7 @@ public struct SetupAssistantView: View {
     @ViewBuilder
     private var content: some View {
         switch model.step {
-        case .subject: SetupSubjectStep(model: model)
+        case .subject: SetupSubjectStep(model: model, openWindowID: openWindowID, close: close)
         case .microphone: SetupMicrophoneStep(model: model)
         case .output: SetupOutputStep(model: model)
         case .summary: SetupSummaryStep(model: model)
@@ -61,7 +61,7 @@ public struct SetupAssistantView: View {
     private var footer: some View {
         HStack {
             Button("Skip setup") { model.skip(); close() }
-                .help("Close the assistant. You can open it again from the menu: Setup assistant…")
+                .help("Close the assistant. Open it again from the menu (when an output has no profile) or Options → Profiles → Setup assistant…")
             Spacer()
             if model.step > .subject {
                 Button("Back") { model.back() }
@@ -83,8 +83,8 @@ public struct SetupAssistantView: View {
 
     private var primaryTitle: String {
         switch model.destination {
-        case .measure: return "Open Measure"
-        case .headphoneLibrary, .noMicHeadphones: return "Open Headphones"
+        case .measure: return SetupAssistantModel.routeTitle(.speakers)
+        case .headphoneLibrary, .noMicHeadphones: return SetupAssistantModel.routeTitle(.headphones)
         case .noMicSpeakers, nil: return "Done"
         }
     }
@@ -124,6 +124,8 @@ private struct ChoiceRow: View {
 
 private struct SetupSubjectStep: View {
     @Bindable var model: SetupAssistantModel
+    var openWindowID: (String) -> Void
+    var close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -135,7 +137,34 @@ private struct SetupSubjectStep: View {
                       systemImage: "hifispeaker.2", selected: model.subject == .speakers) { model.subject = .speakers }
             ChoiceRow(title: "Headphones", detail: "Corrected from published measurements (AutoEq). No microphone needed.",
                       systemImage: "headphones", selected: model.subject == .headphones) { model.subject = .headphones }
+            routes
         }
+    }
+
+    /// T54: both routes one click away; "Next" walks through the questions and the readiness checklist instead.
+    private var routes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Know what you need? Go straight there:").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                route(.speakers, systemImage: "waveform.badge.mic")
+                route(.headphones, systemImage: "headphones")
+            }
+            Text("Or click Next for a mic question, the output and a readiness checklist.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 8)
+    }
+
+    private func route(_ subject: SetupAssistantModel.Subject, systemImage: String) -> some View {
+        Button {
+            let id = model.takeShortcut(subject)
+            activateApp()
+            openWindowID(id)
+            close()
+        } label: {
+            Label(SetupAssistantModel.routeTitle(subject) + "…", systemImage: systemImage).frame(maxWidth: .infinity)
+        }
+        .controlSize(.large)
     }
 }
 
@@ -238,7 +267,7 @@ private struct SetupSummaryStep: View {
                 Label("Correction stays off until you measure", systemImage: "mic.slash").font(.headline)
                 Text("Speakers are corrected for your room, so MonitorPower needs one measurement first. Until then the correction switch changes nothing you can hear.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
-                Text("What to get: an omnidirectional measurement mic with an individual calibration file — a USB model (no interface needed), or an XLR model plus an audio interface with phantom power. Then open this assistant again from the menu.")
+                Text("What to get: an omnidirectional measurement mic with an individual calibration file — a USB model (no interface needed), or an XLR model plus an audio interface with phantom power. Then open this assistant again from the menu or Options.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case nil:
                 Label("No answers yet", systemImage: "questionmark.circle").font(.headline)

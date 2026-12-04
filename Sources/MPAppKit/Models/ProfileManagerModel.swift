@@ -223,7 +223,7 @@ public final class ProfileManagerModel {
     public func setAudition(_ on: Bool) {
         if on {
             guard canAudition else {
-                error = UserFacingError(title: "Turn correction on first", message: "Live audition plays your edits through the running correction.")
+                error = UserFacingError(title: "Correction is not running", message: "Live audition plays your edits through the running correction. Switch it on in the menu (it restarts by itself) and try again.")
                 return
             }
             auditioning = true

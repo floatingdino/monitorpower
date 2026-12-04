@@ -426,6 +426,9 @@ public final class ParameterObservation: @unchecked Sendable {
 
     init(tree: AUParameterTree, token: AUParameterObserverToken) { self.tree = tree; self.token = token }
 
+    /// The observer token (pass as `originator` to keep your own changes from being echoed back).
+    var originatorToken: AUParameterObserverToken? { lock.withLock { token } }
+
     /// Stop observing.
     public func cancel() {
         let t: AUParameterObserverToken? = lock.withLock { let x = token; token = nil; return x }

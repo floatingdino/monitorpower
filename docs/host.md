@@ -1,6 +1,6 @@
 # MPHost — Audio Unit host, passthrough and sidetone (S01–S03)
 
-Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (56 tests). Background: [research §5](research.md#5-plugin-hosting),
+Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (66 tests). Background: [research §5](research.md#5-plugin-hosting),
 [engine.md](engine.md) (the correction path and its lock-free hand-off), [driver.md](driver.md) (the virtual mic).
 
 ## What is here
@@ -12,6 +12,7 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (56 tests). Background: [re
 | `PluginChain` | `PluginChain.swift` | Ordered slots, realtime render path, lock-free reconfiguration, format negotiation. Is an `AudioInsert`. |
 | `PluginChainState` | `PluginChainState.swift` | Persistence schema in `Profile.pluginChain`; restore with missing-plugin tolerance. |
 | `requestUserInterface` / `GenericParameterViewModel` / `GenericParameterViewController` | `PluginUI.swift` | Plugin editor for the app (custom view or generic fallback). Nothing is displayed by MPHost. |
+| `GenericPluginEditorModel`, `GenericControlKind`, `GenericEditorParameter` | `GenericPluginEditor.swift` | T59: generated editor model for units without a view (e.g. Airwindows), see "Generic plug-in editor". |
 | `AudioInsert`, `InsertRenderCallback`, `EQInsertComposer` | `AudioInsert.swift` | The insert seam; reference composition of MPEngine's `EQRenderer` with pre/post inserts. |
 | `EQRendererInsert`, `LevelMeters` | `EQRendererInsert.swift` | `EQRenderer` as an insert; lock-free meters. |
 | `PassthroughEngine` | `PassthroughEngine.swift` | Input device/channels → inserts → gain/mute → output device/channels (S02). |
@@ -331,7 +332,21 @@ the strip's non-bypassed slots, 0 while FX-bypassed; `pathFrames` = ioDelta + in
 and other destinations keep running. The engine re-checks the policy on data-source changes and auto-mutes. The app
 is stricter still (physical outputs only after an explicit confirmation, docs/app.md).
 
-**Verified** (`InputFXTests`, 10 tests):
+**T55 additions.** Each strip also has an **input meter** (`InputStripProcessor.inputMeters`, raw input before trim and
+plug-ins; `InputFXSession.inputMeters(stripID:)`) next to the post-chain meter, so the app can show "signal arrives" vs
+"signal leaves". When the destination is the driver's **Mic Feed** and the input device runs at another rate the driver
+supports (44.1/48/88.2/96 kHz), the engine moves the Mic Feed (and with it "MonitorPower Mic") to the input's rate
+before building (`InputFXEngine.followInputRateIfMicFeed`); physical devices' rates are still never changed. A rate
+notification for a rate the running engine already has is ignored (no rebuild loop). Session issues carry plain
+sentences with device names (`InputFXSession.plainMessage`) instead of raw `PassthroughError` dumps;
+`engineStates` lets the app show each destination's state (running / waiting for device / failed / auto-muted).
+
+**Verified** (`InputFXTests`, 10 tests; `T55InputLiveTests`, 4 live tests):
+* Live, the whole session path as the app drives it: Wing in 0 → strip (trim −6) → Wing out 1: **−6.000 dB**, input
+  meter sees the signal; Wing in 0 → `.processedMic` → hidden Mic Feed (private aggregate with a hidden device works)
+  → recorded from "MonitorPower Mic": **−26.00 dB L/R** for a −20 dBFS sine and −6 dB trim (expected −26.02); X32 in 0 →
+  Wing out 1 (two devices): −20.00 dB (unity). Mic Feed parked at 44.1 kHz with the Wing at 48 kHz: the session starts
+  and the feed + Mic follow to 48 kHz (failed with `sampleRateMismatch` before the fix).
 * Grouping validation (every error kind), presets for 1/2/5/8 inputs use every input exactly once, preset regroup
   keeps matching strips and copies routes, next-free layout.
 * Persistence: document with a real AUNBandEQ `fullState`, every route kind, two devices → `input-strips.json` →
@@ -351,7 +366,8 @@ is stricter still (physical outputs only after an explicit confirmation, docs/ap
 * Live on the Wing simulator: in 0 → mono strip (AUNBandEQ −6 dB) → out 1: **−6.000 dB**, ioDelta 256, 0 late cycles;
   a physical output is refused before anything opens.
 
-Unverified: real interfaces/headphones, aggregate (two-device) input-FX sessions, Mic Feed (driver not installed),
+Unverified: real interfaces/headphones, Mic-rate changes made by another app while running (the hidden Mic Feed is not
+in the device list, so its rate notification may not arrive),
 third-party plug-ins in strips, device unplug/rate change during input FX, CPU with many strips.
 
 ## How the app presents this (MPAppKit, T22 — see docs/app.md)
@@ -365,10 +381,40 @@ third-party plug-ins in strips, device unplug/rate change during input FX, CPU w
 * **Sidetone** (menu toggle + More → Monitoring): gain, low cut, mute, latency + guidance, auto-muted state; the app
   plays the mic to a physical output only after the user confirmed that output (device + data source) — stricter than
   the policy, which would auto-allow recognised headphones.
-* **Processed microphone** (More → Monitoring, only with the driver installed): `PassthroughEngine` mic → input chain →
-  Mic Feed; "make MonitorPower Mic the default input" only on an explicit click, restored on disable/quit/next launch.
-* **Input effects** (More → Monitoring, T27): `InputFXModel` edits `input-strips.json`; `LiveInputFXHost` runs one
-  `InputFXSession` per input device.
+* **Inputs** (More → Monitoring; T27, merged with the processed microphone in T55): one section. Pick the input device →
+  its inputs as mono channels or stereo pairs → per input: in/out meters, mute, "Goes to: Other apps (MonitorPower Mic)
+  / My headphones" (= `.processedMic` / `.monitor` routes), headphone device + channels + level, pan/balance, level
+  (trim), effects (add, edit — own view or generic controls —, bypass, mix, order). One On/Off for the device with a
+  status line per destination and a "no signal" hint after 3 s of silence. The microphone permission is checked (or
+  asked) before anything opens. `InputFXModel` edits `input-strips.json`; `LiveInputFXHost` runs one `InputFXSession`
+  per input device. The old standalone processed-microphone route (`PassthroughEngine` → Mic Feed, `AppSettings.
+  processedMic`) is gone from the UI: its settings are migrated once into an input sending to Other apps (plug-ins and
+  their state included; the old settings stay as a backup). "Make MonitorPower Mic the default input" stays an
+  explicit click (`ProcessedMicModel`), restored when no input feeds the Mic any more, on quit and at the next launch.
+* **Hear yourself (quick)** = the sidetone above, kept as its own engine (menu toggle + a box under Inputs).
+
+## Generic plug-in editor (T59)
+
+Units without their own editor (Airwindows, many free units) get a generated one: `GenericPluginEditorModel(slot:)`
+builds groups from `AUAudioUnit.parameterTree` (as the unit groups them; a lone wrapper group such as "global" is
+skipped; nested groups as "A › B"), and per parameter a `GenericControlKind`: **slider** (min/max; logarithmic for Hz/rate
+or the display-logarithmic flag when min > 0 and max/min ≥ 10), **toggle** (unit boolean), **picker** (value strings,
+or indexed ranges < 64), **readOnly** (not writable). Values are formatted with the unit's own `string(fromValue:)`
+when it has value strings, else value + unit (kHz above 1 kHz). Factory presets picker and the slot's host bypass.
+Two-way live sync: the tree's observer token → main queue → model; UI → `AUParameter.setValue(_:originator:)` with
+our token (no echo). Nothing runs on the audio thread. Edits live in the unit, so they persist through `fullState` when
+the editor closes, exactly like a custom view. The app draws it (`GenericPluginEditorView`) for output and input chains.
+
+When is it used? `requestUserInterface(preferGeneric:timeout:)` returns `.generic` when the user asked for "Generic
+controls", when `providesUserInterface` is false **before** a view is requested, when the view request returns nil or
+an empty out-of-process container, or when no view arrives within 5 s. Measured: Airwindows BassDrive out of process
+reports `providesUserInterface == false`, but `requestViewController` still returns a `RemoteAUv2ContainerViewController`
+with a 1×1 preferred size (an empty window — the user's report); in process it returns nil. AUNBandEQ out of process:
+550×453 container. Inside the xctest runner out-of-process units have no parameter tree at all (a plain executable sees
+BassDrive's 5), so the model is tested in process; it also rebuilds when a unit publishes its tree later (KVO).
+Verified (`T59GenericEditorTests`): mapping rules; AUNBandEQ (log Hz slider, type picker, band-bypass switch, dB
+display); AUDelay sync both ways, clamping, and `stateData` → fresh unit round trip; Airwindows BassDrive generic
+path and state round trip. Preview PNGs: `T59GenericEditorPreviewTests` (`MP_T59_PREVIEW_DIR`).
 
 ## VST3 (deferred, S04)
 
@@ -406,8 +452,13 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
 4. Sidetone on the Scarlett: expect "needs confirmation"; confirm only with monitors muted; verify the readout; check that
    unmuting is impossible after selecting "MacBook Pro Speakers" as the default output.
 5. Bluetooth (AirPods): allowed; guidance warns about echo; confirm it is unusable as a sidetone (expected).
-6. After the driver is installed: passthrough Scarlett input 2 → Mic Feed with an AUNBandEQ, record "MonitorPower Mic" in
-   QuickTime; the EQ must be audible in the recording; check the latency in `status`.
+6. After the driver is installed: More → Monitoring → Inputs, device Scarlett, "All mono", In 2 "Other apps" ticked,
+   add AUNBandEQ, Edit… a band −12 dB, switch On; the In and Out meters move when you speak; record "MonitorPower Mic" in
+   QuickTime: the EQ must be audible in the recording. Set the Scarlett to 44.1 kHz in Audio MIDI Setup: it keeps
+   working (the Mic follows). Then tick "My headphones" (monitors muted first; confirm headphones once).
+7. Generic editor: add an Airwindows unit (e.g. BassDrive) to an input or the output chain → Edit… shows sliders
+   (not an empty window); move one while audio plays → audible; close and reopen → value kept; quit/relaunch → kept.
+   On a unit with its own editor, the arrow next to Edit… → "Generic controls".
 
 ## Known risks
 

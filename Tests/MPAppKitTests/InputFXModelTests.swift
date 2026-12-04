@@ -106,7 +106,7 @@ final class InputFXModelTests: XCTestCase {
         m.setRouteDevice(r, in: mid, Devices.builtInSpeakers.uid)
         await m.settled()
         XCTAssertEqual(host.applied.last?.strips[1].routes.filter { $0.id == r }, [])
-        XCTAssertTrue(m.issues.contains { $0.contains("Refused") })
+        XCTAssertTrue(m.issues.contains { $0.contains("Not played") })
         // A virtual output needs no confirmation.
         m.setRouteDevice(r, in: mid, Devices.virtualLoop.uid)
         await m.settled()

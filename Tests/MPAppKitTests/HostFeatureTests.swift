@@ -311,44 +311,57 @@ final class SidetoneModelTests: XCTestCase {
 
 @MainActor
 final class ProcessedMicTests: XCTestCase {
-    func make(installed: Bool, defaultInput: String? = "usb-iface") async throws -> (AppModel, FakeProcessedMic, FakeDefaultInput, EventLog, Harness) {
+    /// T55: the processed microphone is an input (InputFXModel) sending to Other apps; the fake input host pretends
+    /// destinations run. The default-input bookkeeping stays in ProcessedMicModel.
+    func make(installed: Bool, defaultInput: String? = "usb-iface") async throws -> (AppModel, InertInputFXHost, FakeDefaultInput, EventLog, Harness) {
         var h = try Harness()
         let log = EventLog()
-        let mic = FakeProcessedMic(installed: installed, log: log)
+        let fx = InertInputFXHost(outputTraits: [OutputDeviceTraits(uid: "usb-iface", name: "Test Interface", transport: .usb)], simulateRunning: true)
         let def = FakeDefaultInput(defaultInput, log: log)
         h.host = HostServices(effects: InertEffectsHost(catalogue: Plugins.catalogue), sidetone: RefusingSidetoneProvider(),
-                              processedMic: mic, defaultInput: def, inputMetering: RefusingInputMetering())
-        return (await h.makeApp(), mic, def, log, h)
+                              processedMic: FakeProcessedMic(installed: installed, log: log), defaultInput: def,
+                              inputMetering: RefusingInputMetering(), inputFX: fx)
+        return (await h.makeApp(), fx, def, log, h)
     }
 
     func testHiddenWithoutDriver() async throws {
         let (app, _, _, _, h) = try await make(installed: false); defer { h.cleanup() }
         XCTAssertFalse(app.processedMic.isAvailable)
+        app.inputFX.addStrip(stereo: false)
+        XCTAssertEqual(app.inputFX.strips.first?.routes, [], "no Other apps route without the driver")
+        app.inputFX.setSends(app.inputFX.strips[0].id, to: .otherApps, true)
+        XCTAssertNotNil(app.inputFX.error)
     }
 
     func testDefaultInputOnlyOnExplicitActionAndRestoredBeforeStopping() async throws {
-        let (app, mic, def, log, h) = try await make(installed: true); defer { h.cleanup() }
-        let pm = app.processedMic
+        let (app, fx, def, _, h) = try await make(installed: true); defer { h.cleanup() }
+        let pm = app.processedMic, m = app.inputFX
         XCTAssertTrue(pm.isAvailable)
         XCTAssertFalse(pm.microphones.contains { MonitorPowerVirtualDevice.isVirtualDeviceUID($0.uid) })
-        pm.start()
-        XCTAssertFalse(pm.isRunning, "needs a microphone first")
-        pm.setInput("usb-iface")
+        m.addStrip(stereo: false)
+        XCTAssertEqual(m.strips[0].routes.map(\.destination), [.processedMic], "with the driver a new input goes to other apps")
         pm.makeDefaultInput()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface", "not running → no default change")
-        pm.start()
+        m.start()
+        await m.settled()
         XCTAssertTrue(pm.isRunning)
         XCTAssertEqual(def.defaultInputUID(), "usb-iface", "starting never changes the default")
-        pm.add(Plugins.eq)
-        XCTAssertEqual(mic.starts.last?.2?.slots.count, 1, "chain edit restarts the route with the chain")
         pm.makeDefaultInput()
         XCTAssertEqual(def.defaultInputUID(), MonitorPowerVirtualDevice.micUID)
         XCTAssertEqual(app.settings.settings.processedMic.previousDefaultInputUID, "usb-iface")
-        pm.setEnabled(false)
+        // Unticking "Other apps" on the only input that feeds the Mic puts the default back.
+        m.setSends(m.strips[0].id, to: .otherApps, false)
+        await m.settled()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface")
-        let i = try XCTUnwrap(log.events.lastIndex(of: "default=usb-iface")), j = try XCTUnwrap(log.events.lastIndex(of: "stop"))
-        XCTAssertLessThan(i, j, "restore the default, then stop the feed")
         XCTAssertFalse(app.settings.settings.processedMic.madeDefault)
+        // Again, then the main switch off: default restored before the feed stops.
+        m.setSends(m.strips[0].id, to: .otherApps, true)
+        await m.settled()
+        pm.makeDefaultInput()
+        XCTAssertEqual(def.defaultInputUID(), MonitorPowerVirtualDevice.micUID)
+        m.stop()
+        XCTAssertEqual(def.defaultInputUID(), "usb-iface")
+        XCTAssertFalse(fx.isRunning(deviceUID: "usb-iface"))
     }
 
     func testLaunchCheckRestoresAfterACrash() async throws {
@@ -360,8 +373,8 @@ final class ProcessedMicTests: XCTestCase {
                               inputMetering: RefusingInputMetering())
         defer { h.cleanup() }
         // A previous run made MonitorPower Mic the default and died.
-        let settings = await SettingsStore(url: h.paths.settingsFile)
-        await settings.update { $0.processedMic.madeDefault = true; $0.processedMic.previousDefaultInputUID = "usb-iface" }
+        let settings = SettingsStore(url: h.paths.settingsFile)
+        settings.update { $0.processedMic.madeDefault = true; $0.processedMic.previousDefaultInputUID = "usb-iface" }
         _ = await h.makeApp()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface")
     }
@@ -369,8 +382,11 @@ final class ProcessedMicTests: XCTestCase {
     func testQuitRestoresDefault() async throws {
         let (app, _, def, _, h) = try await make(installed: true); defer { h.cleanup() }
         app.processedMic.setInput("usb-iface")
-        app.processedMic.start()
+        app.processedMic.start()          // compatibility path: adds an input sending to other apps and turns it on
+        await app.inputFX.settled()
+        XCTAssertTrue(app.processedMic.isRunning)
         app.processedMic.makeDefaultInput()
+        XCTAssertEqual(def.defaultInputUID(), MonitorPowerVirtualDevice.micUID)
         app.shutdown()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface")
     }

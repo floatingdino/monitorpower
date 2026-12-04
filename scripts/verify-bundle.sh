@@ -1,7 +1,8 @@
 #!/bin/bash
 # Checks a bundle built by scripts/bundle.sh, without installing or changing anything:
 #   1. structure: executable, Info.plist keys, MPCurves resource bundle (+ both Harman CSVs) in Contents/Resources,
-#      nothing at the bundle root, valid code signature;
+#      the app icon (CFBundleIconFile → a valid .icns with every size up to 1024 px), nothing at the bundle root,
+#      valid code signature;
 #   2. `MonitorPower --list-targets` (no UI) inside the relocated, signed bundle: all built-in targets load and the
 #      resources resolve inside Contents/Resources;
 #   3. with --launch: a real SAFE-MODE launch (MP_APP_SAFE_MODE=1, scratch MP_APP_SUPPORT_DIR) for a few seconds; its
@@ -20,7 +21,7 @@ while [[ $# -gt 0 ]]; do
         --app) APP="${2:?}"; shift 2 ;;
         --launch) LAUNCH=1; shift ;;
         --seconds) SECONDS_UP="${2:?}"; shift 2 ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 64 ;;
     esac
 done
@@ -41,6 +42,18 @@ for f in harman-over-ear-2018.csv harman-in-ear-2019.csv ATTRIBUTION.md; do
     [[ -f "$RES/$f" || -f "$RES/Contents/Resources/$f" ]] || fail "resource $f missing from $RES"
 done
 ok "MPCurves resources in Contents/Resources"
+ICON_NAME="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$APP/Contents/Info.plist" 2>/dev/null)" \
+    || fail "Info.plist lacks CFBundleIconFile"
+ICON="$APP/Contents/Resources/${ICON_NAME%.icns}.icns"
+[[ -f "$ICON" ]] || fail "app icon $ICON missing"
+ICON_CHECK="$(mktemp -d "${TMPDIR:-/tmp}/mp-icon.XXXXXX")"
+iconutil -c iconset "$ICON" -o "$ICON_CHECK/AppIcon.iconset" 2>/dev/null || { rm -rf "$ICON_CHECK"; fail "app icon is not a valid .icns"; }
+for f in icon_16x16 icon_16x16@2x icon_32x32 icon_32x32@2x icon_128x128 icon_128x128@2x icon_256x256 icon_256x256@2x \
+         icon_512x512 icon_512x512@2x; do
+    [[ -f "$ICON_CHECK/AppIcon.iconset/$f.png" ]] || { rm -rf "$ICON_CHECK"; fail "app icon lacks $f"; }
+done
+rm -rf "$ICON_CHECK"
+ok "app icon ($ICON_NAME, 16–1024 px)"
 extra="$(find "$APP" -maxdepth 1 -mindepth 1 ! -name Contents)"
 [[ -z "$extra" ]] || fail "unexpected items at the bundle root: $extra"
 ok "nothing at the bundle root"

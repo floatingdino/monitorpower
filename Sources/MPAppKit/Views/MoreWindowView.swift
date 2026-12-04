@@ -4,8 +4,10 @@ import MPProfile
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "More" window: profiles, assignments, targets, mic calibration, effects, monitoring (sidetone,
-/// processed microphone), settings.
+/// The "Options" window (window id `WindowID.more`; called "More" before T52): profiles, assignments, targets, mic
+/// calibration, effects, monitoring (sidetone, processed microphone), settings. The Profiles tab opens on the profile
+/// of the current output (its target and tone controls are right there) and has the entry points to a new
+/// calibration, the headphone library and the setup assistant (T52/T54).
 public struct MoreWindowView: View {
     @Bindable var manager: ProfileManagerModel
     @State private var tab: String
@@ -25,11 +27,13 @@ public struct MoreWindowView: View {
             TabView(selection: $tab) {
                 ProfilesTab(manager: manager).tabItem { Text("Profiles") }.tag("profiles")
                 HistoryTab(manager: manager).tabItem { Text("History") }.tag("history")   // T37
-                AssignmentsTab(manager: manager).tabItem { Text("Devices") }.tag("devices")
-                TargetsTab(manager: manager).tabItem { Text("Targets") }.tag("targets")
+                DevicesTabView(manager: manager).tabItem { Text("Devices") }.tag("devices")
+                TargetsTabView(manager: manager).tabItem { Text("Targets") }.tag("targets")
                 MicCalTab(manager: manager).tabItem { Text("Microphones") }.tag("mics")
                 effectsTab.tabItem { Text("Effects") }.tag("effects")
                 MonitoringTab(app: manager.app).tabItem { Text("Monitoring") }.tag("monitoring")
+                ScrollView { OutputMonitorView(model: manager.app, compact: false).padding(12) }   // T56
+                    .tabItem { Text("Output") }.tag("output")
                 SettingsTab(manager: manager).tabItem { Text("Settings") }.tag("settings")
             }
             .padding(8)
@@ -57,6 +61,14 @@ private struct ProfilesTab: View {
     @State private var exportFormat: ExportFormat = .equalizerAPO
 
     var body: some View {
+        VStack(spacing: 0) {
+            ActiveOutputBar(manager: manager)
+            Divider()
+            profileSplit
+        }
+    }
+
+    private var profileSplit: some View {
         HSplitView {
             VStack(alignment: .leading) {
                 List(selection: $manager.selectedProfileID) {
@@ -110,7 +122,7 @@ private struct ProfilesTab: View {
                         Spacer()
                         Toggle("Live audition", isOn: Binding(get: { manager.auditioning }, set: { manager.setAudition($0) }))
                             .disabled(!manager.canAudition)
-                            .help(manager.canAudition ? "Play your edits through the running correction" : "Turn correction on to audition")
+                            .help(manager.canAudition ? "Play your edits through the running correction" : "Correction is not running, so there is nothing to audition through")
                     }
                     ProfileTargetSection(manager: manager)
                     ProfileToneTrimSection(manager: manager)   // T35
@@ -197,6 +209,45 @@ private struct ProfilesTab: View {
 
 private struct IdentifiedUUID: Identifiable { let id: UUID }
 
+/// Top of the Profiles tab (T52/T54): which profile the current output uses, one click to edit it (its target and
+/// tone controls), and the ways to make a new one.
+private struct ActiveOutputBar: View {
+    @Bindable var manager: ProfileManagerModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let app = manager.app
+        let active = app.activeProfile?.profile
+        HStack(spacing: 8) {
+            if let out = app.currentOutput {
+                Image(systemName: out.dataSource?.localizedCaseInsensitiveContains("headphone") == true ? "headphones" : "hifispeaker")
+                    .foregroundStyle(.secondary)
+                Text(active.map { "\(out.displayName) uses “\($0.name)”" } ?? "\(out.displayName) has no profile")
+                    .lineLimit(1).truncationMode(.middle)
+                if let active, manager.selectedProfileID != active.id {
+                    Button("Edit") { manager.selectedProfileID = active.id }
+                        .help("Show this profile's target, tone and EQ")
+                }
+            } else {
+                Text("No output device").foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Button { open(WindowID.wizard) } label: { Label("New calibration…", systemImage: "waveform.badge.mic") }
+                .help("Measure speakers with a microphone")
+            Button { open(WindowID.headphones) } label: { Label("Headphone library…", systemImage: "headphones") }
+                .help("Find your headphones in AutoEq's measurements")
+            Button { open(WindowID.setupAssistant) } label: { Label("Setup assistant…", systemImage: "checklist") }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    private func open(_ id: String) {
+        activateApp()
+        openWindow(id: id)
+    }
+}
+
 // MARK: - History (T37)
 
 /// Measurement history per output. The model is made on first show and reloaded when the profile store changes
@@ -218,140 +269,7 @@ private struct HistoryTab: View {
     }
 }
 
-// MARK: - Assignments
-
-private struct AssignmentsTab: View {
-    @Bindable var manager: ProfileManagerModel
-
-    var body: some View {
-        let table = manager.app.assignments
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Which profile each output uses. MonitorPower switches automatically when you change the output or plug in headphones.")
-                .font(.callout).foregroundStyle(.secondary)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow { Text("Output").bold(); Text("Only for").bold(); Text("Profile").bold(); Text("Bypass").bold(); Text("") }
-                ForEach(Array(table.assignments.enumerated()), id: \.offset) { _, a in
-                    GridRow {
-                        Text(a.match.deviceName ?? a.match.deviceUID ?? "?").lineLimit(1)
-                        Text(a.match.dataSource ?? "any").foregroundStyle(.secondary)
-                        Picker("", selection: Binding<UUID?>(get: { a.profileID }, set: { manager.setProfile($0, for: a.match) })) {
-                            Text("No correction").tag(UUID?.none)
-                            ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
-                        }
-                        .labelsHidden().frame(width: 220).accessibilityLabel("Profile")
-                        Toggle("", isOn: Binding(get: { a.bypassed }, set: { manager.setBypass($0, for: a.match) })).labelsHidden().accessibilityLabel("Bypass")
-                        Button { manager.removeAssignment(a.match) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove assignment").accessibilityLabel("Remove assignment")
-                    }
-                }
-            }
-            HStack {
-                Menu("Add output") {
-                    ForEach(manager.app.outputs) { d in
-                        Button(d.name) { manager.addAssignment(for: d.outputIdentity, dataSourceOnly: false) }
-                        if let ds = d.outputDataSource {
-                            Button("\(d.name) — only \(ds)") { manager.addAssignment(for: d.outputIdentity, dataSourceOnly: true) }
-                        }
-                    }
-                }
-                .frame(width: 160)
-                Spacer()
-            }
-            let multi = manager.app.outputs.filter(\.hasMultiplePairs)
-            if !multi.isEmpty {
-                Divider()
-                ChannelPairsSection(manager: manager, devices: multi)
-            }
-            Divider()
-            Picker("Default profile (outputs without a rule)", selection: Binding<UUID?>(
-                get: { table.defaultProfileID }, set: { manager.setDefaultProfile($0) })) {
-                Text("No correction").tag(UUID?.none)
-                ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
-            }
-            .frame(maxWidth: 480)
-            Toggle("Bypass all outputs", isOn: Binding(get: { table.globalBypass }, set: { manager.setGlobalBypass($0) }))
-            Spacer()
-        }
-        .padding(12)
-    }
-}
-
-/// Stereo pairs of devices with more than two outputs (T25): the default pair plus every other pair with an on/off
-/// toggle, a profile picker and bypass. System audio is duplicated to every pair that is on.
-private struct ChannelPairsSection: View {
-    @Bindable var manager: ProfileManagerModel
-    let devices: [DeviceSummary]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Channel pairs").font(.headline)
-            Text("Send the corrected sound to more than one pair of outputs, each with its own profile — e.g. monitors on outputs 1–2 and headphones on 3–4.")
-                .font(.callout).foregroundStyle(.secondary)
-            ForEach(devices) { d in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(d.name) — \(d.outputChannels) outputs").font(.callout.weight(.medium))
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                        GridRow { Text("Outputs").bold(); Text("On").bold(); Text("Profile").bold(); Text("Bypass").bold(); Text("") }
-                            .font(.caption)
-                        ForEach(manager.pairRows(for: d)) { row in
-                            GridRow {
-                                Text(row.pair.displayName + (row.isDefault ? " (main)" : "")).monospacedDigit()
-                                Toggle("", isOn: Binding(get: { row.enabled },
-                                                         set: { manager.setPairEnabled($0, pair: row.pair, of: d) }))
-                                    .labelsHidden().accessibilityLabel("Outputs \(row.pair.displayName) on")
-                                    .disabled(row.isDefault || row.problem != nil)
-                                    .help(row.isDefault ? "The main pair always plays" : "Play the corrected sound on outputs \(row.pair.displayName)")
-                                Picker("", selection: Binding<UUID?>(get: { row.profileID },
-                                                                     set: { manager.setPairProfile($0, pair: row.pair, of: d) })) {
-                                    Text("No correction").tag(UUID?.none)
-                                    ForEach(manager.app.profiles) { p in Text(p.name).tag(Optional(p.id)) }
-                                }
-                                .labelsHidden().frame(width: 220).accessibilityLabel("Profile for outputs \(row.pair.displayName)")
-                                Toggle("", isOn: Binding(get: { row.bypassed },
-                                                         set: { manager.setPairBypass($0, pair: row.pair, of: d) }))
-                                    .labelsHidden().accessibilityLabel("Bypass outputs \(row.pair.displayName)")
-                                Text(row.problem ?? row.reason).font(.caption2)
-                                    .foregroundStyle(row.problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Targets
-
-private struct TargetsTab: View {
-    @Bindable var manager: ProfileManagerModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            List {
-                ForEach(manager.app.targets.all) { t in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(t.displayName + (t.isApproximation ? " (approximation)" : ""))
-                            Text(t.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        Text(manager.app.targets.isBuiltIn(id: t.id) ? "Built-in" : (manager.app.targets.isEditorTarget(id: t.id) ? "Custom" : "Imported")).font(.caption).foregroundStyle(.secondary)
-                        TargetRowActions(manager: manager, target: t)   // T48: edit / duplicate / rename / export
-                        if !manager.app.targets.isBuiltIn(id: t.id) {
-                            Button { manager.removeTarget(t.id) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove target").accessibilityLabel("Remove target \(t.displayName)")
-                        }
-                    }
-                }
-            }
-            HStack {
-                Button("Import target…") { if let u = FilePanels.open() { manager.importTarget(from: u) } }
-                TargetEditorButton(app: manager.app, title: "New custom target…", targetID: nil)   // T48
-                Text("CSV, REW text export or AutoEq CSV (frequency, dB).").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-    }
-}
+// Devices tab: DevicesTabView.swift (T57). Targets tab: TargetsTabView.swift (T58).
 
 // MARK: - Mic calibration
 
@@ -401,6 +319,15 @@ private struct SettingsTab: View {
                 Toggle("Open MonitorPower at login", isOn: Binding(get: { manager.launchAtLogin }, set: { manager.setLaunchAtLogin($0) }))
                 if let m = manager.loginItemMessage { Text(m).font(.caption).foregroundStyle(.secondary) }
             }
+            Section {
+                Toggle("Match loudness when bypassed", isOn: Binding(get: { manager.app.levelMatchedBypass },
+                                                                    set: { manager.app.setLevelMatchedBypass($0) }))
+            } header: {
+                Text("Bypass")
+            } footer: {
+                Text("The menu's switch turns the correction off by bypassing it. Matched, the uncorrected sound plays at the correction's loudness so the comparison is fair; unmatched, it is bit for bit (usually louder).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let hotkeys = manager.app.hotkeys { HotkeySettingsView(model: hotkeys) }
             Section("Audio") {
                 InfoRow(label: "Output", value: s.output?.displayName ?? "—")
@@ -413,12 +340,24 @@ private struct SettingsTab: View {
                 Text("MonitorPower follows your output's sample rate; it never changes device rates or volumes.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                InfoRow(label: "MonitorPower", value: AppLinks.versionText())
+                Link("Check for updates…", destination: AppLinks.releases)
+                Link("Report an issue…", destination: AppLinks.newIssue)
+                Link("MonitorPower on GitHub", destination: AppLinks.repository)
+            } header: {
+                Text("About")
+            } footer: {
+                Text("Links open in your browser. MonitorPower never checks for updates or contacts GitHub by itself.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Diagnostics") {
                 Button("Export diagnostics…") {
                     if let u = FilePanels.save(suggestedName: "MonitorPower diagnostics.json", type: .json) { manager.exportDiagnostics(to: u) }
                 }
                 ForEach(manager.app.profileIssues, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.triangle") }
             }
+            UninstallSection(app: manager.app)   // T62
         }
         .formStyle(.grouped)
     }

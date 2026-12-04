@@ -288,15 +288,17 @@ final class T23WizardTests: XCTestCase {
         await app.acknowledgeIntroAndStart()
         XCTAssertEqual(h.engine.startCount, 0, "never tries to correct into the virtual output")
         XCTAssertFalse(app.engineEnabled)
-        XCTAssertFalse(app.settings.settings.engineEnabled)
         XCTAssertEqual(app.error?.title, "Pick your real output")
         XCTAssertEqual(app.error?.recovery, .openSoundSettings)
-        // Switching to a real output clears the notice and correction starts.
-        h.devices.set([DeviceSummary(uid: "real", name: "Real Out", transport: "usb", outputChannels: 2, sampleRate: 48_000,
-                                     isDefaultOutput: true)])
+        // Switching to a real output clears the notice and correction starts by itself (T53: no on/off switch).
+        let real = DeviceSummary(uid: "real", name: "Real Out", transport: "usb", outputChannels: 2, sampleRate: 48_000,
+                                 isDefaultOutput: true)
+        h.engine.simulateOutputChange(real.outputIdentity)   // the fake engine follows the default output like the live one
+        h.devices.set([real])
+        await waitUntil { app.engineEnabled }
         await waitUntil { app.virtualOutputNotice == nil }
-        await app.setEngineEnabled(true)
         XCTAssertEqual(h.engine.startCount, 1)
+        XCTAssertNil(app.error)
     }
 
     func testEngineFailureForTheVirtualOutputMapsToTheSameMessage() {

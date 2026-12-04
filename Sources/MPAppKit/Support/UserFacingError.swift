@@ -162,7 +162,7 @@ public enum ErrorMapper {
     /// The default output is the driver's "MonitorPower Output" (T23): correction refuses to run into it.
     public static func virtualOutputSelected(name: String) -> UserFacingError {
         UserFacingError(title: "Pick your real output",
-                        message: "“\(name)” is MonitorPower's own virtual output. The fallback path that would process audio sent to it is not built yet, so correction can't run there and you may hear nothing. Select your audio interface or speakers in System Settings → Sound, then turn correction on.",
+                        message: "“\(name)” is MonitorPower's own virtual output. The fallback path that would process audio sent to it is not built yet, so correction can't run there and you may hear nothing. Select your audio interface or speakers in System Settings → Sound, and correction starts by itself.",
                         recovery: .openSoundSettings)
     }
 

@@ -55,4 +55,60 @@ inline constexpr std::uint32_t kRingFrames = 65536;
 // so they share one clock domain.
 inline constexpr std::uint32_t kClockDomain = 0x4D504456; // 'MPDV'
 
+// ---------------------------------------------------------------------------------------
+// On-demand devices (T64). The four devices above are published only while MonitorPower.app
+// has announced itself through a custom property on the plug-in object (found with
+// kAudioHardwarePropertyTranslateBundleIDToPlugIn("com.monitorpower.driver")). Mirrored in
+// Sources/MPAudio/VirtualDevicePresence.swift; keep both and docs/driver.md in sync.
+
+#ifndef MPDEV_VERSION_STRING
+#define MPDEV_VERSION_STRING "0.0.0"
+#endif
+// Driver version (CMake project version, also CFBundleShortVersionString).
+inline constexpr const char* kDriverVersion = MPDEV_VERSION_STRING;
+// Presence protocol version. Drivers without the info property (<= 0.1.x) are "protocol 0":
+// devices always visible.
+inline constexpr std::int32_t kPresenceProtocol = 1;
+
+constexpr std::uint32_t FourCC(const char (&s)[5])
+{
+    return (std::uint32_t(std::uint8_t(s[0])) << 24) | (std::uint32_t(std::uint8_t(s[1])) << 16) |
+           (std::uint32_t(std::uint8_t(s[2])) << 8) | std::uint32_t(std::uint8_t(s[3]));
+}
+
+// Plug-in object, read-only CFDictionary:
+//   version (CFString), protocol (int), published (bool), announcers (int),
+//   defaultTTL / minTTL / maxTTL (double, seconds).
+inline constexpr std::uint32_t kPropertyDriverInfo = FourCC("MPdi");
+// Plug-in object, settable CFDictionary (reading it returns the same dictionary as MPdi):
+//   action  CFString "announce" (default) | "withdraw"
+//   pid     int     announcer's process ID (the HAL's client PID wins when it supplies one)
+//   ttl     double  seconds this announce stays valid, clamped to [min, max]; default below
+// "announce" doubles as the heartbeat: the app repeats it every kPresenceHeartbeatSeconds.
+inline constexpr std::uint32_t kPropertyPresence = FourCC("MPpr");
+
+inline constexpr const char* kKeyAction = "action";
+inline constexpr const char* kActionAnnounce = "announce";
+inline constexpr const char* kActionWithdraw = "withdraw";
+inline constexpr const char* kKeyPID = "pid";
+inline constexpr const char* kKeyTTL = "ttl";
+inline constexpr const char* kKeyVersion = "version";
+inline constexpr const char* kKeyProtocol = "protocol";
+inline constexpr const char* kKeyPublished = "published";
+inline constexpr const char* kKeyAnnouncers = "announcers";
+inline constexpr const char* kKeyDefaultTTL = "defaultTTL";
+inline constexpr const char* kKeyMinTTL = "minTTL";
+inline constexpr const char* kKeyMaxTTL = "maxTTL";
+
+// Crash safety: an announce is valid for kPresenceDefaultTTL seconds unless refreshed.
+inline constexpr double kPresenceDefaultTTL = 5.0;
+inline constexpr double kPresenceMinTTL = 1.0;
+inline constexpr double kPresenceMaxTTL = 60.0;
+inline constexpr double kPresenceHeartbeatSeconds = 1.0; // what the app uses
+// How often the driver checks deadlines while anyone is announced (no timer otherwise).
+inline constexpr double kPresenceCheckSeconds = 0.25;
+// Withdrawn device objects are kept alive this long before they are freed (on the presence
+// queue), so a HAL call still in flight never drops the last reference on its own thread.
+inline constexpr double kRetiredDeviceGraceSeconds = 10.0;
+
 } // namespace mpdev

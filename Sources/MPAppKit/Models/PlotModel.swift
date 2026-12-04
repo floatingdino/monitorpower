@@ -107,6 +107,10 @@ public struct PlotModel: Equatable, Sendable {
     public var regions: [PlotRegion] = []
     /// `dbRange` was picked from the data (re-picked when display smoothing changes) rather than given.
     public var dbRangeIsAutomatic = true
+    /// T56: the curves are deviations from the target (see `deviation()`); the target is the 0 dB line.
+    public var isDeviation = false
+    /// T56: in a deviation plot, the level target the curves were compared with (for the live spectrum overlay).
+    public var deviationReference: [PlotPoint]?
 
     /// This plot with `regions` shaded (inside the plotted span, outside-band regions dropped).
     public func withRegions(_ regions: [FitRegion]) -> PlotModel {
@@ -241,5 +245,143 @@ public struct PlotModel: Equatable, Sendable {
             guard let m = r.magnitude(at: f), m.isFinite else { return nil }
             return PlotPoint(id: i, frequency: f, db: m)
         }
+    }
+}
+
+// MARK: - Display modes (T56)
+
+/// How a response plot draws its curves (T56). `level` is the classic absolute plot; `difference` draws every curve
+/// as its deviation from the target (target = the flat 0 dB line) on a tight y range, which is what makes a device
+/// that is already close to its target readable. `automatic` picks difference when every compared curve stays within
+/// `PlotModel.deviationAutoThresholdDB` of the target.
+public enum PlotViewMode: String, CaseIterable, Sendable, Identifiable {
+    case automatic, level, difference
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .automatic: return "Auto"
+        case .level: return "Level"
+        case .difference: return "vs Target"
+        }
+    }
+}
+
+/// A filled span between two curves (x = frequency, from `low` to `high` dB).
+public struct PlotBandPoint: Identifiable, Equatable, Sendable {
+    public var id: Int
+    public var frequency: Double
+    public var low: Double
+    public var high: Double
+}
+
+public extension PlotModel {
+    /// Automatic mode switches to the difference view when the compared curves stay within this of the target
+    /// (inside the trusted range, outside the regions left alone).
+    static let deviationAutoThresholdDB = 4.0
+    /// Half-width of the target tolerance band drawn around the target line.
+    static let targetToleranceDB = 1.0
+    /// Symmetric y ranges the difference view picks from (smallest that fits the curves).
+    static let deviationRanges: [Double] = [3, 6, 10, 15, 20, 30]
+
+    /// The plot's target curve, if any.
+    var target: PlotTrace? { traces.first { $0.role == .target && !$0.points.isEmpty } }
+
+    /// Curves compared against the target (measured, predicted, verified, reference); not targets or EQ curves.
+    var comparedTraces: [PlotTrace] {
+        traces.filter { $0.role != .target && $0.role != .correction && !$0.points.isEmpty }
+    }
+
+    /// The curve the plot is about (drawn strongest, with the difference to the target filled): verified, else
+    /// predicted, else the only measured-type curve when there is just one. nil for plots of several equal curves
+    /// (left/right, history overlays, positions).
+    var heroTrace: PlotTrace? {
+        if let v = traces.last(where: { $0.role == .verification && !$0.points.isEmpty }) { return v }
+        if let p = traces.first(where: { $0.role == .predicted && !$0.points.isEmpty }) { return p }
+        let c = comparedTraces
+        if c.count == 1 { return c[0] }
+        return nil
+    }
+
+    /// A difference view is possible: a target and at least one curve to compare with it.
+    var canShowDeviation: Bool { target != nil && !comparedTraces.isEmpty }
+
+    /// Deviation of `trace` from the target at each of its points (log-frequency interpolation of the target);
+    /// points outside the target's span are dropped.
+    func deviationPoints(_ trace: PlotTrace) -> [PlotPoint] {
+        guard let t = target else { return trace.points }
+        let ref = PlotSummary.interpolator(t.points)
+        return trace.points.compactMap { p in ref(p.frequency).map { PlotPoint(id: p.id, frequency: p.frequency, db: p.db - $0) } }
+    }
+
+    /// |deviation| of the compared curves from the target inside the trusted range (all, unsorted); with
+    /// `skippingRegions`, points inside the regions left alone (nulls the fit can't fill) don't count.
+    private func deviations(skippingRegions: Bool = false) -> [Double] {
+        let band = usableRange ?? PlotModel.frequencyDomain
+        let skip = skippingRegions ? regions : []
+        return comparedTraces.flatMap {
+            deviationPoints($0).filter { p in band.contains(p.frequency) && !skip.contains { p.frequency >= $0.lowHz && p.frequency <= $0.highHz } }
+                .map { abs($0.db) }
+        }
+    }
+
+    /// Automatic mode would pick the difference view: every compared curve stays within `deviationAutoThresholdDB`
+    /// of the target inside the trusted range (regions left alone excepted).
+    var prefersDeviation: Bool {
+        guard canShowDeviation else { return false }
+        guard let m = deviations(skippingRegions: true).max() else { return false }
+        return m <= Self.deviationAutoThresholdDB
+    }
+
+    /// Whether `mode` draws this plot as a difference view.
+    func showsDeviation(_ mode: PlotViewMode) -> Bool {
+        switch mode {
+        case .level: return false
+        case .difference: return canShowDeviation
+        case .automatic: return prefersDeviation
+        }
+    }
+
+    /// This plot as deviations from its target: the target becomes the flat 0 dB line, every compared curve its
+    /// difference to the target, EQ curves are left out, and the y range is the smallest of `deviationRanges` that
+    /// holds the curves (largest |deviation| inside the trusted range, plus 0.5 dB). nil without a target.
+    func deviation() -> PlotModel? {
+        guard let t = target, canShowDeviation else { return nil }
+        var out: [PlotTrace] = []
+        for tr in traces where tr.role != .correction {
+            var d = tr
+            d.points = tr.role == .target ? t.points.map { PlotPoint(id: $0.id, frequency: $0.frequency, db: 0) } : deviationPoints(tr)
+            d.source = nil
+            out.append(d)
+        }
+        let m = (deviations().max() ?? 0) + 0.5
+        let ext = Self.deviationRanges.first { $0 >= m } ?? Self.deviationRanges.last!
+        var p = PlotModel(traces: out, usableRange: usableRange, dbRange: -ext...ext, shadeUntrusted: shadeUntrusted)
+        p.regions = regions
+        p.isDeviation = true
+        p.deviationReference = t.points
+        return p
+    }
+
+    /// The span between `trace` and the target (each of the trace's points that the target covers), for filling the
+    /// difference. In a deviation plot the target is 0.
+    func fillToTarget(_ trace: PlotTrace) -> [PlotBandPoint] {
+        guard let t = target else { return [] }
+        let ref = PlotSummary.interpolator(t.points)
+        return trace.points.compactMap { p in
+            ref(p.frequency).map { PlotBandPoint(id: p.id, frequency: p.frequency, low: min(p.db, $0), high: max(p.db, $0)) }
+        }
+    }
+
+    /// The target's tolerance band (± `targetToleranceDB`).
+    func targetBand() -> [PlotBandPoint] {
+        (target?.points ?? []).map { PlotBandPoint(id: $0.id, frequency: $0.frequency, low: $0.db - Self.targetToleranceDB,
+                                                   high: $0.db + Self.targetToleranceDB) }
+    }
+
+    /// Grid step for the y axis: about 4–6 lines over the range (1, 2, 3, 5, 10 dB…).
+    static func gridStep(for range: ClosedRange<Double>, compact: Bool) -> Double {
+        let span = range.upperBound - range.lowerBound
+        let lines = compact ? 3.0 : 6.0
+        return [1, 2, 3, 5, 10, 20].first { span / $0 <= lines } ?? 20
     }
 }

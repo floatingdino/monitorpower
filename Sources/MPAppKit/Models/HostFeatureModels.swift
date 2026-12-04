@@ -132,73 +132,71 @@ public final class SidetoneModel {
     public var latency: Sidetone.LatencyReadout? { sidetone?.latencyReadout }
 }
 
-// MARK: - Processed microphone
+// MARK: - Processed microphone (now an input route, T55)
 
-/// Physical mic → input plug-ins → hidden Mic Feed → "MonitorPower Mic" for other apps (T18 driver).
+/// "Other apps (MonitorPower Mic)" bookkeeping. Since T55 the processed microphone is not a separate route any more:
+/// any input in the input section (``InputFXModel``) can send to "MonitorPower Mic" (the driver's hidden Mic Feed).
+/// What stays here is the default-input switch: "Use MonitorPower Mic for all apps" only on an explicit click; the
+/// previous default input is remembered and restored when nothing feeds the Mic any more, on quit, and at launch
+/// when a crash left MonitorPower Mic as the default without a feed (docs/driver.md).
 ///
-/// Visible only when the driver is installed. "Use for all apps" (make MonitorPower Mic the default input) happens
-/// only on an explicit click; the previous default input is remembered and restored on disable and quit, and at
-/// launch when a crash left MonitorPower Mic as the default without the feed running (docs/driver.md).
+/// `setInput`/`start`/`stop` remain as a thin compatibility layer over ``InputFXModel`` (an input of that device
+/// sending to Other apps).
 @MainActor
 @Observable
 public final class ProcessedMicModel {
     @ObservationIgnored public let app: AppModel
-    public private(set) var isRunning = false
     public var error: UserFacingError?
     public private(set) var notice: String?
-    public private(set) var catalogue: [PluginDescriptor] = []
 
     public init(app: AppModel) { self.app = app }
 
+    /// The driver is installed.
     public var isAvailable: Bool { app.environment.host.processedMic.isDriverInstalled }
     public var settings: ProcessedMicSettings { app.settings.settings.processedMic }
     public var isDefaultInput: Bool { app.environment.host.defaultInput.defaultInputUID() == MonitorPowerVirtualDevice.micUID }
+    /// An input currently feeds "MonitorPower Mic".
+    public var isRunning: Bool { app.inputFX.isProcessedMicRunning }
 
-    /// Physical microphones to choose from (MonitorPower's own devices excluded).
+    /// Physical microphones (MonitorPower's own devices excluded).
     public var microphones: [DeviceSummary] {
         app.environment.devices.devices().filter { $0.inputChannels > 0 && !MonitorPowerVirtualDevice.isVirtualDeviceUID($0.uid) }
     }
 
-    public func setInput(_ uid: String?) {
-        app.settings.update { $0.processedMic.inputUID = uid; $0.processedMic.inputChannels = [0] }
-        restartIfRunning()
-    }
-
-    public func setChannel(_ c: Int) {
-        app.settings.update { $0.processedMic.inputChannels = [max(0, c)] }
-        restartIfRunning()
-    }
+    /// Compatibility: selects `uid` in the input section.
+    public func setInput(_ uid: String?) { app.inputFX.selectDevice(uid) }
 
     public func setEnabled(_ on: Bool) { if on { start() } else { stop() } }
 
+    /// Compatibility: makes sure an input of the selected device sends to Other apps, then turns the inputs on.
     public func start() {
-        guard let uid = settings.inputUID else {
-            error = UserFacingError(title: "Processed microphone", message: "Choose your microphone first.", recovery: nil)
+        let fx = app.inputFX
+        guard isAvailable else {
+            error = UserFacingError(title: "Other apps", message: "Install the optional MonitorPower audio driver first (see the driver guide).", recovery: nil)
             return
         }
-        do {
-            try app.environment.host.processedMic.start(inputUID: uid, channels: settings.inputChannels, chain: settings.chain)
-            isRunning = true
-            app.settings.update { $0.processedMic.enabled = true }
-            error = nil
-        } catch {
-            isRunning = false
-            self.error = ErrorMapper.map(error, context: "Processed microphone")
+        guard fx.deviceUID != nil else {
+            error = UserFacingError(title: "Other apps", message: "Choose your microphone first.", recovery: nil)
+            return
         }
+        if !fx.strips.contains(where: { fx.sends($0.id, to: .otherApps) }) {
+            if fx.strips.isEmpty { fx.addStrip(stereo: false) }
+            if let first = fx.strips.first { fx.setSends(first.id, to: .otherApps, true) }
+        }
+        fx.start()
+        error = fx.error
     }
 
-    /// Restores the previous default input first (if we changed it), then stops the feed.
+    /// Restores the previous default input first (if we changed it), then stops the inputs that feed the Mic.
     public func stop() {
         restoreDefaultInput()
-        app.environment.host.processedMic.stop()
-        isRunning = false
-        app.settings.update { $0.processedMic.enabled = false }
+        app.inputFX.stopProcessedMicDevices()
     }
 
-    /// Explicit user action: make "MonitorPower Mic" the system default input (feed must be running).
+    /// Explicit user action: make "MonitorPower Mic" the system default input (an input must be feeding it).
     public func makeDefaultInput() {
         guard isRunning else {
-            error = UserFacingError(title: "Processed microphone", message: "Turn the processed microphone on first.", recovery: nil)
+            error = UserFacingError(title: "Other apps", message: "Turn on an input that goes to Other apps first.", recovery: nil)
             return
         }
         let sw = app.environment.host.defaultInput
@@ -207,7 +205,7 @@ public final class ProcessedMicModel {
         do {
             try sw.setDefaultInput(uid: MonitorPowerVirtualDevice.micUID)
             app.settings.update { $0.processedMic.madeDefault = true; $0.processedMic.previousDefaultInputUID = previous }
-            notice = "Apps using the system default input now get the processed microphone. Apps set to your mic directly still get the raw signal."
+            notice = "Apps using the system default input now get your processed input. Apps set to your microphone directly still get the raw signal."
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Couldn't change the default input")
@@ -235,36 +233,8 @@ public final class ProcessedMicModel {
         restoreDefaultInput()
     }
 
-    /// Quit: restore the default, then stop.
+    /// Quit: restore the default (the inputs are stopped by the app's shutdown right after).
     public func shutdown() {
-        if isRunning || settings.madeDefault { stop() }
+        restoreDefaultInput()
     }
-
-    // MARK: Input chain (role "input"), edited as persisted state
-
-    public func loadCatalogue() { catalogue = app.environment.host.effects.catalogue() }
-
-    public var rows: [EffectRow] {
-        ChainStateEditing.rows(settings.chain, position: nil, installed: Set(catalogue.map(\.identifier.stringValue)))
-    }
-
-    public func add(_ d: PluginDescriptor) { editChain { $0.slots.append(ChainStateEditing.newSlot(for: d)) } }
-    public func remove(_ id: UUID) { editChain { $0.slots.removeAll { $0.id == id } } }
-    public func move(_ id: UUID, by offset: Int) { editChain { ChainStateEditing.move(&$0, slot: id, by: offset) } }
-    public func setBypass(_ id: UUID, _ on: Bool) { editChain { ChainStateEditing.update(&$0, slot: id) { $0.bypassed = on } } }
-
-    private func editChain(_ body: (inout PluginChainState) -> Void) {
-        var st = settings.chain ?? PluginChainState(role: PluginChainState.Role.input, channelCount: 1)
-        body(&st)
-        app.settings.update { $0.processedMic.chain = st.slots.isEmpty ? nil : st }
-        restartIfRunning()
-    }
-
-    private func restartIfRunning() {
-        guard isRunning, let uid = settings.inputUID else { return }
-        do { try app.environment.host.processedMic.start(inputUID: uid, channels: settings.inputChannels, chain: settings.chain) }
-        catch { isRunning = false; self.error = ErrorMapper.map(error, context: "Processed microphone") }
-    }
-
-    public var latencyMilliseconds: Double? { app.environment.host.processedMic.latencyMilliseconds }
 }

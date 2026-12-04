@@ -540,7 +540,7 @@ private struct SaveStep: View {
             if let p = wizard.savedProfile {
                 Label("Saved “\(p.name)”", systemImage: "checkmark.circle.fill").font(.title3.weight(.semibold)).foregroundStyle(.green)
                 if wizard.assignToOutput, let o = wizard.outputDevice {
-                    Text("It is now used whenever \(o.name) is the output\(wizard.app.engineStatus.isRunning ? " — correction is already applying it." : ". Turn correction on in the menu to hear it.")")
+                    Text("It is now used whenever \(o.name) is the output\(wizard.app.engineStatus.isRunning ? " — correction is already applying it." : ". Correction starts by itself when it can run; check the menu if you don't hear it.")")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("Optional: verify the result. One more sweep is played with the correction applied (at the same level) and compared with the target.")

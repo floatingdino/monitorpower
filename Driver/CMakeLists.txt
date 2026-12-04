@@ -10,7 +10,9 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Minimum macOS (matches the app)")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Architectures")
 
-project(MonitorPowerDevice VERSION 0.1.0 LANGUAGES CXX)
+# 0.2.0: devices published on demand while MonitorPower.app is announced (T64, presence
+# protocol 1). 0.1.x published them always. The app reads this through the MPdi property.
+project(MonitorPowerDevice VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
@@ -56,7 +58,8 @@ target_link_libraries(aspl PUBLIC ${CF_FRAMEWORK})
 
 set(MPDEV_SOURCES
   src/Driver.cpp
-  src/LoopbackDevice.cpp)
+  src/LoopbackDevice.cpp
+  src/Presence.cpp)
 
 set(MPDEV_WARNINGS -Wall -Wextra -Wno-unused-parameter -Werror=return-type)
 
@@ -73,7 +76,8 @@ set_source_files_properties(${MPDEV_LICENSES} PROPERTIES
 add_library(MonitorPowerDevice MODULE ${MPDEV_SOURCES} ${MPDEV_LICENSES})
 target_include_directories(MonitorPowerDevice PRIVATE src)
 target_compile_options(MonitorPowerDevice PRIVATE ${MPDEV_WARNINGS})
-target_compile_definitions(MonitorPowerDevice PRIVATE MPDEV_TRACE=$<BOOL:${MPDEV_TRACE}>)
+target_compile_definitions(MonitorPowerDevice PRIVATE MPDEV_TRACE=$<BOOL:${MPDEV_TRACE}>
+  MPDEV_VERSION_STRING="${MPDEV_VERSION}")
 target_link_libraries(MonitorPowerDevice PRIVATE aspl ${CF_FRAMEWORK})
 target_link_options(MonitorPowerDevice PRIVATE
   "LINKER:-exported_symbol,_${MPDEV_ENTRYPOINT}"
@@ -85,7 +89,10 @@ set_target_properties(MonitorPowerDevice PROPERTIES
   SUFFIX ""
   OUTPUT_NAME "${MPDEV_EXECUTABLE}"
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
-  LIBRARY_OUTPUT_DIRECTORY "${MPDEV_OUTPUT_DIR}")
+  LIBRARY_OUTPUT_DIRECTORY "${MPDEV_OUTPUT_DIR}"
+  # Relink (and so re-sign, POST_BUILD below) when only Info.plist changes; otherwise the
+  # copied plist would invalidate the existing signature on an incremental build.
+  LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
 
 if(NOT MPDEV_CODESIGN_ID STREQUAL "")
   add_custom_command(TARGET MonitorPowerDevice POST_BUILD
@@ -107,9 +114,15 @@ if(BUILD_TESTING)
   target_compile_options(loopback_tests PRIVATE ${MPDEV_WARNINGS})
   add_test(NAME loopback_tests COMMAND loopback_tests)
 
+  add_executable(presence_tests tests/PresenceTests.cpp)
+  target_include_directories(presence_tests PRIVATE src)
+  target_compile_options(presence_tests PRIVATE ${MPDEV_WARNINGS})
+  add_test(NAME presence_tests COMMAND presence_tests)
+
   add_executable(bundle_tests tests/BundleTests.cpp)
   target_include_directories(bundle_tests PRIVATE src)
   target_compile_options(bundle_tests PRIVATE ${MPDEV_WARNINGS})
+  target_compile_definitions(bundle_tests PRIVATE MPDEV_VERSION_STRING="${MPDEV_VERSION}")
   target_link_libraries(bundle_tests PRIVATE ${CF_FRAMEWORK})
   add_dependencies(bundle_tests MonitorPowerDevice)
   add_test(NAME bundle_tests
@@ -117,5 +130,6 @@ if(BUILD_TESTING)
 
   add_test(NAME bundle_static_checks
     COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bundle.sh"
-            "$<TARGET_BUNDLE_DIR:MonitorPowerDevice>" "${MPDEV_ENTRYPOINT}" "${MPDEV_FACTORY_UUID}")
+            "$<TARGET_BUNDLE_DIR:MonitorPowerDevice>" "${MPDEV_ENTRYPOINT}" "${MPDEV_FACTORY_UUID}"
+            "${MPDEV_VERSION}")
 endif()

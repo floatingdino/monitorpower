@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// All scenes of the app: the menu-bar extra (window style) and the Measure / Headphones / More windows.
+/// All scenes of the app: the menu-bar extra (window style) and the Measure / Headphones / Options windows.
 public struct MonitorPowerScenes: Scene {
     let model: AppModel
     /// Plot display smoothing shared by every window (T40), persisted in the settings.
@@ -17,8 +17,7 @@ public struct MonitorPowerScenes: Scene {
             MenuBarView(model: model)
                 .environment(plotPreferences)
         } label: {
-            Image(systemName: menuBarSymbol)
-                .accessibilityLabel("MonitorPower")
+            MenuBarIconView(model: model)   // T60: analog VU meter
                 .opensSetupAssistantOnFirstLaunch(model)   // T33
         }
         .menuBarExtraStyle(.window)
@@ -33,7 +32,7 @@ public struct MonitorPowerScenes: Scene {
         }
         .windowResizability(.contentMinSize)
 
-        Window("MonitorPower", id: WindowID.more) {
+        Window("MonitorPower Options", id: WindowID.more) {   // T52: was "More"; id kept
             MoreWindowRoot(app: model).environment(plotPreferences)
         }
         .windowResizability(.contentMinSize)
@@ -47,14 +46,6 @@ public struct MonitorPowerScenes: Scene {
             SetupAssistantWindowRoot(app: model)
         }
         .windowResizability(.contentMinSize)
-    }
-
-    private var menuBarSymbol: String {
-        switch model.engineStatus.phase {
-        case .running: return model.engineStatus.bypassed ? "slider.horizontal.below.square.filled.and.square" : "slider.horizontal.3"
-        case .failed: return "exclamationmark.triangle"
-        default: return "slider.horizontal.below.rectangle"
-        }
     }
 }
 

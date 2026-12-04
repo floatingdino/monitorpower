@@ -417,6 +417,8 @@ public final class CorrectionEngine: @unchecked Sendable {
     public let configuration: Configuration
     /// The DSP core (exposed for inspection; prefer the engine's apply/bypass API).
     public let renderer: EQRenderer
+    /// T56: analyses the output spectrum ring of the running stream for `outputSpectrum(bandsPerOctave:)`.
+    private let spectrumAnalyzer = SpectrumAnalyzer()
 
     private let queue = DispatchQueue(label: "MPEngine.CorrectionEngine")
     private let notifyQueue = DispatchQueue(label: "MPEngine.CorrectionEngine.notify")
@@ -1206,6 +1208,9 @@ final class RenderState: @unchecked Sendable {
     let maxFrames: Int
     let meterPeak: UnsafeMutablePointer<Float>
     let meterMS: UnsafeMutablePointer<Float>
+    /// T56: mono sum of the main output after the post insert, for the live spectrum (written only while polled).
+    let spectrum = SpectrumRing()
+    private let spectrumRT: SpectrumRingRT
     let stats: UnsafeMutablePointer<Stats>
     let rate: UnsafeMutablePointer<Double>
     let mailbox: InsertMailbox
@@ -1394,6 +1399,7 @@ final class RenderState: @unchecked Sendable {
         }
         meterPeak = .allocate(capacity: max(1, outCount)); meterPeak.initialize(repeating: 0, count: max(1, outCount))
         meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
+        spectrumRT = spectrum.rt
         stats = .allocate(capacity: 1)
         stats.initialize(to: Stats())
         rate = .allocate(capacity: 1)
@@ -1496,6 +1502,7 @@ final class RenderState: @unchecked Sendable {
             }
         }
         let frames = io.frameCount
+        let spectrumWanted = spectrumRT.wanted(now: t0)
         if nIn > 0, nOut > 0, frames > 0 {
             var done = 0
             while done < frames {
@@ -1538,6 +1545,7 @@ final class RenderState: @unchecked Sendable {
                     postFn(postCtx, UnsafeRawPointer(outSlice), nOut, n)
                 }
                 meter(nOut, frames: n)
+                if spectrumWanted { spectrumRT.write(outSlice, count: nOut, frames: n) }
                 done += n
             }
         }
@@ -1664,6 +1672,35 @@ final class RenderState: @unchecked Sendable {
         for (pair, peak) in laneLevels() {
             if let i = s.pairs.firstIndex(where: { $0.channels == pair.channels }) { s.pairs[i].peakDBFS = peak }
         }
+    }
+}
+
+// MARK: - Live spectrum (T56)
+
+extension CorrectionEngine {
+    /// Spectrum of what the main output pair is playing (mono sum after the EQ and post insert, i.e. the corrected
+    /// output), in fractional-octave bands; nil while no stream runs. Each call keeps the IO thread copying samples
+    /// for another `SpectrumRing.armSeconds`, so polling at UI rate (10–60 Hz) streams and stopping costs nothing.
+    /// The first poll after an idle period reads silence for the ring's stale part. Call from any thread except the
+    /// IO thread (FFT + banding run on the caller: ≈ 0.1 ms at 48 kHz).
+    public func outputSpectrum(bandsPerOctave: Int = 6) -> SpectrumSnapshot? {
+        guard let rs = statusLock.withLock({ liveRender }) else { return nil }
+        return spectrumAnalyzer.analyze(ring: rs.spectrum, sampleRate: rs.sampleRate, bandsPerOctave: bandsPerOctave)
+    }
+}
+
+extension CorrectionEngine {
+    /// Output spectrum of a ``makeIOCycleBody`` body (arms its ring like ``outputSpectrum(bandsPerOctave:)``).
+    @_spi(Testing)
+    public static func ioCycleSpectrum(_ keepAlive: AnyObject, analyzer: SpectrumAnalyzer, bandsPerOctave: Int = 6) -> SpectrumSnapshot? {
+        guard let rs = keepAlive as? RenderState else { return nil }
+        return analyzer.analyze(ring: rs.spectrum, sampleRate: rs.sampleRate, bandsPerOctave: bandsPerOctave)
+    }
+
+    /// Arms the spectrum ring of a ``makeIOCycleBody`` body without analysing.
+    @_spi(Testing)
+    public static func armIOCycleSpectrum(_ keepAlive: AnyObject) {
+        (keepAlive as? RenderState)?.spectrum.arm()
     }
 }
 

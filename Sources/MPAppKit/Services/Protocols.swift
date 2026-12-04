@@ -218,6 +218,10 @@ public protocol EngineControlling: AnyObject, Sendable {
     func installEffects(_ effects: OutputEffects?)
     /// Level-matched (true, default) or bit-transparent bypass (T31), for the main output and every pair. Default: ignored.
     func setLevelMatchedBypass(_ on: Bool)
+    /// T56: spectrum of what the main output is playing (corrected, after effects), in 1/`bandsPerOctave`-octave
+    /// bands; nil while not running. Polling keeps the engine's lock-free capture armed for about a second, so call it
+    /// at UI rate only while a spectrum is on screen. Default: nil.
+    func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot?
 }
 
 extension EngineControlling {
@@ -226,6 +230,7 @@ extension EngineControlling {
     }
     public func installEffects(_ effects: OutputEffects?) {}
     public func setLevelMatchedBypass(_ on: Bool) {}
+    public func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot? { nil }
 }
 
 // MARK: - Measurement I/O

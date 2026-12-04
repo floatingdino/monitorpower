@@ -486,7 +486,7 @@ updates) an enabled rule for that pair; `unassign --pair` removes it, so the pai
 bypasses only that pair; `resolve --pair` shows the pair's profile and whether it is rendered (`active`; JSON adds
 `pair` and `active`). The default profile never applies to an additional pair. A rule naming the default pair
 explicitly (`--pair 0,1` on a usual device) beats a pair-less rule of the same specificity. Turning an additional pair
-off while keeping its profile is done in the app (More → Devices → Channel pairs); such rules show `"enabled": false`
+off while keeping its profile is done in the app (Options → Devices → Channel pairs); such rules show `"enabled": false`
 in the JSON. Example: Scarlett monitors on outs 1–2, headphone amp on outs 3–4:
 
 ```sh

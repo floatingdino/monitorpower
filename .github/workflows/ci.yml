@@ -1,0 +1,60 @@
+# Build and test on every push and pull request to main. Hardware, live-engine and network tests stay off
+# (MP_HW_TESTS, MP_LIVE_ENGINE_TEST, MP_NETWORK_TESTS are never set here); tests that need the Wing/X32 simulators,
+# a physical output or a permission skip themselves on a runner.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/org.swift.swiftpm
+          key: ci-${{ runner.os }}-${{ runner.arch }}-xcode26.6-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            ci-${{ runner.os }}-${{ runner.arch }}-xcode26.6-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+            ci-${{ runner.os }}-${{ runner.arch }}-xcode26.6-
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Test
+        timeout-minutes: 40
+        run: swift test
+
+      - name: Driver (build + CTest, ad-hoc signed, not installed)
+        run: Driver/build.sh
+
+      - name: App bundle (ad-hoc, debug) and structural check
+        run: |
+          scripts/bundle.sh --scratch-path .build
+          scripts/verify-bundle.sh

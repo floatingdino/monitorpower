@@ -1,4 +1,5 @@
 import Foundation
+import MPAudio
 import MPProfile
 
 /// Every external dependency of the app in one value, so tests can swap all of them.
@@ -19,6 +20,9 @@ public struct AppEnvironment: @unchecked Sendable {
     public var host: HostServices
     /// Coverage probe for the "what isn't corrected" line (T42); nil = `LiveCoverageProbe` (read-only HAL access).
     public var coverage: CoverageProbing? = nil
+    /// Announces the app to the audio driver so its virtual devices exist only while the app runs (T64);
+    /// nil = never announce (tests, safe mode).
+    public var virtualDevices: (any VirtualDevicePresenceControlling)? = nil
 
     public init(paths: AppPaths, flags: AppLaunchFlags, engine: EngineControlling, devices: AudioDeviceProviding,
                 audio: MeasurementAudioRunning, permissions: PermissionProviding, trash: FileTrashing,
@@ -37,7 +41,7 @@ public struct AppEnvironment: @unchecked Sendable {
     public static func live(environment env: [String: String] = ProcessInfo.processInfo.environment) -> AppEnvironment {
         let flags = AppLaunchFlags.from(environment: env)
         let paths = AppPaths.live(environment: env)
-        return AppEnvironment(
+        var e = AppEnvironment(
             paths: paths, flags: flags,
             engine: flags.safeMode ? InertEngine() : LiveCorrectionEngine(),
             devices: LiveDeviceProvider(),
@@ -48,5 +52,7 @@ public struct AppEnvironment: @unchecked Sendable {
             urlOpener: WorkspaceURLOpener(),
             autoEqTransport: URLSessionAutoEqTransport(),
             host: flags.safeMode ? .inert() : .live())
+        if !flags.safeMode { e.virtualDevices = VirtualDevicePresence.shared }
+        return e
     }
 }

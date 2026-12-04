@@ -27,6 +27,13 @@ public enum MonitorPowerVirtualDevice {
     public static let manufacturer = "MonitorPower"
     /// Channel count of every driver device (in its one direction).
     public static let channelCount = 2
+    /// Bundle identifier of the driver plug-in (`kAudioHardwarePropertyTranslateBundleIDToPlugIn`).
+    public static let driverBundleID = "com.monitorpower.driver"
+    /// Where `Driver/install.sh` puts the driver (read-only use: version of an installed bundle).
+    public static let installedDriverPath = "/Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver"
+    /// Since driver 0.2.0 (T64) the four devices exist only while the app is announced; see
+    /// `VirtualDevicePresence`. Older drivers publish them always.
+    public static let onDemandSinceVersion = "0.2.0"
 
     /// The four driver devices.
     public enum Role: String, CaseIterable, Sendable {

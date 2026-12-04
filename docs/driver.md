@@ -103,8 +103,105 @@ only.
 | `Driver/src/LoopbackDevice.{hpp,cpp}` | libASPL `Device`/`Stream`/handler subclasses |
 | `Driver/src/Driver.cpp` | Entry point and object tree (tracing off; `build.sh --trace` turns libASPL syslog tracing on) |
 | `Driver/Info.plist.in` | CFPlugIn factory/type, `AudioServerPlugIn_MachServices` (empty, no IPC), `sandboxSafe` |
-| `Driver/tests/` | `LoopbackTests.cpp`, `BundleTests.cpp`, `check_bundle.sh` (CTest) |
+| `Driver/src/PresenceTracker.hpp`, `Presence.{hpp,cpp}` | On-demand devices (T64): announce/heartbeat/timeout logic, custom properties, presence queue |
+| `Driver/tests/` | `LoopbackTests.cpp`, `PresenceTests.cpp`, `BundleTests.cpp`, `check_bundle.sh` (CTest) |
 | `Driver/third_party/libASPL/` | libASPL **v3.1.2** (commit `47f688ed6bb637ab8b7f4b36864734b2b1f69b6b`, archive SHA-256 `428f1ed5…61e4`), MIT. See `VENDORED.md` |
+
+### On-demand devices: only while MonitorPower is running (T64, driver 0.2.0)
+
+Driver 0.1.x published the four devices permanently, so "MonitorPower Mic" and "MonitorPower Output" sat in every
+app's device list and in System Settings even with MonitorPower closed, where they only gave silence. From 0.2.0 the
+driver loads with **no devices** and publishes them only while the app has announced itself.
+
+**Mechanism: a heartbeat property on the plug-in object.**
+
+- The app finds the plug-in with `kAudioHardwarePropertyTranslateBundleIDToPlugIn("com.monitorpower.driver")` and
+  sets the custom property `'MPpr'` (CFDictionary `{action: "announce", pid, ttl}`) with `AudioObjectSetPropertyData`.
+  It repeats this every **1 s** (the heartbeat). `{action: "withdraw", pid}` withdraws.
+- `'MPdi'` (read-only CFDictionary) reports `version`, `protocol` (1), `published`, `announcers` and the TTL limits.
+  A driver without it is a 0.1.x driver (always-visible devices); the app shows "update the driver".
+- First announce → the driver builds **fresh** device objects (new object IDs, new rings, idle, 48 kHz) and adds them
+  with libASPL `Plugin::AddDevice`, which sends `kAudioPlugInPropertyDeviceList` to the HAL. Last announcer gone →
+  `Plugin::RemoveDevice` on all four (visible ones first), same notification. Real removal, not `IsHidden`: nothing
+  stale stays behind, and apps that remember a UID can't open a hidden-but-present device.
+- Several announcers are tracked by PID; the devices stay while any is alive. The HAL's client PID is used when it
+  supplies one, the dictionary's `pid` otherwise. Repeated announces are idempotent (no republish, no notification).
+- All bookkeeping and Add/RemoveDevice calls run on one serial dispatch queue; the property setter only parses and
+  queues. The IO path is unchanged (`LoopbackDevice.cpp` IO functions untouched); withdrawn objects are kept for
+  10 s and then freed on a driver queue, so a HAL call still in flight never frees them on an IO thread.
+
+Why not the alternatives: client tracking (`AddDeviceClient`/`RemoveDeviceClient` on a hidden control device) only
+fires for processes doing IO on that device, so the app would have to keep IO running permanently just to signal
+presence. Toggling `IsHidden`/`CanBeDefaultDevice` leaves the devices resolvable by UID and in the HAL's object
+tree. A Mach service would need `AudioServerPlugIn_MachServices` and a launchd job; the property path needs neither.
+
+**Crash safety.** No app help is needed for the devices to go:
+
+- Each announce is valid for **5 s** (`ttl`, clamped to 1–60 s). The driver checks every 0.25 s while anyone is
+  announced (no timer at all when nobody is), so after a crash, force quit or hang the devices vanish **within about
+  5.25 s** of the last heartbeat.
+- Faster path: the driver also probes the announcer's PID (`kill(pid, 0)`). If the process is gone the devices go at
+  the next check (~0.25 s). Whether coreaudiod's sandboxed driver host allows the probe is **unverified**; if it is
+  denied once, the driver stops probing and relies on the TTL.
+- The timeout uses the uptime clock on both sides, so system sleep never withdraws the devices on wake.
+- coreaudiod restart (e.g. reinstall) while the app runs: the new driver instance starts empty and the app's next
+  heartbeat (≤ 1 s, it re-resolves the plug-in every beat) brings the devices back.
+- The app's heartbeat runs on its own queue (not the main thread) and holds a `ProcessInfo` activity, so App Nap of
+  the menu bar app can't stretch it past the TTL.
+
+**Default devices and running clients on withdrawal.** When a device disappears, macOS moves the system default
+input/output to another device and apps recording "MonitorPower Mic" (a call in progress) lose it; most apps fall
+back to the default, some stop recording. On a **normal quit** the app first restores the remembered previous
+default input/output (`ProcessedMicModel`), then withdraws, so nothing jumps unexpectedly. After a **crash** macOS
+picks the fallback itself. macOS may switch the default back to "MonitorPower Mic" when it reappears on the next
+launch; the existing launch rule ("default is MonitorPower Mic but the feed isn't running → restore the saved
+default") covers that.
+
+**Swift API** (`Sources/MPAudio/VirtualDevicePresence.swift`): `VirtualDevicePresence.shared` conforming to
+`VirtualDevicePresenceControlling` — `driverInfo()` (`kind` `.notInstalled`/`.alwaysVisible`/`.onDemand`, `version`,
+`supportsOnDemandDevices`, `needsUpdate`, `needsCoreAudioRestart`), `announce() async throws` (announce, start the
+heartbeat, await all four UIDs via a device-list listener with a 3 s timeout), `withdraw() async`,
+`withdrawImmediately()` (sync, for termination paths) and `waitForDevices(present:timeout:)`. `announce()` on an old
+driver returns its info without writing anything (its devices already exist).
+
+**Compatibility.** The app and the driver must be updated together: an app build without the announce call never
+sees the 0.2.0 devices, and a 0.1.x driver keeps its devices visible whatever the app does (the app reports it as
+needing an update).
+
+**Reinstall.** Nothing changes in `install.sh`: `Driver/build.sh`, then `Driver/install.sh` replaces the 0.1.x bundle
+(it differs, so it isn't skipped) and restarts coreaudiod. Quit MonitorPower first and restore your normal default
+input/output if a MonitorPower device is selected, because the devices disappear until the app is launched.
+
+**Offline verification (2026-12-04).** `presence_tests` (178 checks: TTL clamp, heartbeat, timeout, PID loss, two
+announcers, quick cycles) and `bundle_tests` (778 checks) against the built binary: no devices at load and both custom
+properties advertised (settable/read-only); announce → all four devices with the full property check in ~3 ms; repeated
+announce idempotent (same IDs, no notification); bit-exact loopback while another thread hammers heartbeats; withdraw
+during running IO → none left, UIDs no longer resolve, late StopIO on old IDs harmless; republish gives fresh objects;
+heartbeat stop → gone after 1.02 s at ttl 1 s, kept alive by 0.3 s heartbeats; dead announcer PID → gone after 0.28 s;
+HAL client PID wins over the payload; two quick announce/withdraw cycles and 100 concurrent cycles settle correctly.
+Clean under ThreadSanitizer (5 runs); 12 consecutive full CTest runs pass. Breaking the withdraw hook makes 21 checks
+fail. **Unverified until installed:** that the HAL forwards a client's `AudioObjectSetPropertyData` on the plug-in's
+custom property, how fast apps and System Settings refresh their lists, and whether the PID probe is allowed.
+
+**Post-install checklist for on-demand devices** (after `Driver/install.sh` with a MonitorPower build that has the
+announce wiring):
+
+1. **Absent with the app closed.** Quit MonitorPower. System Settings → Sound (Input and Output) and Audio MIDI Setup
+   list no MonitorPower device; `system_profiler SPAudioDataType | grep -i monitorpower` prints nothing. The driver is
+   still loaded: `pgrep -fl "Core Audio Driver (MonitorPowerDevice.driver)"`.
+2. **Appear on launch.** Launch MonitorPower: "MonitorPower Mic" and "MonitorPower Output" appear in System Settings
+   within about 1 s. The app shows driver 0.2.0 and no "update the driver" notice.
+3. **Vanish on normal quit.** Select "MonitorPower Mic" as the input in System Settings while the app runs (or enable
+   "Use processed mic for all apps"), then quit MonitorPower: the input goes back to your previous microphone first,
+   then the MonitorPower devices disappear (within ~2 s).
+4. **Vanish after force quit.** Launch again, then `kill -9 $(pgrep -x MonitorPower)` (or Activity Monitor → Force
+   Quit): the devices disappear within **6 s** (often well under 1 s if the PID probe is allowed). macOS picks a
+   fallback default input/output by itself.
+5. **Default restored on next launch.** If step 4 left "MonitorPower Mic" as the default when the app is relaunched,
+   the app restores the saved default input right away.
+6. **Call in progress.** In QuickTime → New Audio Recording on "MonitorPower Mic", quit MonitorPower: QuickTime loses
+   the device (stops or falls back) without hanging or crashing.
+7. **Sleep.** With the app running, sleep the Mac for a minute and wake it: the devices are still there.
 
 ---
 
@@ -250,8 +347,27 @@ Opt-in setting ("Use processed mic for all apps"):
 ```sh
 Driver/build.sh          # if not built yet
 Driver/install.sh        # prints the exact commands, asks [y/N], then uses sudo
-Driver/uninstall.sh      # same; moves the bundle to your Trash
+Driver/uninstall.sh      # same; moves the bundle to your Trash  (--dry-run: plan only, no sudo)
 ```
+
+**Uninstalling (T62).** Three routes, all ending in the same state; the README's
+[Uninstalling](../README.md#uninstalling) section is the user-facing version.
+
+- **In the app:** Options → Settings → "Uninstall MonitorPower…" (`UninstallSection` / `UninstallModel`). It stops
+  the engine, input effects and processed mic; if "MonitorPower Mic"/"MonitorPower Output" is the system default it
+  switches back to the remembered previous input (`processedMic.previousDefaultInputUID`) or a built-in/physical
+  device; then runs one fixed command as root through the standard administrator prompt
+  (`/usr/bin/osascript -e 'do shell script "…" with administrator privileges'`, the constant
+  `UninstallConstants.privilegedDriverRemovalScript`, no interpolated paths). That command refuses a symlink or a
+  bundle whose `CFBundleIdentifier` is not `com.monitorpower.driver`, moves the bundle (and a leftover
+  `.MonitorPowerDevice.driver.new`) to the console user's Trash, and runs `killall coreaudiod`. A cancelled prompt
+  (AppleScript error -128) is reported as such and stops the remaining steps. Safe mode is a dry run.
+- **`scripts/uninstall.sh`** (driver via `Driver/uninstall.sh`, plus app data/caches/prefs to the Trash;
+  `--dry-run`, `--keep-data`, `--keep-driver`, `--reset-permissions`).
+- **`Driver/uninstall.sh`** (driver only; same checks as above; works without the app).
+
+The scripts never change default devices: if a MonitorPower device was the default when the driver
+disappears, macOS picks another device itself.
 
 `install.sh` does the following:
 
@@ -263,7 +379,7 @@ Driver/uninstall.sh      # same; moves the bundle to your Trash
 
 Both scripts are idempotent. Install does nothing if the identical bundle is already installed, and uninstall does
 nothing if the bundle isn't there. Both show their plan and ask before running anything, and are safe to run twice.
-`--yes` skips the question.
+`--yes` skips the question; `uninstall.sh --dry-run` only prints the plan.
 
 **Restart command.** From macOS 14.4 on, `launchctl kickstart -k` on coreaudiod fails with SIP enabled. Apple's
 [macOS 14.4 release notes](https://developer.apple.com/documentation/macos-release-notes/macos-14_4-release-notes#Core-Audio)

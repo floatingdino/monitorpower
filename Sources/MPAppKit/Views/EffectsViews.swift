@@ -73,6 +73,7 @@ struct EffectsTab: View {
                                   onMove: { effects.move(row.id, by: $0) },
                                   onPosition: { effects.setPosition(row.id, $0) },
                                   onEdit: { Task { await openEditor(row) } },
+                                  onEditGeneric: { Task { await openEditor(row, generic: true) } },
                                   onRemove: { PluginEditorPresenter.close(slotID: row.id); effects.remove(row.id) })
                 }
             }
@@ -82,10 +83,11 @@ struct EffectsTab: View {
     }
 
     @MainActor
-    private func openEditor(_ row: EffectRow) async {
+    private func openEditor(_ row: EffectRow, generic: Bool = false) async {
         guard let unit = await effects.unitForEditing(row.id) else { return }
         let fx = effects
-        PluginEditorPresenter.present(slot: unit, title: "\(row.name) — \(effects.profile?.name ?? "")") { data in
+        PluginEditorPresenter.present(slot: unit, title: "\(row.name) — \(effects.profile?.name ?? "")", preferGeneric: generic,
+                                      onBypass: { fx.setBypass(row.id, $0) }) { data in
             fx.saveSettings(row.id, data: data)
         }
     }
@@ -101,6 +103,8 @@ struct EffectRowView: View {
     var onMove: (Int) -> Void = { _ in }
     var onPosition: ((InsertPosition) -> Void)?
     var onEdit: () -> Void = {}
+    /// "Generic controls" (T59): the generated editor even when the plug-in has its own (or its own fails to load).
+    var onEditGeneric: (() -> Void)?
     var onRemove: () -> Void = {}
 
     var body: some View {
@@ -139,7 +143,16 @@ struct EffectRowView: View {
                     .menuStyle(.borderlessButton).frame(width: 34).help("Move before/after the correction EQ")
                     .accessibilityLabel("Move \(row.name) before or after the EQ")
             }
-            Button("Edit…", action: onEdit).controlSize(.small).disabled(!row.isInstalled)
+            if let onEditGeneric {
+                Menu {
+                    Button("Plug-in's own editor", action: onEdit)
+                    Button("Generic controls", action: onEditGeneric)
+                } label: { Text("Edit…") } primaryAction: { onEdit() }
+                    .controlSize(.small).fixedSize().disabled(!row.isInstalled)
+                    .help("Open the plug-in's editor (or generic controls if it has none). The arrow offers generic controls.")
+            } else {
+                Button("Edit…", action: onEdit).controlSize(.small).disabled(!row.isInstalled)
+            }
             Button(action: onRemove) { Image(systemName: "trash") }.buttonStyle(.plain).help("Remove").accessibilityLabel("Remove \(row.name)")
         }
         .padding(.vertical, 2)
@@ -148,69 +161,146 @@ struct EffectRowView: View {
 
 // MARK: - Plug-in editor window
 
-/// Generic parameter list (plug-ins without their own editor).
-struct GenericParameterList: View {
-    let model: GenericParameterViewModel
-    @State private var rows: [GenericParameterViewModel.Row] = []
+/// Generated editor for plug-ins without their own view (T59, e.g. Airwindows): the unit's parameter groups, a
+/// slider with name and formatted value per continuous parameter (log scale for frequencies), a switch for on/off
+/// parameters, a picker for indexed ones, read-only values, factory presets and the bypass switch. Live both ways.
+struct GenericPluginEditorView: View {
+    @Bindable var model: GenericPluginEditorModel
 
     var body: some View {
-        List(rows) { r in
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(r.info.displayName)
-                    Spacer()
-                    Text(r.display).monospacedDigit().foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.slotName).font(.headline)
+                    Text(model.manufacturer.isEmpty ? "Generic controls" : "\(model.manufacturer) · generic controls")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.caption)
-                if r.info.isWritable, r.info.maxValue > r.info.minValue {
-                    Slider(value: Binding(get: { Double(r.info.value) },
-                                          set: { model.set(Float($0), for: r.info.address); rows = model.rows }),
-                           in: Double(r.info.minValue)...Double(r.info.maxValue))
-                    .accessibilityLabel(r.info.displayName).accessibilityValue(r.display)
+                Spacer()
+                if !model.factoryPresets.isEmpty {
+                    Picker("Preset", selection: Binding(get: { model.selectedPreset }, set: { if let p = $0 { model.select(preset: p) } })) {
+                        Text("—").tag(PluginPresetInfo?.none)
+                        ForEach(model.factoryPresets, id: \.self) { p in Text(p.name).tag(Optional(p)) }
+                    }
+                    .frame(maxWidth: 220)
+                }
+                Toggle("Bypass", isOn: $model.isBypassed).toggleStyle(.switch).controlSize(.small)
+            }
+            .padding(12)
+            Divider()
+            if model.parameterCount == 0 {
+                Text("This plug-in has no adjustable parameters.").foregroundStyle(.secondary).padding(16)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(model.groups) { g in
+                            VStack(alignment: .leading, spacing: 6) {
+                                if !g.name.isEmpty { Text(g.name).font(.subheadline.weight(.semibold)) }
+                                ForEach(g.parameters) { p in GenericParameterRow(model: model, parameter: p) }
+                            }
+                        }
+                    }
+                    .padding(12)
                 }
             }
         }
-        .frame(minWidth: 360, minHeight: 300)
-        .onAppear { rows = model.rows }
+        .frame(minWidth: 460, minHeight: 200)
+        .opacity(model.isBypassed ? 0.7 : 1)
     }
 }
 
-/// Presents a plug-in's editor in a panel (only on a user click). The unit's settings are handed back when the
-/// panel closes so they can be saved with the profile.
+struct GenericParameterRow: View {
+    let model: GenericPluginEditorModel
+    let parameter: GenericEditorParameter
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(parameter.name).font(.callout).lineLimit(1).frame(width: 150, alignment: .leading).help(parameter.name)
+            control
+            Text(showsValue ? parameter.display : "").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .lineLimit(1).frame(width: 100, alignment: .trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Switches and pickers show their value themselves.
+    private var showsValue: Bool {
+        switch parameter.kind { case .slider, .readOnly: return true; case .toggle, .picker: return false }
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        switch parameter.kind {
+        case .slider:
+            Slider(value: Binding(get: { parameter.position(of: parameter.value) },
+                                  set: { model.setPosition($0, for: parameter.address) }), in: 0...1)
+                .frame(minWidth: 180)
+                .accessibilityLabel(parameter.name).accessibilityValue(parameter.display)
+        case .toggle:
+            Toggle("", isOn: Binding(get: { parameter.value >= 0.5 }, set: { model.set($0 ? 1 : 0, for: parameter.address) }))
+                .toggleStyle(.switch).controlSize(.small).labelsHidden().frame(minWidth: 180, alignment: .leading)
+                .accessibilityLabel(parameter.name)
+        case let .picker(lo, names):
+            Picker("", selection: Binding(get: { Int(parameter.value.rounded()) }, set: { model.set(Float($0), for: parameter.address) })) {
+                ForEach(Array(names.enumerated()), id: \.offset) { i, n in Text(n).tag(lo + i) }
+            }
+            .labelsHidden().frame(minWidth: 180).accessibilityLabel(parameter.name)
+        case .readOnly:
+            Text("read-only").font(.caption).foregroundStyle(.tertiary).frame(minWidth: 180, alignment: .leading)
+        }
+    }
+}
+
+/// Presents a plug-in's editor in a panel (only on a user click): the plug-in's own view, or the generated one
+/// when it has none, did not load within 5 s, or the user chose "Generic controls". The unit's settings are handed
+/// back when the panel closes so they can be saved with the chain; the generic editor's bypass switch reports
+/// through `onBypass`.
 @MainActor
 enum PluginEditorPresenter {
     private final class Entry: NSObject, NSWindowDelegate {
         let panel: NSPanel
         let slot: PluginSlot
+        let generic: GenericPluginEditorModel?
         let onClose: (Data?) -> Void
-        init(panel: NSPanel, slot: PluginSlot, onClose: @escaping (Data?) -> Void) {
-            self.panel = panel; self.slot = slot; self.onClose = onClose
+        init(panel: NSPanel, slot: PluginSlot, generic: GenericPluginEditorModel?, onClose: @escaping (Data?) -> Void) {
+            self.panel = panel; self.slot = slot; self.generic = generic; self.onClose = onClose
         }
         func windowWillClose(_ notification: Notification) {
+            MainActor.assumeIsolated { generic?.close() }
             onClose(try? slot.stateData())
-            PluginEditorPresenter.open[slot.id] = nil
+            MainActor.assumeIsolated { PluginEditorPresenter.open[slot.id] = nil }
         }
     }
 
     private static var open: [UUID: Entry] = [:]
 
-    static func present(slot: PluginSlot, title: String, onClose: @escaping (Data?) -> Void) {
-        if let e = open[slot.id] { e.panel.makeKeyAndOrderFront(nil); return }
-        slot.requestUserInterface { ui in
+    static func present(slot: PluginSlot, title: String, preferGeneric: Bool = false, onBypass: ((Bool) -> Void)? = nil,
+                        onClose: @escaping (Data?) -> Void) {
+        if let e = open[slot.id] {
+            // Switching an open custom editor to generic controls: close it (its settings are saved) and reopen.
+            if preferGeneric, e.generic == nil { e.panel.close() } else { e.panel.makeKeyAndOrderFront(nil); return }
+        }
+        slot.requestUserInterface(preferGeneric: preferGeneric) { ui in
             let vc: NSViewController
+            var generic: GenericPluginEditorModel?
             switch ui {
             case let .custom(c): vc = c
-            case let .generic(model): vc = NSHostingController(rootView: GenericParameterList(model: model))
+            case .generic:
+                let m = GenericPluginEditorModel(slot: slot)
+                m.onBypassChange = onBypass
+                generic = m
+                vc = NSHostingController(rootView: GenericPluginEditorView(model: m))
             case let .unavailable(reason):
                 vc = NSHostingController(rootView: Text("Plug-in unavailable: \(reason)").padding())
             }
-            let size = vc.preferredContentSize.width > 10 ? vc.preferredContentSize : NSSize(width: 420, height: 360)
+            let fallback = NSSize(width: 520, height: min(640, CGFloat(160 + 34 * (generic?.parameterCount ?? 8))))
+            let size = vc.preferredContentSize.width > 10 ? vc.preferredContentSize : fallback
             let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                                 styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
             panel.title = title
             panel.contentViewController = vc
             panel.isReleasedWhenClosed = false
-            let entry = Entry(panel: panel, slot: slot, onClose: onClose)
+            let entry = Entry(panel: panel, slot: slot, generic: generic, onClose: onClose)
             panel.delegate = entry
             open[slot.id] = entry
             panel.center()
@@ -223,7 +313,7 @@ enum PluginEditorPresenter {
     static func close(slotID: UUID) { open[slotID]?.panel.close() }
 }
 
-// MARK: - Monitoring tab: sidetone + processed microphone
+// MARK: - Monitoring tab: inputs (with effects, to other apps and/or headphones) + quick "hear yourself"
 
 struct MonitoringTab: View {
     let app: AppModel
@@ -231,16 +321,8 @@ struct MonitoringTab: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SidetoneSection(model: app.sidetone, compact: false)
                 InputStripsSection(model: app.inputFX)
-                if app.processedMic.isAvailable {
-                    ProcessedMicSection(model: app.processedMic)
-                } else {
-                    GroupBox("Processed microphone") {
-                        Text("Install the optional MonitorPower audio driver to send your processed microphone to other apps (see the driver guide).")
-                            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(4)
-                    }
-                }
+                SidetoneSection(model: app.sidetone, compact: false)
             }
             .padding(12)
         }
@@ -262,9 +344,9 @@ struct SidetoneSection: View {
                 details(compactMode: true)
             }
         } else {
-            GroupBox("Sidetone — hear your microphone in your headphones") {
+            GroupBox("Hear yourself (quick) — one microphone straight to your headphones, no effects") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Sidetone", isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })).toggleStyle(.switch)
+                    Toggle("Hear yourself", isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })).toggleStyle(.switch)
                     LabeledContent("Level") {
                         Slider(value: Binding(get: { model.settings.gainDB }, set: { model.setGain($0.rounded()) }), in: -60...12)
                             .accessibilityLabel("Sidetone level").accessibilityValue("\(Int(model.settings.gainDB)) dB")
@@ -276,7 +358,7 @@ struct SidetoneSection: View {
                     .frame(maxWidth: 260)
                     Toggle("Mute", isOn: Binding(get: { model.isMuted }, set: { model.setMuted($0) })).disabled(!model.isOn)
                     details(compactMode: false)
-                    Text("Headphones only. MonitorPower refuses speakers, mutes itself if the output changes to speakers, and asks you to confirm each headphone output once.")
+                    Text("Headphones only. MonitorPower refuses speakers, mutes itself if the output changes to speakers, and asks you to confirm each headphone output once. For effects on your voice, or to send it to other apps, use Inputs above (don't run both on the same microphone, or you hear yourself twice).")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !model.app.settings.settings.sidetoneConfirmations.isEmpty {
                         Button("Forget confirmed headphone outputs (\(model.app.settings.settings.sidetoneConfirmations.count))") { model.forgetConfirmations() }
@@ -315,56 +397,6 @@ struct SidetoneSection: View {
         if let e = model.error {
             ErrorBanner(error: e, onRecover: nil, onDismiss: { model.error = nil })
         }
-    }
-}
-
-/// Processed microphone controls (driver installed only).
-struct ProcessedMicSection: View {
-    @Bindable var model: ProcessedMicModel
-
-    var body: some View {
-        GroupBox("Processed microphone for other apps") {
-            VStack(alignment: .leading, spacing: 8) {
-                Picker("Microphone", selection: Binding(get: { model.settings.inputUID }, set: { model.setInput($0) })) {
-                    Text("Choose…").tag(String?.none)
-                    ForEach(model.microphones) { d in Text(d.name).tag(Optional(d.uid)) }
-                }
-                .frame(maxWidth: 360)
-                if let uid = model.settings.inputUID, let d = model.microphones.first(where: { $0.uid == uid }), d.inputChannels > 1 {
-                    Picker("Channel", selection: Binding(get: { model.settings.inputChannels.first ?? 0 }, set: { model.setChannel($0) })) {
-                        ForEach(0..<d.inputChannels, id: \.self) { Text("Input \($0 + 1)").tag($0) }
-                    }
-                    .frame(maxWidth: 200)
-                }
-                Toggle("Send to “MonitorPower Mic”", isOn: Binding(get: { model.isRunning }, set: { model.setEnabled($0) })).toggleStyle(.switch)
-                if let ms = model.latencyMilliseconds { Text(String(format: "Latency %.1f ms", ms)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-                Text("Input effects").font(.caption.weight(.semibold))
-                ForEach(Array(model.rows.enumerated()), id: \.element.id) { i, row in
-                    EffectRowView(row: row, isFirst: i == 0, isLast: i == model.rows.count - 1,
-                                  onBypass: { model.setBypass(row.id, $0) }, onMove: { model.move(row.id, by: $0) },
-                                  onRemove: { model.remove(row.id) })
-                }
-                Menu("Add input effect") {
-                    ForEach(model.catalogue) { d in Button(d.name) { model.add(d) } }
-                }
-                .frame(width: 160)
-                Divider()
-                if model.settings.madeDefault {
-                    Label("“MonitorPower Mic” is your default input. Turning this off puts back your previous one.", systemImage: "checkmark.circle")
-                        .font(.caption)
-                    Button("Restore my previous default input") { model.restoreDefaultInput() }.controlSize(.small)
-                } else {
-                    Button("Use for all apps (make “MonitorPower Mic” the default input)") { model.makeDefaultInput() }
-                        .disabled(!model.isRunning).controlSize(.small)
-                }
-                Text("Apps set to “System default” or to “MonitorPower Mic” get the processed signal. Apps set to your microphone directly still get the raw signal.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let n = model.notice { Text(n).font(.caption).foregroundStyle(.secondary) }
-                if let e = model.error { ErrorBanner(error: e, onRecover: nil, onDismiss: { model.error = nil }) }
-            }
-            .padding(4)
-        }
-        .onAppear { if model.catalogue.isEmpty { model.loadCatalogue() } }
     }
 }
 

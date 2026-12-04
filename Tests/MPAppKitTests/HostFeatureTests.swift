@@ -498,7 +498,9 @@ final class LiveMeterAndT20Tests: XCTestCase {
         }
         for f in out.files {
             let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int) ?? 0
-            XCTAssertGreaterThan(size, 10_000, f.lastPathComponent)
+            // "Not blank", not a quality bar: a small view (the idle compact output monitor) is only ~8 KB when the
+            // host renders at 1x, as GitHub's runners do.
+            XCTAssertGreaterThan(size, 3_000, f.lastPathComponent)
         }
     }
 }

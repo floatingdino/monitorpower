@@ -49,7 +49,8 @@ jobs:
 
       - name: Test
         timeout-minutes: 40
-        run: swift test
+        # Parallel pass, then timing-sensitive and shared-render tests serially (see the script).
+        run: scripts/test.sh
 
       - name: Driver (build + CTest, ad-hoc signed, not installed)
         run: Driver/build.sh

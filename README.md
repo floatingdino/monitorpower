@@ -76,6 +76,7 @@ releases are made: [docs/releasing.md](docs/releasing.md).
 ```sh
 swift build                                   # all targets (debug)
 swift test                                    # full suite; silent: live tests use only the virtual simulators
+scripts/test.sh                               # same suite, about 3x faster: parallel pass, then timing tests serially (what CI runs)
 swift test --filter ConformanceTests          # end-to-end calibration conformance (about 60 s)
 
 swift build --product mpcal                   # CLI → .build/debug/mpcal  (reference: docs/cli.md)

@@ -49,7 +49,9 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   which opens the [setup assistant](#setup-assistant-first-launch): **Measure speakers** or **Find headphones**. An
   existing profile can still be picked right there.
 - A small plot (measured / target / predicted, or the EQ curve, with the live spectrum behind it) and, right under it
-  and lined up with the plot area, the output level meter ("OUT", with the held peak in dB on the right). The
+  and lined up with the plot area, the output level meter ("OUT", with the held peak in dB on the right): the solid
+  bar is the momentary loudness (LUFS), the lighter part the peak, the thin tick the integrated loudness (LUFS-I).
+  Hover it to read LUFS-I; click it to start measuring LUFS-I afresh. The
   limiter, DSP load, latency and effects are on the menu-bar icon and in Options.
 - **Coverage line** (only while correction is on): "All audio corrected", or e.g. "2 apps not corrected". Click it
   for a list of each app that bypasses the correction, why, and how to fix it (usually: turn off exclusive/hog mode

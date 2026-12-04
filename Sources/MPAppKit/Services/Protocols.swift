@@ -148,6 +148,10 @@ public struct EngineStatus: Equatable, Sendable {
     public var outputRMSDBFS: Double?
     /// RMS over ~50 ms (T72, for the menu-bar VU needle, which applies its own ballistics); nil = use `outputRMSDBFS`.
     public var outputFastRMSDBFS: Double?
+    /// T75: loudness of the corrected output (momentary / short-term / integrated LUFS, BS.1770-4); nil when not
+    /// running or not measured. LUFS-I integrates since the last reset (silence ≥ 3 s then audio, output / profile /
+    /// bypass change, or `EngineControlling.resetOutputLoudness()`).
+    public var outputLoudness: OutputLoudness?
     /// Effects (Audio Unit chains) currently in the output path.
     public var effectsActive: Bool
     /// Latency of the effects, frames (part of `addedLatencyFrames`).
@@ -224,6 +228,8 @@ public protocol EngineControlling: AnyObject, Sendable {
     /// bands; nil while not running. Polling keeps the engine's lock-free capture armed for about a second, so call it
     /// at UI rate only while a spectrum is on screen. Default: nil.
     func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot?
+    /// T75: restart the output's integrated loudness (LUFS-I) now (the monitor's readout click). Default: ignored.
+    func resetOutputLoudness()
 }
 
 extension EngineControlling {
@@ -233,6 +239,7 @@ extension EngineControlling {
     public func installEffects(_ effects: OutputEffects?) {}
     public func setLevelMatchedBypass(_ on: Bool) {}
     public func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot? { nil }
+    public func resetOutputLoudness() {}
 }
 
 // MARK: - Measurement I/O

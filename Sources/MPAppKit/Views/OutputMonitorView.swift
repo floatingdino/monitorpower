@@ -5,13 +5,16 @@ import SwiftUI
 /// The output monitor (T56): what the correction is sending to the speakers. Replaces the menu's "Out" meter and
 /// indicator row.
 ///
-/// - Level meter on an IEC 60268-18 style scale (`MeterScale`): RMS as the solid bar, peak as the lighter extension,
-///   a peak-hold tick (held 1.5 s, then falling 20 dB/s), green → amber → red zones and dB marks; the held peak as a
-///   number next to it.
+/// - Level meter on an IEC 60268-18 style scale (`MeterScale`): momentary loudness (T75, LUFS, BS.1770-4) as the solid
+///   bar, sample peak (dBFS) as the lighter extension, a thin tick at the integrated loudness (LUFS-I), a peak-hold tick
+///   (held 1.5 s, then falling 20 dB/s), green → amber → red zones and dB marks; the held peak as a number next to it.
+///   LUFS share the dB scale (LUFS ≈ dB of the channel-summed mean square; see `OutputLoudness`).
+/// - LUFS-I integrates since the last reset (output silent ≥ 3 s then audio again, output / profile / bypass change,
+///   or a click on the LUFS-I readout or the compact meter); "—" until a 400 ms block passed the gates.
 /// - Safety limiter: the meter's last segment lights red while the limiter is catching peaks (its frame counter moved
 ///   within the last 1.5 s); the full variant also has a "LIMIT" badge and a Limiter stat.
 /// - Full variant only (Options window): DSP load, added latency, effects in the path, limiter state, bypass state,
-///   peak and RMS. The compact (popover) variant is the meter and readout only (user, T56/T60: limiter and DSP info
+///   peak and LUFS-I. The compact (popover) variant is the meter and readout only (user, T56/T60: limiter and DSP info
 ///   move to the menu-bar icon).
 /// - Optionally the live spectrum (`LiveSpectrumView`) above the meter.
 ///
@@ -27,11 +30,14 @@ public struct OutputMonitorView: View {
     @State private var tracker: OutputMeterTracker
     private let spectrumBallistics: SpectrumBallistics?
     @State private var visible = false
+    /// T75: restarts LUFS-I (the readout's click / accessibility action).
+    private var resetLoudness: @MainActor () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     public init(model: AppModel, compact: Bool, showsSpectrum: Bool = true) {
         self.init(source: LiveMonitorSource(model: model, showsTarget: true), compact: compact, showsSpectrum: showsSpectrum)
+        resetLoudness = { model.resetOutputLoudness() }
     }
 
     init(source: LiveMonitorSource, compact: Bool, showsSpectrum: Bool = true,
@@ -56,7 +62,7 @@ public struct OutputMonitorView: View {
                 let s = running ? source.status() : EngineStatus.stopped
                 let t = tracker.update(peakDBFS: s.outputPeakDBFS, limitedFrames: s.limitedFrames, running: s.isRunning, at: tl.date)
                 let reading = MeterReading(status: s, peakHoldDB: t.peakHoldDB, limiting: t.limiting,
-                                           limitedEarlier: t.limitedSinceStart)
+                                           limitedEarlier: t.limitedSinceStart, resetLoudness: resetLoudness)
                 VStack(alignment: .leading, spacing: compact ? 6 : 10) {
                     meterRow(reading)
                     // Popover (compact): meter only; limiter, DSP, latency and effects live in the menu-bar icon
@@ -86,6 +92,10 @@ public struct OutputMonitorView: View {
 
     // MARK: Meter
 
+    /// Compact (T73): the bar lines up with the plot well directly above it — under the menu's `ResponsePlotView`
+    /// (`showsSpectrum == false`) it starts after the plot's Y-label gutter, with the "OUT" caption in that gutter
+    /// (flush with the popover's left edge, like the tick labels); under the standalone spectrum (whose well has no
+    /// gutter) it starts on the left edge. The readout ends on the right edge, like the plot.
     private func meterRow(_ r: MeterReading) -> some View {
         let gutter = compact && !showsSpectrum ? ResponsePlotView.leadingGutter(compact: true) : 0
         return HStack(alignment: compact ? .center : .top, spacing: compact ? 8 : 10) {
@@ -99,10 +109,6 @@ public struct OutputMonitorView: View {
                 OutputLevelMeter(reading: r, compact: compact, highContrast: contrast == .increased)
                     .frame(height: compact ? 22 : 30)
             }
-    /// Compact (T73): the bar lines up with the plot well directly above it — under the menu's `ResponsePlotView`
-    /// (`showsSpectrum == false`) it starts after the plot's Y-label gutter, with the "OUT" caption in that gutter
-    /// (flush with the popover's left edge, like the tick labels); under the standalone spectrum (whose well has no
-    /// gutter) it starts on the left edge. The readout ends on the right edge, like the plot.
             readout(r)
             if !compact {
                 LimiterBadge(limiting: r.limiting, limitedEarlier: r.limitedEarlier, running: r.running, compact: compact)
@@ -134,7 +140,14 @@ public struct OutputMonitorView: View {
         } else {
             HStack(alignment: .top, spacing: 22) {
                 BigStat(label: "Peak", value: MeterReading.number(r.status.outputPeakDBFS), unit: "dBFS")
-                BigStat(label: "RMS", value: MeterReading.number(r.status.outputRMSDBFS), unit: "dBFS")
+                Button(action: r.resetLoudness) {
+                    BigStat(label: "LUFS-I", value: MeterReading.number(r.integratedDB), unit: "LUFS")
+                }
+                .buttonStyle(.plain)
+                .help(r.loudnessHelp)
+                .accessibilityLabel("Integrated loudness")
+                .accessibilityValue(r.integratedDB.map { MeterReading.number($0) + " LUFS" } ?? "Not measured yet")
+                .accessibilityAction(named: "Reset") { r.resetLoudness() }
                 BigStat(label: "Latency", value: r.latencyText ?? "—", unit: "")
                 BigStat(label: "DSP load", value: r.dspText, unit: "")
                 BigStat(label: "Effects", value: r.status.effectsActive ? "On" : "None", unit: "")
@@ -151,10 +164,26 @@ struct MeterReading {
     var peakHoldDB: Double?
     var limiting: Bool
     var limitedEarlier: Bool
+    /// T75: restarts LUFS-I.
+    var resetLoudness: @MainActor () -> Void = {}
 
     var running: Bool { status.isRunning }
     var peakDB: Double? { status.outputPeakDBFS }
-    var rmsDB: Double? { status.outputRMSDBFS }
+    /// T75: the bar's solid part — momentary loudness (400 ms, LUFS) on the dB scale.
+    var momentaryDB: Double? { status.outputLoudness?.momentaryLUFS }
+    /// T75: integrated loudness (LUFS-I) since the last reset; nil = "—".
+    var integratedDB: Double? { status.outputLoudness?.integratedLUFS }
+
+    /// Tooltip of the LUFS-I readout / compact meter.
+    var loudnessHelp: String {
+        let since = status.outputLoudness.map { l -> String in
+            let t = Int(l.integrationSeconds.rounded())
+            return t >= 60 ? " over the last \(t / 60) min \(t % 60) s" : t > 0 ? " over the last \(t) s" : ""
+        } ?? ""
+        let value = integratedDB.map { "Integrated loudness (LUFS-I) \(Self.number($0)) LUFS\(since)" }
+            ?? "Integrated loudness (LUFS-I): nothing measured yet"
+        return value + ". It restarts after 3 s of silence, on a new output, profile or bypass. Click to reset."
+    }
 
     enum Zone { case normal, loud, hot, clip }
     func zone(_ db: Double?) -> Zone {
@@ -176,7 +205,8 @@ struct MeterReading {
     var latencyText: String? { status.addedLatencyMilliseconds.map { String(format: "%.1f ms", $0) } }
 }
 
-/// Horizontal level meter (Canvas): track, RMS bar, peak extension, peak-hold tick, zone colours and dB marks.
+/// Horizontal level meter (Canvas): track, momentary-loudness bar (T75), peak extension, LUFS-I tick, peak-hold tick,
+/// zone colours and dB marks.
 struct OutputLevelMeter: View {
     var reading: MeterReading
     var compact: Bool
@@ -206,7 +236,7 @@ struct OutputLevelMeter: View {
             let shading = GraphicsContext.Shading.linearGradient(Self.zoneGradient(), startPoint: CGPoint(x: bar.minX, y: 0),
                                                                  endPoint: CGPoint(x: bar.maxX, y: 0))
             let pf = MeterScale.fraction(reading.running ? reading.peakDB : nil)
-            let rf = MeterScale.fraction(reading.running ? reading.rmsDB : nil)
+            let rf = MeterScale.fraction(reading.running ? reading.momentaryDB : nil)
             if pf > 0 {
                 var faint = inner
                 faint.opacity = highContrast ? 0.6 : 0.45
@@ -227,6 +257,12 @@ struct OutputLevelMeter: View {
             if reading.running && reading.limiting {
                 let lamp = CGRect(x: bar.maxX - barH * 1.4, y: bar.minY, width: barH * 1.4, height: bar.height)
                 inner.fill(Path(lamp), with: .color(Self.color(for: .clip)))
+            }
+            // T75: integrated loudness (LUFS-I) as a thin tick inside the bar.
+            if reading.running, let li = reading.integratedDB, MeterScale.fraction(li) > 0 {
+                let ix = max(bar.minX + 1, min(bar.maxX - 1, bar.minX + bar.width * MeterScale.fraction(li)))
+                ctx.fill(Path(CGRect(x: ix - 0.75, y: bar.minY, width: 1.5, height: bar.height)),
+                         with: .color(.primary.opacity(highContrast ? 1 : 0.8)))
             }
             // Peak-hold tick.
             if reading.running, let h = reading.peakHoldDB, MeterScale.fraction(h) > 0 {
@@ -250,9 +286,14 @@ struct OutputLevelMeter: View {
         .accessibilityElement()
         .accessibilityLabel("Output level")
         .accessibilityValue(reading.running
-            ? "Peak \(MeterReading.number(reading.peakDB)) dBFS, RMS \(MeterReading.number(reading.rmsDB)) dBFS"
+            ? "Peak \(MeterReading.number(reading.peakDB)) dBFS, momentary loudness \(MeterReading.number(reading.momentaryDB)) LUFS, "
+                + "integrated \(reading.integratedDB.map { MeterReading.number($0) + " LUFS" } ?? "not measured yet")"
                 + (reading.limiting ? ", safety limiter catching peaks" : "")
             : "Not running")
+        // T75: the compact (popover) variant has no LUFS-I readout; the meter carries it as a tooltip and resets it.
+        .help(compact && reading.running ? reading.loudnessHelp : "")
+        .accessibilityAction(named: "Reset integrated loudness") { reading.resetLoudness() }
+        .onTapGesture { if compact && reading.running { reading.resetLoudness() } }
     }
 
     static func color(for zone: MeterReading.Zone) -> Color {

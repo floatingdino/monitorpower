@@ -371,6 +371,9 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var lastRebuildReason: String?
         /// Output meter (nil while not running).
         public var outputLevel: OutputLevel?
+        /// T75: loudness of the corrected output (BS.1770-4 / R 128; see `Loudness.swift` for the integration window);
+        /// nil while not running.
+        public var outputLoudness: OutputLoudness?
         /// Pre-/post-EQ inserts currently in the signal path.
         public var hasPreInsert: Bool
         public var hasPostInsert: Bool
@@ -426,6 +429,8 @@ public final class CorrectionEngine: @unchecked Sendable {
     public let renderer: EQRenderer
     /// T56: analyses the output spectrum ring of the running stream for `outputSpectrum(bandsPerOctave:)`.
     private let spectrumAnalyzer = SpectrumAnalyzer()
+    /// T75: integrates the running stream's loudness sub-blocks (drained on every `status` read).
+    private let loudnessMeter = LoudnessMeter()
 
     private let queue = DispatchQueue(label: "MPEngine.CorrectionEngine")
     private let notifyQueue = DispatchQueue(label: "MPEngine.CorrectionEngine.notify")
@@ -670,7 +675,21 @@ public final class CorrectionEngine: @unchecked Sendable {
         s.bypassMode = renderer.bypassMode
         s.bypassGainDB = renderer.bypassGainDB(channel: 0)
         s.activeProfileID = renderer.activeProfileID
+        if let r = statusLock.withLock({ liveRender }) {
+            // T75: drained here (UI polls and every watchdog tick); a new output, profile or bypass state restarts
+            // the integration.
+            s.outputLoudness = loudnessMeter.update(
+                from: r.loudness,
+                key: LoudnessMeter.ProgrammeKey(outputUID: s.output?.uid, profileID: s.activeProfileID, bypassed: s.bypassed))
+        }
         return s
+    }
+
+    /// T75: restarts the integrated loudness (LUFS-I) of the output (the monitor's "Reset"). Momentary and short-term
+    /// keep running.
+    public func resetOutputLoudness() {
+        loudnessMeter.reset()
+        publish()
     }
 
     /// Register a status callback (runs on a private serial queue). Returns a token for ``removeStatusHandler(_:)``.
@@ -1221,6 +1240,9 @@ final class RenderState: @unchecked Sendable {
     /// T56: mono sum of the main output after the post insert, for the live spectrum (written only while polled).
     let spectrum = SpectrumRing()
     private let spectrumRT: SpectrumRingRT
+    /// T75: K-weighting and 100 ms loudness sub-blocks of the main output (always on; see `Loudness.swift`).
+    let loudness: LoudnessRing
+    private let loudnessRT: LoudnessRingRT
     let stats: UnsafeMutablePointer<Stats>
     let rate: UnsafeMutablePointer<Double>
     let mailbox: InsertMailbox
@@ -1411,6 +1433,8 @@ final class RenderState: @unchecked Sendable {
         meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
         meterFastMS = .allocate(capacity: max(1, outCount)); meterFastMS.initialize(repeating: 0, count: max(1, outCount))
         spectrumRT = spectrum.rt
+        loudness = LoudnessRing(channels: max(1, outCount), sampleRate: sampleRate)
+        loudnessRT = loudness.rt
         stats = .allocate(capacity: 1)
         stats.initialize(to: Stats())
         rate = .allocate(capacity: 1)
@@ -1443,7 +1467,8 @@ final class RenderState: @unchecked Sendable {
         passOutPtr.deallocate(); passValid.deallocate()
     }
 
-    func setSampleRate(_ r: Double) { rate.pointee = r }
+    /// Call with the stream stopped (the loudness filter state is cleared).
+    func setSampleRate(_ r: Double) { rate.pointee = r; loudness.setSampleRate(r) }
 
     @inline(__always)
     static func channel(_ abl: UnsafeMutableAudioBufferListPointer, _ index: Int) -> EQChannelPointer? {
@@ -1557,6 +1582,7 @@ final class RenderState: @unchecked Sendable {
                     postFn(postCtx, UnsafeRawPointer(outSlice), nOut, n)
                 }
                 meter(nOut, frames: n)
+                loudnessRT.process(outSlice, count: nOut, frames: n)
                 if spectrumWanted { spectrumRT.write(outSlice, count: nOut, frames: n) }
                 done += n
             }
@@ -1827,6 +1853,15 @@ extension CorrectionEngine {
     @_spi(Testing)
     public static func adoptedIOCycleInsertGeneration(_ keepAlive: AnyObject) -> Int {
         (keepAlive as? RenderState)?.mailbox.adoptedGeneration.pointee ?? 0
+    }
+
+    /// T75: loudness of a ``makeIOCycleBody`` body's output, integrated by `meter` (drains the body's ring; pass the
+    /// same meter every time).
+    @_spi(Testing)
+    public static func ioCycleLoudness(_ keepAlive: AnyObject, meter: LoudnessMeter,
+                                       key: LoudnessMeter.ProgrammeKey? = nil) -> OutputLoudness? {
+        guard let rs = keepAlive as? RenderState else { return nil }
+        return meter.update(from: rs.loudness, key: key)
     }
 
     /// Counters, latency and meter of a ``makeIOCycleBody(renderer:outputChannels:sampleRate:tapFirstChannel:tapChannelCount:pre:post:)`` body.

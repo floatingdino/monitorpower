@@ -8,3 +8,8 @@ extension AppModel {
         environment.engine.outputSpectrum(bandsPerOctave: bandsPerOctave)
     }
 }
+
+extension AppModel {
+    /// T75: restart the output's integrated loudness (LUFS-I) now (see `EngineControlling.resetOutputLoudness()`).
+    public func resetOutputLoudness() { environment.engine.resetOutputLoudness() }
+}

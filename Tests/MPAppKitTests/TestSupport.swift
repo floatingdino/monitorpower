@@ -34,6 +34,9 @@ final class FakeEngine: EngineControlling, @unchecked Sendable {
     /// Effects handed to the engine, in order.
     private(set) var installedEffects: [OutputEffects?] = []
     func installEffects(_ effects: OutputEffects?) { lock.withLock { installedEffects.append(effects) } }
+    /// T75: `resetOutputLoudness()` calls.
+    private(set) var loudnessResets = 0
+    func resetOutputLoudness() { lock.withLock { loudnessResets += 1 } }
 
     init(output: OutputIdentity?) { self.output = output }
 

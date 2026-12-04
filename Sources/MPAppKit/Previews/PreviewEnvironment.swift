@@ -22,6 +22,8 @@ final class PreviewEngine: EngineControlling, @unchecked Sendable {
             _status = EngineStatus(phase: .running, output: output, sampleRate: 48_000, cycles: 120_000, callbackLoad: 0.004,
                                    limitedFrames: 0, bufferFrames: 256, addedLatencyFrames: 512 + 96, restarts: 1,
                                    outputPeakDBFS: -14.2, outputRMSDBFS: -23.5, effectsActive: true, effectsLatencyFrames: 96)
+            _status.outputLoudness = OutputLoudness(momentaryLUFS: -19.8, shortTermLUFS: -20.6, integratedLUFS: -21.4,
+                                                    integrationSeconds: 154)
         }
     }
     func stop() { lock.withLock { _status = .stopped } }
@@ -32,6 +34,8 @@ final class PreviewEngine: EngineControlling, @unchecked Sendable {
     func attach(resolver: ProfileResolver) {}
     func audition(_ eq: StereoEQ?, profileID: UUID?) throws {}
     func endAudition() {}
+    /// T75: the integration restarts (no value until a block was measured).
+    func resetOutputLoudness() { lock.withLock { _status.outputLoudness?.integratedLUFS = nil; _status.outputLoudness?.integrationSeconds = 0 } }
     var status: EngineStatus { lock.withLock { _status } }
     func statusUpdates() -> AsyncStream<EngineStatus> { let s = status; return AsyncStream { $0.yield(s) } }
     /// T56: a synthetic music-like spectrum while "running".

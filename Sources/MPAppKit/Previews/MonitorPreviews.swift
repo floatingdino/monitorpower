@@ -16,6 +16,9 @@ enum MonitorPreviews {
                              bufferFrames: 256, addedLatencyFrames: 512 + 96, outputPeakDBFS: peak, outputRMSDBFS: rms,
                              effectsActive: true, effectsLatencyFrames: 96)
         s.levelMatchedBypass = true
+        // T75: loudness of stereo music at this RMS (channel sum ≈ +3 dB); LUFS-I a little under the momentary value.
+        s.outputLoudness = OutputLoudness(momentaryLUFS: rms + 3.4, shortTermLUFS: rms + 2.9, integratedLUFS: rms + 1.6,
+                                          integrationSeconds: 154)
         return s
     }
 

@@ -76,7 +76,8 @@ plus a short state when not simply correcting (T73, `MenuBarView.headerSubtitle`
 picker for this output (assigns; scoped to the data source when the device has one, e.g. built-in "Headphones" vs
 "Internal Speakers"; a warning line only when the profile has a problem, no "assigned to…" caption) · while bypassed
 with loudness matching, a caption saying how many dB quieter bypass plays · compact plot (measured / target /
-predicted, or the EQ curve, live spectrum behind) · output level meter (peak + RMS after correction and effects; the
+predicted, or the EQ curve, live spectrum behind) · output level meter (momentary loudness bar, sample-peak extension,
+LUFS-I tick (T75) after correction and effects; LUFS-I and its reset on the meter's tooltip / click; the
 limiter, DSP load, latency and effects are on the menu-bar icon, T60) · coverage line (T42/T50) and, on the global
 fallback tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** switch, right-aligned
 (with the headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · **Options…** · **Quit
@@ -224,7 +225,8 @@ licence notice (kept either way), import as profile, assign to an output/data so
 
 **Options** window (`WindowID.more`, titled "MonitorPower Options"; "More" before T52): Profiles (top bar: current
 output's profile + Edit, New calibration… / Headphone library… / Setup assistant…; under it the full output monitor
-(T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak, RMS, latency, DSP load, effects, limiter;
+(T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak, LUFS-I (T75: click or
+the accessibility action "Reset" restarts it; tooltip shows how long it has integrated), latency, DSP load, effects, limiter;
 the live spectrum is drawn behind the editor's plot when the profile shown is the one playing); list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
 .mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
@@ -622,12 +624,6 @@ the corrected output" on the global fallback.
 - **Unverified:** VoiceOver and Audio Graph have not been run against the live app; only the descriptor and summary
   values are tested. Contrast is checked numerically against fixed background colours, not on screen.
 
-## Target curve editor (T48)
-
-**Edit target…** / **New custom target…** next to the Target picker in Options → Profiles, the row menu (⋯ Edit /
-Duplicate / Rename / Export CSV) and **New custom target…** in Options → Targets, and **Edit…** next to the wizard's target
-picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
-
 ## Frequency axis and hover crosshair (T74)
 
 - **Axis.** `FrequencyAxis` (pure, `Models/FrequencyAxis.swift`) is the one log-frequency axis of every frequency plot
@@ -656,6 +652,12 @@ picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
 - **Unverified:** hover in the real menu-bar popover (MenuBarExtra window) and in Options windows has not been tried
   live; previews only show the injected pointer.
 
+## Target curve editor (T48)
+
+**Edit target…** / **New custom target…** next to the Target picker in Options → Profiles, the row menu (⋯ Edit /
+Duplicate / Rename / Export CSV) and **New custom target…** in Options → Targets, and **Edit…** next to the wizard's target
+picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
+
 - Model (`MPCurves.EditableTarget`): nodes (Hz, dB) joined by a monotone cubic (Fritsch–Carlson / PCHIP) in
   log2-frequency — through every node, continuous slope, never above/below the two nodes it joins (no overshoot), held
   flat outside the end nodes. Valid: 20 Hz–20 kHz, ±20 dB, ≥ 2 nodes, strictly ascending (≥ 1/96 octave apart).
@@ -681,11 +683,21 @@ picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
   `FrequencyAxis` marks and the hover crosshair). Previews: `target-editor-profile`, `target-editor-profile-dark`,
   `target-editor-flat-dark`.
 
+## Output monitor loudness (T75)
+
+`OutputMonitorView`'s bar shows momentary loudness (`EngineStatus.outputLoudness.momentaryLUFS`, 400 ms) as the solid
+part, the sample peak (dBFS) as the lighter extension and a thin tick at LUFS-I, all on the same −60…0 `MeterScale`
+(LUFS ≈ dB of the channel-summed mean square: a stereo 1 kHz sine of peak A dBFS reads A LUFS). The full monitor's
+"RMS" stat became "LUFS-I" (a plain button: click to reset → `AppModel.resetOutputLoudness()` →
+`EngineControlling.resetOutputLoudness()`; protocol default no-op, `FakeEngine` counts calls). "—" until the engine has
+a gated block. The engine's reset rules (silence ≥ 3 s then audio, output / profile / bypass change) are in
+`docs/engine.md`. `outputRMSDBFS` / `outputFastRMSDBFS` stay in the status. Tests: `T75LoudnessMonitorTests`.
+
 ## Menu-bar icon (T60, T72)
 
 `MenuBarIconView` (the `MenuBarExtra` label) shows one `Image(nsImage:)` for every state: a 22 × 16 pt template image
-with pre-rendered @1x and @2x bitmaps, cached per quantised `MenuBarMeterFace` (needle in 1.5° steps, peak tick in 3°
-steps, lamp; adjacent needle steps differ in pixels, so an equal face is an identical image). `MenuBarMeterDriver`
+with pre-rendered @1x and @2x bitmaps, cached per quantised `MenuBarMeterFace` (needle in 1.5° steps, LUFS-I tick in
+3° steps, lamp; adjacent needle steps differ in pixels, so an equal face is an identical image). `MenuBarMeterDriver`
 owns the face. While the kind is `.metering` a main-run-loop timer (`.common` modes) reads `AppModel.liveEngineStatus()`
 at 30 fps while anything on the face moves and at 10 Hz while the face is at rest (no faces published, so no label
 re-renders at rest); every other kind has no timer. The needle is driven by the engine's fast output RMS
@@ -694,8 +706,9 @@ re-renders at rest); every other kind has no timer. The needle is driven by the 
 tick: instant attack, 1 s hold, 20 dB/s fall, always drawn while above the left stop (it sits outside the arc, so it
 never covers the needle). Lamp: peak ≥ −1 dBFS or the limiter counter rising, held 1 s. A `.starting` /
 `.waitingForDevice` phase while metering (an engine rebuild) keeps the meter up with the needle falling for up to 3 s
-before showing the waiting dial. Tests: `T60MenuBarIconTests`, `T72MenuBarMeterTests` (every face has ink at both
-scales and the same size; state transitions; wake from rest; no redraws at rest).
+before showing the waiting dial. Tests: `T60MenuBarIconTests`, `T72MenuBarMeterTests` (scale, needle rise within one
+frame and 20 dB/s fall without jumps, LUFS-I tick, every face has ink at both scales and the same size; state
+transitions; wake from rest; no redraws at rest, one per LUFS-I step).
 
 ## Offscreen previews
 

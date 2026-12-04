@@ -3,17 +3,20 @@ import MPEngine
 import XCTest
 @testable import MPAppKit
 
-/// T75: loudness (LUFS) in the app's engine status and the output monitor.
+/// T75: loudness (LUFS) in the app's engine status and the output monitor (T76 adds the true peak).
 final class T75LoudnessMonitorTests: XCTestCase {
     func testEngineStatusCarriesLoudness() {
         var s = CorrectionEngine.Status(phase: .running, sampleRate: 48_000,
                                         outputLevel: .init(peakDBFS: [-6, -7], rmsDBFS: [-20, -21]))
         var e = EngineStatus(s)
         XCTAssertNil(e.outputLoudness)
+        XCTAssertNil(e.outputTruePeakDBTP, "not measured: the needle falls back to the sample peak")
         s.outputLoudness = OutputLoudness(momentaryLUFS: -17, shortTermLUFS: -18, integratedLUFS: -19, integrationSeconds: 42)
+        s.outputLevel?.truePeakDBTP = [-5.2, -6.4]
         e = EngineStatus(s)
         XCTAssertEqual(e.outputLoudness?.integratedLUFS, -19)
         XCTAssertEqual(e.outputLoudness?.momentaryLUFS, -17)
+        XCTAssertEqual(e.outputTruePeakDBTP, -5.2)
         XCTAssertEqual(e.outputRMSDBFS, -20, "RMS kept for other consumers")
     }
 

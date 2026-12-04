@@ -225,7 +225,7 @@ licence notice (kept either way), import as profile, assign to an output/data so
 
 **Options** window (`WindowID.more`, titled "MonitorPower Options"; "More" before T52): Profiles (top bar: current
 output's profile + Edit, New calibration… / Headphone library… / Setup assistant…; under it the full output monitor
-(T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak, LUFS-I (T75: click or
+(T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak (dBTP, T76), LUFS-I (T75: click or
 the accessibility action "Reset" restarts it; tooltip shows how long it has integrated), latency, DSP load, effects, limiter;
 the live spectrum is drawn behind the editor's plot when the profile shown is the one playing); list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
@@ -693,18 +693,22 @@ part, the sample peak (dBFS) as the lighter extension and a thin tick at LUFS-I,
 a gated block. The engine's reset rules (silence ≥ 3 s then audio, output / profile / bypass change) are in
 `docs/engine.md`. `outputRMSDBFS` / `outputFastRMSDBFS` stay in the status. Tests: `T75LoudnessMonitorTests`.
 
-## Menu-bar icon (T60, T72)
+## Menu-bar icon (T60, T72, T76)
 
 `MenuBarIconView` (the `MenuBarExtra` label) shows one `Image(nsImage:)` for every state: a 22 × 16 pt template image
 with pre-rendered @1x and @2x bitmaps, cached per quantised `MenuBarMeterFace` (needle in 1.5° steps, LUFS-I tick in
 3° steps, lamp; adjacent needle steps differ in pixels, so an equal face is an identical image). `MenuBarMeterDriver`
 owns the face. While the kind is `.metering` a main-run-loop timer (`.common` modes) reads `AppModel.liveEngineStatus()`
-at 30 fps while anything on the face moves and at 10 Hz while the face is at rest (no faces published, so no label
-re-renders at rest); every other kind has no timer. The needle is driven by the engine's fast output RMS
-(`EngineStatus.outputFastRMSDBFS`, ≈ 50 ms; `CorrectionEngine.OutputLevel.fastRMSDBFS`) through VU ballistics
-(99 % in ≈ 300 ms); the 300 ms RMS the output monitor shows would have smoothed it twice (over 1 s to settle). Peak
-tick: instant attack, 1 s hold, 20 dB/s fall, always drawn while above the left stop (it sits outside the arc, so it
-never covers the needle). Lamp: peak ≥ −1 dBFS or the limiter counter rising, held 1 s. A `.starting` /
+at 30 fps while the needle moves and at 10 Hz while it rests (a face is published only when it changes, so at rest
+the label re-renders only when the LUFS-I tick moves a step); every other kind has no timer. T76 (user): the dial is a
+dB scale (`DialScale`: −40 at the left stop, −20 at 30 %, −10 at 60 %, −3 at 85 %, 0 at the right stop; heavy segment
+from −1 dBTP; ticks −30/−20/−10/−3). The **needle** reads the corrected output's true peak
+(`EngineStatus.outputTruePeakDBTP`, BS.1770-4 Annex 2; the sample peak from engines without it) with peak-programme
+ballistics (`PeakNeedle`: rises at once — the engine value is already the maximum of each ≤ 10.7 ms buffer, polled at
+30 fps — falls 20 dB/s, no hold); this replaced the VU needle on RMS (0 VU = −10 dBFS). The **tick** just outside the
+arc marks LUFS-I (`outputLoudness.integratedLUFS`, T75) on the same numbers (−14 LUFS at the −14 dB angle); hidden only
+while there is no integrated value, kept through the restart grace. Lamp: true peak ≥ −1 dBTP or the limiter counter
+rising, held 1 s. A `.starting` /
 `.waitingForDevice` phase while metering (an engine rebuild) keeps the meter up with the needle falling for up to 3 s
 before showing the waiting dial. Tests: `T60MenuBarIconTests`, `T72MenuBarMeterTests` (scale, needle rise within one
 frame and 20 dB/s fall without jumps, LUFS-I tick, every face has ink at both scales and the same size; state

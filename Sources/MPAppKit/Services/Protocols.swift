@@ -148,6 +148,9 @@ public struct EngineStatus: Equatable, Sendable {
     public var outputRMSDBFS: Double?
     /// RMS over ~50 ms (T72, for the menu-bar VU needle, which applies its own ballistics); nil = use `outputRMSDBFS`.
     public var outputFastRMSDBFS: Double?
+    /// T76: true peak (BS.1770-4 Annex 2, loudest channel, 300 ms decay), dBTP; nil = not measured (use
+    /// `outputPeakDBFS`). Drives the menu-bar needle.
+    public var outputTruePeakDBTP: Double?
     /// T75: loudness of the corrected output (momentary / short-term / integrated LUFS, BS.1770-4); nil when not
     /// running or not measured. LUFS-I integrates since the last reset (silence ≥ 3 s then audio, output / profile /
     /// bypass change, or `EngineControlling.resetOutputLoudness()`).

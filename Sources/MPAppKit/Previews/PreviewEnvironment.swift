@@ -24,6 +24,7 @@ final class PreviewEngine: EngineControlling, @unchecked Sendable {
                                    outputPeakDBFS: -14.2, outputRMSDBFS: -23.5, effectsActive: true, effectsLatencyFrames: 96)
             _status.outputLoudness = OutputLoudness(momentaryLUFS: -19.8, shortTermLUFS: -20.6, integratedLUFS: -21.4,
                                                     integrationSeconds: 154)
+            _status.outputTruePeakDBTP = -13.8   // T76
         }
     }
     func stop() { lock.withLock { _status = .stopped } }

@@ -19,6 +19,7 @@ enum MonitorPreviews {
         // T75: loudness of stereo music at this RMS (channel sum ≈ +3 dB); LUFS-I a little under the momentary value.
         s.outputLoudness = OutputLoudness(momentaryLUFS: rms + 3.4, shortTermLUFS: rms + 2.9, integratedLUFS: rms + 1.6,
                                           integrationSeconds: 154)
+        s.outputTruePeakDBTP = peak + 0.4   // T76: inter-sample peaks a little over the sample peak
         return s
     }
 

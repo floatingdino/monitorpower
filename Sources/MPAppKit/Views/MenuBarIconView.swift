@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The menu-bar icon (T60): a small analog VU meter while the correction runs (needle = output RMS with VU
-/// ballistics, peak-hold tick, peak lamp), static icons otherwise. Use as the `MenuBarExtra` label.
+/// The menu-bar icon (T60, T76): a small analog meter while the correction runs (needle = true peak of the corrected
+/// output in dBTP with peak-meter ballistics, tick outside the arc = integrated loudness LUFS-I, peak lamp), static
+/// icons otherwise. Use as the `MenuBarExtra` label.
 ///
 /// Mechanism: the label is an `Image(nsImage:)` of a cached template image per quantised `MenuBarMeterFace`; the face
 /// lives in an `@Observable` driver updated by a main-run-loop `Timer` (`.common` modes, so it keeps running while a
@@ -38,16 +39,15 @@ public struct MenuBarIconView: View {
         driver.run(k) { [model] in
             let s = model.liveEngineStatus()
             guard s.isRunning else { return nil }
-            // T72: the fast (≈ 50 ms) RMS; the needle's VU ballistics do the integrating. The 300 ms RMS under it
-            // made the needle take over 1 s instead of 300 ms to settle.
-            return MenuBarMeterDriver.Reading(rmsDBFS: s.outputFastRMSDBFS ?? s.outputRMSDBFS,
-                                              peakDBFS: s.outputPeakDBFS, limitedFrames: s.limitedFrames)
+            // T76: true peak (sample peak from engines without it) and LUFS-I.
+            return MenuBarMeterDriver.Reading(truePeakDB: s.outputTruePeakDBTP ?? s.outputPeakDBFS,
+                                              integratedLUFS: s.outputLoudness?.integratedLUFS, limitedFrames: s.limitedFrames)
         }
     }
 }
 
-/// Owns the displayed face for every state. While the kind is `.metering` it runs the meter: 30 fps while the face
-/// moves, a 10 Hz level probe (no redraws) while it rests, no timer at all in every other state.
+/// Owns the displayed face for every state. While the kind is `.metering` it runs the meter: 30 fps while the needle
+/// moves, a 10 Hz level probe while it rests (no redraws unless the LUFS-I tick steps), no timer in every other state.
 ///
 /// A restart of the running engine (device or format change: phase `.starting` / `.waitingForDevice` for a moment)
 /// keeps the meter on screen with the needle falling, for up to `restartGraceSeconds`, instead of swapping to the
@@ -55,8 +55,10 @@ public struct MenuBarIconView: View {
 @MainActor @Observable
 final class MenuBarMeterDriver {
     struct Reading: Equatable, Sendable {
-        var rmsDBFS: Double?
-        var peakDBFS: Double?
+        /// Needle: true peak, dBTP (or sample peak, dBFS).
+        var truePeakDB: Double?
+        /// Tick: LUFS-I (nil = none yet).
+        var integratedLUFS: Double?
         var limitedFrames: Int?
     }
 
@@ -111,10 +113,11 @@ final class MenuBarMeterDriver {
         ticks += 1
         let dt = lastTick == 0 ? 1 / MenuBarMeterModel.framesPerSecond : now - lastTick
         lastTick = now
-        let r = pending == nil ? (read?() ?? Reading()) : Reading()
-        meter.advance(rmsDBFS: r.rmsDBFS, peakDBFS: r.peakDBFS, limitedFrames: r.limitedFrames, dt: dt)
+        // During the restart grace the needle falls and the LUFS-I tick stays where it was.
+        let r = pending == nil ? (read?() ?? Reading()) : Reading(integratedLUFS: meter.integratedLUFS)
+        meter.advance(truePeakDB: r.truePeakDB, integratedLUFS: r.integratedLUFS, limitedFrames: r.limitedFrames, dt: dt)
         set(meter.face)
-        let resting = meter.isAtRest(rmsDBFS: r.rmsDBFS)
+        let resting = meter.isAtRest(truePeakDB: r.truePeakDB)
         let fast = 1 / MenuBarMeterModel.framesPerSecond, slow = 1 / MenuBarMeterModel.restProbePerSecond
         if resting, timerInterval != slow { schedule(slow) } else if !resting, timerInterval != fast { schedule(fast) }
     }
@@ -212,7 +215,7 @@ enum MenuBarMeterRenderer {
         let R = radius
         let dialAlpha: CGFloat = (face.kind == .bypassed || face.kind == .safeMode) ? 0.4 : 1
         let dial = NSColor.black.withAlphaComponent(dialAlpha).cgColor, ink = NSColor.black.cgColor
-        let half = VUScale.halfSweepDegrees
+        let half = DialScale.halfSweepDegrees
 
         func arc(_ from: Double, _ to: Double, radius: CGFloat, width: CGFloat) {
             ctx.setLineWidth(width)
@@ -222,24 +225,24 @@ enum MenuBarMeterRenderer {
             ctx.strokePath()
         }
 
-        // Dial: scale arc, heavy "red zone" from 0 VU to the right stop, ticks at −10, −5, 0 and +3 VU.
+        // Dial: scale arc, heavy segment from −1 dBTP to the right stop (0 dBTP), ticks at −30, −20, −10 and −3 dB.
         ctx.setStrokeColor(dial)
         ctx.setFillColor(dial)
         ctx.setLineCap(.round)
         arc(-half, half, radius: R, width: 1)
         ctx.setLineCap(.butt)
-        arc(VUScale.angle(position: VUScale.redZoneStart), half, radius: R - 0.75, width: 2.5)
+        arc(DialScale.angle(position: DialScale.redZoneStart), half, radius: R - 0.75, width: 2.5)
         ctx.setLineCap(.round)
         ctx.setLineWidth(1)
-        for vu in VUScale.tickVUs {
-            let a = VUScale.angle(position: VUScale.position(vu: vu))
+        for db in DialScale.tickDBs {
+            let a = DialScale.angle(position: DialScale.position(db: db))
             ctx.move(to: point(a, R - 2.25))
             ctx.addLine(to: point(a, R))
         }
         ctx.strokePath()
 
-        // Peak-hold tick just outside the arc.
-        if let a = face.peakAngle {
+        // LUFS-I tick just outside the arc (T76).
+        if let a = face.loudnessAngle {
             ctx.setStrokeColor(ink)
             ctx.setLineWidth(1.5)
             ctx.move(to: point(a, R + 1.1))

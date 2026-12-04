@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The menu-bar icon's faces (T60), enlarged with visible pixels: the @2x bitmap ×4 or the @1x bitmap ×8 (both 8× the
+/// The menu-bar icon's faces (T60; T76: needle = true peak dBTP, tick = LUFS-I), enlarged with visible pixels: the @2x bitmap ×4 or the @1x bitmap ×8 (both 8× the
 /// point size), plus actual size on a plain and a highlighted menu-bar strip. One sheet per scale and appearance.
 @MainActor
 enum MenuBarIconPreviews {
@@ -11,12 +11,12 @@ enum MenuBarIconPreviews {
     }
 
     /// The live meter after `seconds` of a steady signal (real ballistics, so the faces are ones the icon shows).
-    static func metering(rms: Double?, peak: Double?, limited: Bool = false, seconds: Double = 2) -> MenuBarMeterFace {
+    static func metering(truePeak: Double?, lufsI: Double?, limited: Bool = false, seconds: Double = 2) -> MenuBarMeterFace {
         var m = MenuBarMeterModel()
         let dt = 1 / MenuBarMeterModel.framesPerSecond
         var t = 0.0, frames = 0
         while t < seconds {
-            m.advance(rmsDBFS: rms, peakDBFS: peak, limitedFrames: limited ? frames : 0, dt: dt)
+            m.advance(truePeakDB: truePeak, integratedLUFS: lufsI, limitedFrames: limited ? frames : 0, dt: dt)
             t += dt; frames += 100
         }
         return m.face
@@ -24,12 +24,12 @@ enum MenuBarIconPreviews {
 
     static var samples: [Sample] {
         [
-            .init(id: "rest (silent)", face: metering(rms: nil, peak: nil)),
-            .init(id: "−24 dBFS RMS", face: metering(rms: -24, peak: -12)),
-            .init(id: "−14 dBFS, compressed (peak −6)", face: metering(rms: -14, peak: -6)),
-            .init(id: "−14 dBFS (≈ −4 VU)", face: metering(rms: -14, peak: -4)),
-            .init(id: "−8 dBFS (≈ +2 VU)", face: metering(rms: -8, peak: -2.5)),
-            .init(id: "pinned, limiter", face: metering(rms: -3, peak: 0, limited: true)),
+            .init(id: "rest (silent, no LUFS-I yet)", face: metering(truePeak: nil, lufsI: nil)),
+            .init(id: "rest, LUFS-I −18 (paused)", face: metering(truePeak: nil, lufsI: -18)),
+            .init(id: "quiet: −20 dBTP, −30 LUFS-I", face: metering(truePeak: -20, lufsI: -30)),
+            .init(id: "streaming: −6 dBTP, −14 LUFS-I", face: metering(truePeak: -6, lufsI: -14)),
+            .init(id: "loud: −1.5 dBTP, −9 LUFS-I", face: metering(truePeak: -1.5, lufsI: -9)),
+            .init(id: "over: +0.4 dBTP, limiter", face: metering(truePeak: 0.4, lufsI: -7, limited: true)),
             .init(id: "Reduce Motion", face: .still(.meteringStill)),
             .init(id: "bypassed", face: .still(.bypassed)),
             .init(id: "starting / waiting", face: .still(.waiting)),
@@ -52,7 +52,7 @@ enum MenuBarIconPreviews {
         var body: some View {
             let cols = Array(repeating: GridItem(.fixed(196), spacing: 12), count: 6)
             VStack(alignment: .leading, spacing: 10) {
-                Text("Menu-bar VU icon · @\(scale)x pixels shown ×\(8 / scale) (8× point size)")
+                Text("Menu-bar meter icon (needle dBTP, tick LUFS-I) · @\(scale)x pixels shown ×\(8 / scale) (8× point size)")
                     .font(.headline)
                 LazyVGrid(columns: cols, alignment: .leading, spacing: 14) {
                     ForEach(MenuBarIconPreviews.samples) { s in

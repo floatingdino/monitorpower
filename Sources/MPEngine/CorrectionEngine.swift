@@ -329,6 +329,11 @@ public final class CorrectionEngine: @unchecked Sendable {
         /// RMS averaged over ~50 ms (T72): for displays that apply their own ballistics (the menu-bar VU needle), so
         /// they are not smoothed twice. Empty when not measured.
         public var fastRMSDBFS: [Double]
+        /// T76: true peak (ITU-R BS.1770-4 Annex 2, 4× oversampled below 88.2 kHz) per channel, dBTP, with the same
+        /// 300 ms decay as `peakDBFS`. Empty when not measured.
+        public var truePeakDBTP: [Double] = []
+        /// Loudest channel's true peak (nil when not measured).
+        public var maxTruePeakDBTP: Double? { truePeakDBTP.max() }
         /// Loudest channel's peak.
         public var maxPeakDBFS: Double { peakDBFS.max() ?? Self.floorDB }
         /// Loudest channel's RMS.
@@ -1237,6 +1242,11 @@ final class RenderState: @unchecked Sendable {
     let meterPeak: UnsafeMutablePointer<Float>
     let meterMS: UnsafeMutablePointer<Float>
     let meterFastMS: UnsafeMutablePointer<Float>
+    /// T76: true-peak meter (held, 300 ms decay) and the per-slice scratch it is computed into.
+    let meterTruePeak: UnsafeMutablePointer<Float>
+    private let truePeakSlice: UnsafeMutablePointer<Float>
+    private let truePeak: TruePeakState
+    private let truePeakRT: TruePeakRT
     /// T56: mono sum of the main output after the post insert, for the live spectrum (written only while polled).
     let spectrum = SpectrumRing()
     private let spectrumRT: SpectrumRingRT
@@ -1432,6 +1442,10 @@ final class RenderState: @unchecked Sendable {
         meterPeak = .allocate(capacity: max(1, outCount)); meterPeak.initialize(repeating: 0, count: max(1, outCount))
         meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
         meterFastMS = .allocate(capacity: max(1, outCount)); meterFastMS.initialize(repeating: 0, count: max(1, outCount))
+        meterTruePeak = .allocate(capacity: max(1, outCount)); meterTruePeak.initialize(repeating: 0, count: max(1, outCount))
+        truePeakSlice = .allocate(capacity: max(1, outCount)); truePeakSlice.initialize(repeating: 0, count: max(1, outCount))
+        truePeak = TruePeakState(channels: max(1, outCount), maxFrames: self.maxFrames, sampleRate: sampleRate)
+        truePeakRT = truePeak.rt
         spectrumRT = spectrum.rt
         loudness = LoudnessRing(channels: max(1, outCount), sampleRate: sampleRate)
         loudnessRT = loudness.rt
@@ -1458,6 +1472,7 @@ final class RenderState: @unchecked Sendable {
         meterPeak.deallocate()
         meterMS.deallocate()
         meterFastMS.deallocate()
+        meterTruePeak.deallocate(); truePeakSlice.deallocate()
         stats.deallocate()
         rate.deallocate()
         laneRefs.deallocate(); laneChannels.deallocate(); laneTarget.deallocate(); laneGain.deallocate()
@@ -1468,7 +1483,7 @@ final class RenderState: @unchecked Sendable {
     }
 
     /// Call with the stream stopped (the loudness filter state is cleared).
-    func setSampleRate(_ r: Double) { rate.pointee = r; loudness.setSampleRate(r) }
+    func setSampleRate(_ r: Double) { rate.pointee = r; loudness.setSampleRate(r); truePeak.setSampleRate(r) }
 
     @inline(__always)
     static func channel(_ abl: UnsafeMutableAudioBufferListPointer, _ index: Int) -> EQChannelPointer? {
@@ -1692,6 +1707,12 @@ final class RenderState: @unchecked Sendable {
             meterMS[c] = meterMS[c] * decay + ms * (1 - decay)
             meterFastMS[c] = meterFastMS[c] * fastDecay + ms * (1 - fastDecay)
         }
+        // T76: true peak (BS.1770-4 Annex 2), same hold/decay as the sample peak.
+        truePeakRT.process(outSlice, count: nOut, frames: n, into: truePeakSlice)
+        for c in 0..<min(nOut, truePeakRT.channels) {
+            let held = meterTruePeak[c] * decay, tp = truePeakSlice[c]
+            meterTruePeak[c] = tp > held ? tp : held
+        }
     }
 
     static func dbfs(_ linear: Float) -> Double {
@@ -1711,6 +1732,7 @@ final class RenderState: @unchecked Sendable {
             peakDBFS: (0..<outCount).map { Self.dbfs(meterPeak[$0]) },
             rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) },
             fastRMSDBFS: (0..<outCount).map { Self.dbfs(meterFastMS[$0].squareRoot()) })
+        s.outputLevel?.truePeakDBTP = (0..<outCount).map { Self.dbfs(max(meterTruePeak[$0], meterPeak[$0])) }
         for (pair, peak) in laneLevels() {
             if let i = s.pairs.firstIndex(where: { $0.channels == pair.channels }) { s.pairs[i].peakDBFS = peak }
         }

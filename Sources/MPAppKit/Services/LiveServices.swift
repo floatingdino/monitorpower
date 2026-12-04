@@ -105,6 +105,7 @@ extension EngineStatus {
                   outputPeakDBFS: s.outputLevel?.maxPeakDBFS, outputRMSDBFS: s.outputLevel?.maxRMSDBFS,
                   effectsActive: s.hasPreInsert || s.hasPostInsert, effectsLatencyFrames: s.latency?.insertFrames ?? 0)
         outputFastRMSDBFS = s.outputLevel?.maxFastRMSDBFS
+        outputTruePeakDBTP = s.outputLevel?.maxTruePeakDBTP
         outputLoudness = s.outputLoudness
         pairs = s.pairs.compactMap { p in
             ChannelPair(channels: p.channels).map {

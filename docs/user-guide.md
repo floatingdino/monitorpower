@@ -20,11 +20,14 @@ Offscreen renders show controls in their inactive-window (grey) look.
 
 ## The menu
 
-The menu-bar icon is a small VU meter while the correction runs: the needle shows the corrected output's loudness (RMS; 0 VU =
-−10 dBFS, so normalised streaming music sits a little left of 0 VU), the short tick just outside the scale holds the
-recent peak for a second and then glides back to the left stop (it reaches the heavy part of the scale when peaks come
-within 3 dB of full scale), and the dot top right lights when peaks reach −1 dBFS or the safety limiter acts. The needle
-rests at the left stop when nothing plays and starts moving within about a tenth of a second when audio begins. While
+The menu-bar icon is a small peak meter while the correction runs. The scale runs from −40 dB at the left stop to
+0 dB at the right stop, with more room at the top (−20 at about a third, −10 past the middle, −3 near the end) and a
+heavy segment from −1 dB. The needle shows the corrected output's true peak in dBTP (the highest point of the
+waveform, including peaks between samples): it jumps up at once and falls back at 20 dB per second. The short tick just
+outside the scale marks the integrated loudness (LUFS-I, the same figure as in the output monitor) on the same numbers,
+so −14 LUFS sits where −14 dB would; it appears once there is something to integrate. The dot top right lights when
+the true peak reaches −1 dBTP or the safety limiter acts. The needle rests at the left stop when nothing plays and
+starts moving within about a tenth of a second when audio begins. While
 bypassed the dial is dimmed and struck through; while the correction starts (or restarts after a device change for
 longer than a few seconds) it shows the dial without a needle; a warning triangle means it failed. With Reduce Motion on,
 the needle stays still at mid-scale.
@@ -558,7 +561,9 @@ settings and the fits made for other targets, notes, attribution, and effects ch
 with `mpcal`.
 
 Options → **Profiles** (`more-profiles.png`): at the top, the current output's profile and the **output monitor**
-(level meter with peak hold, peak, RMS, added latency, DSP load, effects and limiter; the live spectrum is drawn
+(level meter with peak hold, true peak in dBTP, **LUFS-I** — integrated loudness per EBU R 128 of what is sent to
+the speakers; it starts afresh after 3 s of silence, on another output, profile or bypass, and when you click it;
+"—" until something was measured — added latency, DSP load, effects and limiter; the live spectrum is drawn
 behind the plot when the profile you are looking at is the one playing). Below it: list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
 a live plot and a headroom warning. **Target** switches the profile's target curve without measuring again
 ([details](#switching-targets-without-measuring-again)). **Live audition** plays your edits through the running

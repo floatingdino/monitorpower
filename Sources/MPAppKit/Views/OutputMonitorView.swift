@@ -139,7 +139,7 @@ public struct OutputMonitorView: View {
                 .font(.caption2).foregroundStyle(.secondary)
         } else {
             HStack(alignment: .top, spacing: 22) {
-                BigStat(label: "Peak", value: MeterReading.number(r.status.outputPeakDBFS), unit: "dBFS")
+                BigStat(label: "Peak", value: MeterReading.number(r.status.outputTruePeakDBTP ?? r.status.outputPeakDBFS), unit: r.status.outputTruePeakDBTP != nil ? "dBTP" : "dBFS")
                 Button(action: r.resetLoudness) {
                     BigStat(label: "LUFS-I", value: MeterReading.number(r.integratedDB), unit: "LUFS")
                 }

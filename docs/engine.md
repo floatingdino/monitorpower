@@ -162,6 +162,12 @@ engine.setInserts(pre: RenderInsert?, post: RenderInsert?)
   3341-style cases 2–5 synthesized (−33 → −32.99; −36/−23/−36 → −23.01; −72/−36/−23/−36/−72 → −23.01;
   −26/−20/−26 → −22.98); silence gives no LUFS-I; reset rules; histogram vs exact; IOProc body ×3000 with a thread
   draining and resetting concurrently: 0 allocations (debug: the usual 2 balanced closure retain/releases per cycle).
+* **True peak (T76, `TruePeak.swift`)**: ITU-R BS.1770-4 Annex 2 per main output channel — the Annex's 48-tap polyphase
+  interpolator (4 × 12 taps) on a sliding window of 12 locals, maximum of the original and interpolated samples, same
+  300 ms hold/decay as the sample peak → `OutputLevel.truePeakDBTP` / `maxTruePeakDBTP` (≥ the sample peak). 4× below
+  88.2 kHz, 2× (half-sample phase only) up to 176.4 kHz, sample peak above, as the Annex allows. fs/4 sine sampled
+  45° off its crests (samples −9.03 dBFS) reads −5.94 dBTP (waveform −6.02; Annex tolerance 0.5 dB). Drives the
+  menu-bar needle.
 * `Status`, `OutputInfo` and `LatencyEstimate` have public memberwise initialisers (fakes, app tests).
 
 Verified (`InsertHookTests`): ordering pre → EQ → post on strided device channels with slicing (1000 frames in

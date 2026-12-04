@@ -361,7 +361,7 @@ final class LiveMeterAndT20Tests: XCTestCase {
     func testPreviewRendererWritesPNGs() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MPPreviews-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let out = await PreviewRenderer.renderAll(to: dir)
+        let out = await SharedPreviews.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
         XCTAssertGreaterThanOrEqual(out.files.count, 32)
         let names = Set(out.files.map(\.lastPathComponent))

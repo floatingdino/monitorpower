@@ -168,7 +168,7 @@ final class InputFXModelTests: XCTestCase {
         let dir = keep.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("MPPreviews-T27-\(UUID().uuidString)", isDirectory: true)
         defer { if keep == nil { try? FileManager.default.removeItem(at: dir) } }
-        let out = await PreviewRenderer.renderAll(to: dir)
+        let out = await SharedPreviews.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
         let png = try XCTUnwrap(out.files.first { $0.lastPathComponent == "more-monitoring-inputs.png" })
         XCTAssertGreaterThan((try FileManager.default.attributesOfItem(atPath: png.path)[.size] as? Int) ?? 0, 10_000)

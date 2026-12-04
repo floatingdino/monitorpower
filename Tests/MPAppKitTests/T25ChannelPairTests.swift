@@ -70,7 +70,7 @@ final class T25ChannelPairTests: XCTestCase {
     func testPreviewsIncludeChannelPairs() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MPPreviewsT25-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let out = await PreviewRenderer.renderAll(to: dir)
+        let out = await SharedPreviews.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
         let names = Set(out.files.map(\.lastPathComponent))
         XCTAssertTrue(names.contains("more-devices-pairs.png"))

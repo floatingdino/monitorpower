@@ -192,6 +192,22 @@ See the coordinator's first report. Track answers here:
 > No git commits, no network installs, no audible audio output, nothing needing sudo.
 > Done = public API documented with doc comments, tests pass, report lists: public API summary,
 > test count, anything you could not verify, and requested changes outside your paths.
+> If you were given more than one task, list the files changed **per task** (a file touched for two
+> tasks: say which hunks belong to which), so each task can be committed on its own.
+
+### Commits: one job per commit
+
+- The coordinator commits; agents don't. **One task (one backlog row) per commit**: its code, its tests, its docs
+  and its `BACKLOG.md` status change together. Subject line starts with what changed and ends with the task id,
+  e.g. `Remove the Output tab; output monitor moves into Profiles (T69)`.
+- Don't lump unrelated jobs into one commit because they finished at the same time. Tasks that can't build
+  apart (one change, two rows) may share a commit — say so in the body. Never mix a feature with a CI fix, a
+  test-infrastructure change or a docs-only sweep.
+- Every commit builds and passes the tests it touches on its own (no "fix previous commit" follow-ups; a commit
+  that only builds with its neighbour is the T21/T22 mistake noted below).
+- When two agents edited the same file for different tasks, split by hunk (`git add -p`) rather than combining.
+- Plan the split before delegating: give agents disjoint files per task where possible, so the commits fall out
+  of the ownership boundaries.
 
 ## Follow-ups noted during review
 

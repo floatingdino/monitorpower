@@ -210,7 +210,12 @@ The plot shades the trusted range (in left/right mode it shows both speakers; me
 top of each other stay visible. The **Smoothing** menu under a plot (None, 1/6 octave, 1/3 octave, Psychoacoustic)
 changes how the measured curves are drawn everywhere in the app; it is display only and never changes the fit or what
 is saved. With VoiceOver, a plot reads as a summary ("Measured: peaks +6 dB at 50 Hz, dips −7 dB at 120 Hz; …") and
-supports Audio Graphs (VoiceOver rotor → Audio Graph).
+supports Audio Graphs (VoiceOver rotor → Audio Graph). The frequency axis is a standard audio log scale: faint lines
+every 10 Hz up to 100 Hz, every 100 Hz up to 1 kHz and every 1 kHz up to 10 kHz (100 Hz, 1 kHz and 10 kHz a little
+stronger), labelled 20, 50, 100, 200, 500, 1k, 2k, 5k, 10k, 20k as far as space allows (small plots keep fewer labels).
+Hover over any frequency plot — including the one in the menu-bar popover — to get a crosshair with the frequency and
+level under the pointer and, where the plot has them, the corrected curve's value (a dot on the curve) and the
+target's; in the **vs Target** view the values are differences from the target.
 The messages, and what to do about them:
 
 | Message | Meaning |

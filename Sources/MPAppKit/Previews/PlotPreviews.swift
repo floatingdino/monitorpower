@@ -75,6 +75,21 @@ enum PlotPreviews {
         func compact(_ m: PlotModel) -> AnyView {
             AnyView(ResponsePlotView(model: m, compact: true).frame(height: 140).padding(12).frame(maxHeight: .infinity, alignment: .top))
         }
+        // T74: the hover crosshair at a fixed point (`previewHover`), full size and compact (with the live overlay, as
+        // in the menu-bar popover), and near the top-right corner so the readout flips inside the plot.
+        func hovered(_ m: PlotModel, at h: (Double, Double), mode: PlotViewMode = .automatic) -> AnyView {
+            let prefs = PlotDisplayPreferences(store: nil)
+            prefs.smoothing = .sixthOctave
+            prefs.viewMode = mode
+            var v = ResponsePlotView(model: m)
+            v.previewHover = (h.0, h.1)
+            return AnyView(v.environment(prefs).padding(12))
+        }
+        func compactHovered(_ m: PlotModel, at h: (Double, Double)) -> AnyView {
+            var v = ResponsePlotView(model: m, compact: true, liveSpectrum: LiveSpectrumFeed(source: MonitorPreviews.source(running: true)))
+            v.previewHover = (h.0, h.1)
+            return AnyView(v.frame(height: 160).padding(12).frame(maxHeight: .infinity, alignment: .top))
+        }
         return [
             ("plot-verify-overlap", card(verify, .sixthOctave), false),
             ("plot-verify-overlap-dark", card(verify, .sixthOctave), true),
@@ -90,6 +105,11 @@ enum PlotPreviews {
             ("plot-compact-near-target-dark", compact(nearPlot), true),
             ("plot-compact-rough-room", compact(rough), false),
             ("plot-compact-rough-room-dark", compact(rough), true),
+        ] + [
+            ("plot-crosshair-level", hovered(rough, at: (1250, 2), mode: .level), false),
+            ("plot-crosshair-diff-dark", hovered(nearPlot, at: (63, 1.2)), true),
+            ("plot-compact-crosshair", compactHovered(rough, at: (63, 4)), false),
+            ("plot-compact-crosshair-edge-dark", compactHovered(rough, at: (14_000, 18)), true),
         ]
     }
 

@@ -88,7 +88,8 @@ struct LiveSpectrumOverlay: View {
     private func draw(_ l: Layer, in ctx: inout GraphicsContext, rect r: CGRect) {
         let range = plot.dbRange
         let hc = contrast == .increased
-        func x(_ f: Double) -> CGFloat { r.minX + CGFloat(log10(f / 20) / 3) * r.width }
+        let mapping = PlotMapping(rect: r, dbRange: range)
+        func x(_ f: Double) -> CGFloat { mapping.x(f) }
         func y(_ d: Double) -> CGFloat {
             let t = (min(max(d, range.lowerBound - 30), range.upperBound + 30) - range.lowerBound) / (range.upperBound - range.lowerBound)
             return r.maxY - CGFloat(t) * r.height

@@ -52,6 +52,11 @@ enum ChartChrome {
         dynamic(light: NSColor.black.withAlphaComponent(highContrast ? 0.16 : 0.07),
                 dark: NSColor.white.withAlphaComponent(highContrast ? 0.18 : 0.075))
     }
+    /// T74: the 2–9 × 10ⁿ lines of the log-frequency axis (fainter than `gridMinor`, so the compact plot stays calm).
+    static func gridFine(_ highContrast: Bool) -> Color {
+        dynamic(light: NSColor.black.withAlphaComponent(highContrast ? 0.13 : 0.045),
+                dark: NSColor.white.withAlphaComponent(highContrast ? 0.15 : 0.05))
+    }
     static func gridMajor(_ highContrast: Bool) -> Color {
         dynamic(light: NSColor.black.withAlphaComponent(highContrast ? 0.3 : 0.14),
                 dark: NSColor.white.withAlphaComponent(highContrast ? 0.32 : 0.15))
@@ -63,6 +68,20 @@ enum ChartChrome {
     /// Decades (100 Hz, 1 kHz, 10 kHz) get the stronger grid line.
     static func isDecade(_ f: Double) -> Bool { [100.0, 1000, 10_000].contains { abs($0 - f) < 0.5 } }
     static let axisFont = Font.system(size: 9.5, weight: .regular).monospacedDigit()
+    static let axisNSFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular)
+
+    /// Width of an axis label in `axisFont`.
+    static func axisLabelWidth(_ s: String) -> CGFloat {
+        ceil((s as NSString).size(withAttributes: [.font: axisNSFont]).width)
+    }
+
+    /// Width of a frequency axis label ("20", "1k", "10k").
+    static func frequencyLabelWidth(_ f: Double) -> CGFloat { axisLabelWidth(Fmt.axisHz(f)) }
+
+    /// Grid line colour of a log-frequency axis line (decades stronger).
+    static func color(of g: FrequencyAxis.Gridline, _ highContrast: Bool) -> Color {
+        g.isMajor ? gridMajor(highContrast) : gridFine(highContrast)
+    }
 }
 
 /// Log-frequency response plot (20 Hz–20 kHz).
@@ -88,12 +107,16 @@ public struct ResponsePlotView: View {
     public var liveSpectrum: LiveSpectrumFeed?
     /// Previews only: let the live overlay follow the view mode (to compare with the forced level view).
     var overlayAllowsDeviation = false
+    /// Previews and tests (T74): draw the hover crosshair at this frequency and level, as if the pointer were there.
+    var previewHover: (frequency: Double, db: Double)?
 
     @Environment(PlotDisplayPreferences.self) private var preferences: PlotDisplayPreferences?
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var localSmoothing: DisplaySmoothing = .default
     @State private var localMode: PlotViewMode = .automatic
+    /// Pointer position for the crosshair; only `PlotCrosshairLayer` reads it, so mouse moves don't re-lay-out the chart.
+    @State private var hover = PlotHover()
 
     /// - Parameter liveSpectrum: draws the live output spectrum behind the curves, level-aligned to the target
     ///   (decorative; only on plots with a target). A plot with a live overlay stays in the level view
@@ -105,6 +128,17 @@ public struct ResponsePlotView: View {
     /// The live overlay keeps the plot in the level view: music only means something against the target's shape
     /// and level, and on a ±3 dB difference scale the music's own ±10 dB tonal balance clips everywhere.
     static let liveOverlayForcesLevel = true
+
+    /// T74: width, in points, of the y-axis label gutter left of the plot area (the labels' fixed width plus their
+    /// spacing). The plot area (the rounded "well") starts this far from the view's leading edge, in both sizes, so
+    /// a view stacked under the plot can line up with it: `.padding(.leading, ResponsePlotView.leadingGutter(compact: true))`.
+    public static func leadingGutter(compact: Bool) -> CGFloat { yLabelWidth + yLabelSpacing(compact: compact) }
+
+    /// Fixed width of the y labels: the widest three-glyph label ("−30", "+10"; grid steps are whole dB).
+    static let yLabelWidth: CGFloat = max(ChartChrome.axisLabelWidth("−88"), ChartChrome.axisLabelWidth("+88"))
+    static func yLabelSpacing(compact: Bool) -> CGFloat { compact ? 3 : 4 }
+    /// T74: extra space under the legend so it clears the top y label (which sits centred on the plot's top edge).
+    static func legendGap(compact: Bool) -> CGFloat { compact ? 5 : 7 }
 
     /// The overlay is drawn (a feed, a target to align to).
     private var hasLiveOverlay: Bool { liveSpectrum != nil && model.target != nil }
@@ -131,6 +165,7 @@ public struct ResponsePlotView: View {
         VStack(alignment: .leading, spacing: compact ? 3 : 5) {
             if showLegend {
                 legend(drawn, styles)
+                    .padding(.bottom, Self.legendGap(compact: compact))
                     .accessibilityHidden(true)   // the chart element's summary already says all of this
             }
             chart(drawn, styles)
@@ -192,6 +227,15 @@ public struct ResponsePlotView: View {
     // MARK: Chart
 
     private func chart(_ drawn: PlotModel, _ styles: [SeriesStyle]) -> some View {
+        // The width decides which frequency labels fit (T74).
+        GeometryReader { geo in
+            chart(drawn, styles, ticks: FrequencyAxis.ticks(width: max(1, geo.size.width - Self.leadingGutter(compact: compact)),
+                                                            labelWidth: ChartChrome.frequencyLabelWidth))
+        }
+        .frame(minHeight: compact ? 110 : 220)
+    }
+
+    private func chart(_ drawn: PlotModel, _ styles: [SeriesStyle], ticks: FrequencyAxis.Ticks) -> some View {
         let hero = drawn.heroTrace
         let pairs = Array(zip(drawn.traces, styles).enumerated())
         let others = pairs.filter { $0.element.0.role != .target && $0.element.0.id != hero?.id }
@@ -268,23 +312,17 @@ public struct ResponsePlotView: View {
         }
         .chartXScale(domain: PlotModel.frequencyDomain, type: .log)
         .chartYScale(domain: range)
-        .chartXAxis {
-            AxisMarks(values: compact ? [50, 100, 200, 500, 1000, 2000, 5000, 10_000] : PlotModel.axisFrequencies) { v in
-                let f = v.as(Double.self) ?? 0
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(ChartChrome.isDecade(f) ? ChartChrome.gridMajor(highContrast) : ChartChrome.gridMinor(highContrast))
-                if !compact || ChartChrome.isDecade(f) {
-                    AxisValueLabel { Text(Fmt.axisHz(f)).font(ChartChrome.axisFont) }
-                }
-            }
-        }
+        .chartXAxis { Self.frequencyAxis(ticks, highContrast: highContrast) }
         .chartYAxis {
             AxisMarks(position: .leading, values: .stride(by: step)) { v in
                 let d = v.as(Double.self) ?? 0
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
                     .foregroundStyle(abs(d) < 1e-9 ? ChartChrome.gridMajor(highContrast) : ChartChrome.gridMinor(highContrast))
-                AxisValueLabel {
+                // Fixed width, so the gutter is `leadingGutter(compact:)` whatever the labels.
+                AxisValueLabel(horizontalSpacing: Self.yLabelSpacing(compact: compact)) {
                     Text(drawn.isDeviation && d > 0.05 ? "+" + Self.axisDB(d) : Self.axisDB(d)).font(ChartChrome.axisFont)
+                        .fixedSize()
+                        .frame(width: Self.yLabelWidth, alignment: .trailing)
                 }
             }
         }
@@ -306,6 +344,19 @@ public struct ResponsePlotView: View {
                 }
             }
         }
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                if let pf = proxy.plotFrame {
+                    let mapping = PlotMapping(rect: geo[pf], dbRange: range)
+                    PlotCrosshairLayer(hover: hover,
+                                       fixed: previewHover.map { mapping.point(frequency: $0.frequency, db: $0.db) },
+                                       mapping: mapping,
+                                       series: crosshairSeries(drawn, hero: hero, heroStyle: heroStyle),
+                                       compact: compact)
+                }
+            }
+        }
+        .onContinuousHover(coordinateSpace: .local) { hover.update($0) }
         .overlay(alignment: .topTrailing) {
             if drawn.isDeviation && !compact {
                 Text("dB from target")
@@ -314,7 +365,36 @@ public struct ResponsePlotView: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: compact ? 110 : 220)
+    }
+
+    /// Log-frequency axis marks (T74): fine grid lines at 2–9 × 10ⁿ, stronger decades, the labels that fit
+    /// (`FrequencyAxis`), the edge labels kept inside the plot.
+    @AxisContentBuilder
+    static func frequencyAxis(_ ticks: FrequencyAxis.Ticks, highContrast: Bool) -> some AxisContent {
+        AxisMarks(values: ticks.gridlines.map(\.frequency)) { v in
+            let f = v.as(Double.self) ?? 0
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                .foregroundStyle(ChartChrome.isDecade(f) ? ChartChrome.gridMajor(highContrast) : ChartChrome.gridFine(highContrast))
+        }
+        AxisMarks(values: ticks.labels.filter { FrequencyAxis.alignment(of: $0) == .center }) { v in
+            AxisValueLabel(anchor: .top, collisionResolution: .disabled) { Text(Fmt.axisHz(v.as(Double.self) ?? 0)).font(ChartChrome.axisFont) }
+        }
+        AxisMarks(values: ticks.labels.filter { FrequencyAxis.alignment(of: $0) == .leading }) { v in
+            AxisValueLabel(anchor: .topLeading, collisionResolution: .disabled) { Text(Fmt.axisHz(v.as(Double.self) ?? 0)).font(ChartChrome.axisFont) }
+        }
+        AxisMarks(values: ticks.labels.filter { FrequencyAxis.alignment(of: $0) == .trailing }) { v in
+            AxisValueLabel(anchor: .topTrailing, collisionResolution: .disabled) { Text(Fmt.axisHz(v.as(Double.self) ?? 0)).font(ChartChrome.axisFont) }
+        }
+    }
+
+    /// What the crosshair reads out: the hero curve (with a dot) and, in the level view, the target.
+    private func crosshairSeries(_ drawn: PlotModel, hero: PlotTrace?, heroStyle: SeriesStyle?) -> [CrosshairSeries] {
+        var out: [CrosshairSeries] = []
+        if let hero, let heroStyle { out.append(CrosshairSeries(label: hero.label, color: heroStyle.color, points: hero.points, showsDot: true)) }
+        if !drawn.isDeviation, let t = drawn.target {
+            out.append(CrosshairSeries(label: t.label, color: SeriesStyle.default(for: .target).color, points: t.points, dashed: true))
+        }
+        return out
     }
 
     /// "−6", "0", "1.5".

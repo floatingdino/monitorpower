@@ -144,14 +144,21 @@ struct TargetCurveGraph: View {
     var style: Style = .thumbnail
 
     @Environment(\.colorSchemeContrast) private var contrast
+    /// T74: hover crosshair (detail style only).
+    @State private var hover = PlotHover()
+
+    /// The plot area inside a graph of `size`.
+    private func plotRect(_ size: CGSize) -> CGRect {
+        let inset = style == .detail ? EdgeInsets(top: 8, leading: 46, bottom: 18, trailing: 10) : EdgeInsets(top: 2, leading: 1, bottom: 2, trailing: 1)
+        return CGRect(x: inset.leading, y: inset.top, width: max(1, size.width - inset.leading - inset.trailing),
+                      height: max(1, size.height - inset.top - inset.bottom))
+    }
 
     var body: some View {
         let levels = TargetCurveSampler.levels(of: target, count: style == .thumbnail ? 72 : 240)
         let high = contrast == .increased
         Canvas { ctx, size in
-            let inset = style == .detail ? EdgeInsets(top: 8, leading: 46, bottom: 18, trailing: 10) : EdgeInsets(top: 2, leading: 1, bottom: 2, trailing: 1)
-            let plot = CGRect(x: inset.leading, y: inset.top, width: max(1, size.width - inset.leading - inset.trailing),
-                              height: max(1, size.height - inset.top - inset.bottom))
+            let plot = plotRect(size)
             let x = { (f: Double) -> CGFloat in plot.minX + plot.width * TargetCurveSampler.position(ofFrequency: f) }
             let y = { (db: Double) -> CGFloat in
                 plot.minY + plot.height * (1 - (min(max(db, range.lowerBound), range.upperBound) - range.lowerBound)
@@ -195,20 +202,37 @@ struct TargetCurveGraph: View {
             let width: CGFloat = style == .detail ? (high ? 2.5 : 2) : (high ? 2 : 1.5)
             ctx.stroke(curve, with: .color(accent), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
         }
+        .overlay {
+            if style == .detail {
+                GeometryReader { geo in
+                    let points = levels.enumerated().map { PlotPoint(id: $0, frequency: $1.frequency, db: $1.db) }
+                    PlotCrosshairLayer(hover: hover, mapping: PlotMapping(rect: plotRect(geo.size), dbRange: range),
+                                       series: [CrosshairSeries(label: target.displayName, color: .accentColor, points: points, showsDot: true)],
+                                       compact: false)
+                }
+            }
+        }
+        .onContinuousHover(coordinateSpace: .local) { if style == .detail { hover.update($0) } }
         .accessibilityHidden(style == .thumbnail)
     }
 
     private func drawGrid(_ ctx: GraphicsContext, plot: CGRect, x: (Double) -> CGFloat, y: (Double) -> CGFloat, high: Bool) {
         let grid = Color.primary.opacity(high ? 0.16 : 0.07)
         let label = Color.secondary
-        for f in [20.0, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000] {
+        // T74: the shared log-frequency axis — fine lines at 2–9 × 10ⁿ, stronger decades, the labels that fit.
+        for g in FrequencyAxis.gridlines() {
             var p = Path()
-            p.move(to: CGPoint(x: x(f), y: plot.minY)); p.addLine(to: CGPoint(x: x(f), y: plot.maxY))
-            ctx.stroke(p, with: .color(grid), lineWidth: 0.5)
-            if [20.0, 100, 1_000, 10_000, 20_000].contains(f) {
-                let anchor: UnitPoint = f == 20 ? .topLeading : (f == 20_000 ? .topTrailing : .top)
-                ctx.draw(Text(Fmt.axisHz(f)).font(.caption2).foregroundStyle(label), at: CGPoint(x: x(f), y: plot.maxY + 3), anchor: anchor)
+            p.move(to: CGPoint(x: x(g.frequency), y: plot.minY)); p.addLine(to: CGPoint(x: x(g.frequency), y: plot.maxY))
+            ctx.stroke(p, with: .color(ChartChrome.color(of: g, high)), lineWidth: 0.5)
+        }
+        for f in FrequencyAxis.labels(width: plot.width, labelWidth: { ChartChrome.axisLabelWidth(Fmt.axisHz($0)) + 2 }) {
+            let anchor: UnitPoint
+            switch FrequencyAxis.alignment(of: f) {
+            case .leading: anchor = .topLeading
+            case .trailing: anchor = .topTrailing
+            case .center: anchor = .top
             }
+            ctx.draw(Text(Fmt.axisHz(f)).font(.caption2).foregroundStyle(label), at: CGPoint(x: x(f), y: plot.maxY + 3), anchor: anchor)
         }
         for db in TargetCurveSampler.levelTicks(range) where db != 0 {
             var p = Path()

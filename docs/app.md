@@ -622,6 +622,34 @@ the corrected output" on the global fallback.
 Duplicate / Rename / Export CSV) and **New custom target…** in Options → Targets, and **Edit…** next to the wizard's target
 picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
 
+## Frequency axis and hover crosshair (T74)
+
+- **Axis.** `FrequencyAxis` (pure, `Models/FrequencyAxis.swift`) is the one log-frequency axis of every frequency plot
+  (`ResponsePlotView`, the live spectrum `SpectrumDrawing`, the target editor, the Targets tab detail graph). Grid
+  lines at 1–9 × 10ⁿ inside 20 Hz–20 kHz (30…90, 100…900, 1k…9k, 10k; the edges are the well's border), decades
+  `ChartChrome.gridMajor`, the rest the fainter `gridFine`. Labels come in tiers — 100/1k/10k, the edges 20/20k, then
+  50/500/5k, then 200/2k — for the plot's actual width (`ticks(width:labelWidth:)`, measured in the axis font): the
+  decades and each edge are placed one by one, the later tiers only whole, and every label keeps 6 pt from its
+  neighbours; 20 and 20k are anchored inside the plot. At 650 pt all ten labels show; the ~295 pt menu plot drops 20k
+  (it would touch 10k). The compact standalone RTA (no label row) keeps 100/1k/10k inside its well.
+- **Gutter and legend.** Y labels have a fixed width (widest three-glyph label, "−88") and spacing, so the plot well
+  starts exactly `ResponsePlotView.leadingGutter(compact:)` from the view's leading edge (22 pt compact, 23 pt full; the
+  chart has no trailing inset). The legend has `legendGap(compact:)` (5/7 pt) of extra space under it, so the top Y
+  label, centred on the well's top edge, no longer crowds it.
+- **Crosshair.** `.onContinuousHover` on the chart writes the pointer into a `PlotHover` (`@Observable` reference in
+  `@State`); only `PlotCrosshairLayer`, drawn in `chartOverlay`, reads it, so mouse moves re-render that layer and not
+  the curves. It draws a vertical hairline, a dashed horizontal one, a dot snapped onto the hero curve, and a readout
+  (frequency as "63 Hz" / "1.25 kHz", the level under the pointer, the hero's and — in the level view — the target's
+  value at that frequency, all of the plot as drawn, so "vs Target" reads differences). The readout is placed by a
+  `Layout` from `PlotCrosshair.readoutOrigin` (above-right, flipped left near the right edge and below near the top,
+  clamped inside the well); the layer is not hit-testable and hidden from VoiceOver. Mapping and value logic
+  (`PlotMapping`, `PlotCrosshair.value/frequencyText/levelText/readoutOrigin`) are pure and tested
+  (`T74FrequencyAxisTests`). The target editor and the Targets tab detail graph use the same layer (the target's
+  value). Previews inject a pointer with `ResponsePlotView.previewHover`: `plot-crosshair-level`,
+  `plot-crosshair-diff-dark`, `plot-compact-crosshair`, `plot-compact-crosshair-edge-dark`.
+- **Unverified:** hover in the real menu-bar popover (MenuBarExtra window) and in Options windows has not been tried
+  live; previews only show the injected pointer.
+
 - Model (`MPCurves.EditableTarget`): nodes (Hz, dB) joined by a monotone cubic (Fritsch–Carlson / PCHIP) in
   log2-frequency — through every node, continuous slope, never above/below the two nodes it joins (no overshoot), held
   flat outside the end nodes. Valid: 20 Hz–20 kHz, ±20 dB, ≥ 2 nodes, strictly ascending (≥ 1/96 octave apart).
@@ -643,8 +671,8 @@ picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
 - Opened from a profile with a stored measurement: the measurement (and, 0.4 s after edits pause, a real refit's
   prediction, computed off the main thread) is drawn behind the target, level-aligned over 200 Hz–2 kHz. **Save and use
   for this profile** saves and calls `retargetProfile(refit: true)` (T28 path, no sweep). Tone trims are untouched.
-- The plot is a dedicated Swift Charts view with `ResponsePlotView`'s axes/grid/colours (`ResponsePlotView` has no
-  interaction hooks and was not changed). Previews: `target-editor-profile`, `target-editor-profile-dark`,
+- The plot is a dedicated Swift Charts view with `ResponsePlotView`'s axes/grid/colours (T74: the shared
+  `FrequencyAxis` marks and the hover crosshair). Previews: `target-editor-profile`, `target-editor-profile-dark`,
   `target-editor-flat-dark`.
 
 ## Menu-bar icon (T60, T72)

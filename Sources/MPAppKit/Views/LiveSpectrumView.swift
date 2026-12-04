@@ -145,7 +145,7 @@ struct SpectrumDrawing {
     }
 
     func x(_ f: Double, _ r: CGRect) -> CGFloat {
-        r.minX + CGFloat(log10(f / Self.fMin) / log10(Self.fMax / Self.fMin)) * r.width
+        r.minX + FrequencyAxis.position(of: f, domain: Self.fMin...Self.fMax) * r.width
     }
 
     func y(_ db: Double, _ r: CGRect) -> CGFloat {
@@ -153,19 +153,18 @@ struct SpectrumDrawing {
         return r.maxY - CGFloat(t) * r.height
     }
 
-    private var gridFrequencies: [Double] { [50, 100, 200, 500, 1000, 2000, 5000, 10_000] }
     private var gridLevels: [Double] {
         let step = compact ? 24.0 : 12.0
         return stride(from: range.upperBound - step, to: range.lowerBound + 1, by: -step).map { $0 }
     }
 
     private func drawGrid(in ctx: inout GraphicsContext, rect r: CGRect) {
-        for f in gridFrequencies where !compact || ChartChrome.isDecade(f) || f == 500 || f == 5000 || f == 50 {
+        // T74: the shared log-frequency grid (fine lines at 2–9 × 10ⁿ, stronger decades).
+        for g in FrequencyAxis.gridlines(domain: Self.fMin...Self.fMax) {
             var p = Path()
-            let gx = x(f, r).rounded() + 0.25
+            let gx = x(g.frequency, r).rounded() + 0.25
             p.move(to: CGPoint(x: gx, y: r.minY)); p.addLine(to: CGPoint(x: gx, y: r.maxY))
-            ctx.stroke(p, with: .color(ChartChrome.isDecade(f) ? ChartChrome.gridMajor(highContrast) : ChartChrome.gridMinor(highContrast)),
-                       lineWidth: 0.5)
+            ctx.stroke(p, with: .color(ChartChrome.color(of: g, highContrast)), lineWidth: 0.5)
         }
         for d in gridLevels {
             var p = Path()
@@ -177,6 +176,9 @@ struct SpectrumDrawing {
 
     private func drawLabels(in ctx: inout GraphicsContext, rect r: CGRect, size: CGSize) {
         let font = Font.system(size: compact ? 8.5 : 9.5).monospacedDigit()
+        // T74: the labels that fit the width (`FrequencyAxis`), the edge ones inside the plot. Compact: the decades
+        // only, inside the plot's bottom edge (there is no label row).
+        let domain = Self.fMin...Self.fMax
         if compact {
             for f in [100.0, 1000, 10_000] {
                 let t = Text(Fmt.axisHz(f)).font(font).foregroundStyle(.tertiary)
@@ -184,10 +186,15 @@ struct SpectrumDrawing {
             }
             return
         }
-        for f in PlotModel.axisFrequencies {
+        for f in FrequencyAxis.labels(domain: domain, width: r.width, labelWidth: ChartChrome.frequencyLabelWidth) {
             let t = Text(Fmt.axisHz(f)).font(font).foregroundStyle(.secondary)
-            let px = min(max(x(f, r), r.minX + 8), r.maxX - 8)
-            ctx.draw(t, at: CGPoint(x: px, y: r.maxY + 3), anchor: .top)
+            let anchor: UnitPoint
+            switch FrequencyAxis.alignment(of: f, domain: domain) {
+            case .leading: anchor = .topLeading
+            case .trailing: anchor = .topTrailing
+            case .center: anchor = .top
+            }
+            ctx.draw(t, at: CGPoint(x: x(f, r), y: r.maxY + 3), anchor: anchor)
         }
         for d in gridLevels + [range.upperBound] {
             let t = Text(ResponsePlotView.axisDB(d)).font(font).foregroundStyle(.secondary)

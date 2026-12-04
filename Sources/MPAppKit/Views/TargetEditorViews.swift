@@ -221,6 +221,8 @@ struct TargetEditorPlot: View {
     @Bindable var model: TargetEditorModel
     @FocusState private var focused: Bool
     @State private var drag: DragState = .idle
+    @State private var hover = PlotHover()
+    @Environment(\.colorSchemeContrast) private var contrast
 
     enum DragState: Equatable {
         case idle
@@ -236,12 +238,20 @@ struct TargetEditorPlot: View {
     }
 
     var body: some View {
+        // T74: the width decides which frequency labels fit (minus the y-label gutter, about 28 pt).
+        GeometryReader { geo in
+            plot(xTicks: FrequencyAxis.ticks(width: max(1, geo.size.width - 28), labelWidth: ChartChrome.frequencyLabelWidth))
+        }
+    }
+
+    private func plot(xTicks: FrequencyAxis.Ticks) -> some View {
         let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
         let curve = model.target.response(on: grid)
         let bg = model.backgroundCurves()
         let range = dbRange
         let curveStyle = SeriesStyle.default(for: .target)
-        Chart {
+        let curvePoints = zip(curve.frequencies, curve.magnitudeDB).enumerated().map { PlotPoint(id: $0, frequency: $1.0, db: $1.1) }
+        return Chart {
             if let l = model.target.correctionLimit {
                 ForEach(outsideSpans(l), id: \.lowerBound) { s in
                     RectangleMark(xStart: .value("From", s.lowerBound), xEnd: .value("To", s.upperBound),
@@ -265,12 +275,7 @@ struct TargetEditorPlot: View {
         }
         .chartXScale(domain: PlotModel.frequencyDomain, type: .log)
         .chartYScale(domain: range)
-        .chartXAxis {
-            AxisMarks(values: PlotModel.axisFrequencies) { v in
-                AxisGridLine()
-                AxisValueLabel { if let f = v.as(Double.self) { Text(Fmt.axisHz(f)) } }
-            }
-        }
+        .chartXAxis { ResponsePlotView.frequencyAxis(xTicks, highContrast: contrast == .increased) }
         .chartYAxis {
             AxisMarks(position: .leading, values: .stride(by: 5)) { v in
                 AxisGridLine()
@@ -289,7 +294,12 @@ struct TargetEditorPlot: View {
                     ForEach(Array(model.nodes.indices), id: \.self) { i in
                         nodeElement(i, at: position(of: model.nodes[i], proxy: proxy, frame: frame, range: range))
                     }
+                    // T74: hover crosshair with the target's level under the pointer.
+                    PlotCrosshairLayer(hover: hover, mapping: PlotMapping(rect: frame, dbRange: range),
+                                       series: [CrosshairSeries(label: "Target", color: curveStyle.color, points: curvePoints, showsDot: true)],
+                                       compact: false)
                 }
+                .onContinuousHover(coordinateSpace: .local) { hover.update($0) }
             }
         }
         .focusable()

@@ -326,11 +326,18 @@ public final class CorrectionEngine: @unchecked Sendable {
         public static let floorDB = -120.0
         public var peakDBFS: [Double]
         public var rmsDBFS: [Double]
+        /// RMS averaged over ~50 ms (T72): for displays that apply their own ballistics (the menu-bar VU needle), so
+        /// they are not smoothed twice. Empty when not measured.
+        public var fastRMSDBFS: [Double]
         /// Loudest channel's peak.
         public var maxPeakDBFS: Double { peakDBFS.max() ?? Self.floorDB }
         /// Loudest channel's RMS.
         public var maxRMSDBFS: Double { rmsDBFS.max() ?? Self.floorDB }
-        public init(peakDBFS: [Double], rmsDBFS: [Double]) { self.peakDBFS = peakDBFS; self.rmsDBFS = rmsDBFS }
+        /// Loudest channel's fast RMS (the slow RMS when no fast reading exists).
+        public var maxFastRMSDBFS: Double { fastRMSDBFS.max() ?? maxRMSDBFS }
+        public init(peakDBFS: [Double], rmsDBFS: [Double], fastRMSDBFS: [Double] = []) {
+            self.peakDBFS = peakDBFS; self.rmsDBFS = rmsDBFS; self.fastRMSDBFS = fastRMSDBFS
+        }
     }
 
     /// Observable engine state.
@@ -1192,6 +1199,8 @@ final class RenderState: @unchecked Sendable {
     static let defaultMaxFrames = 4096
     /// Meter time constant (peak decay and RMS averaging).
     static let meterSeconds = 0.3
+    /// Time constant of the fast RMS (T72: the menu-bar needle's own VU ballistics do the integrating).
+    static let fastMeterSeconds = 0.05
     /// Strong owner; the IO path goes through `rendererRef._withUnsafeGuaranteedRef`, which costs no retain/release.
     let renderer: EQRenderer
     private let rendererRef: Unmanaged<EQRenderer>
@@ -1208,6 +1217,7 @@ final class RenderState: @unchecked Sendable {
     let maxFrames: Int
     let meterPeak: UnsafeMutablePointer<Float>
     let meterMS: UnsafeMutablePointer<Float>
+    let meterFastMS: UnsafeMutablePointer<Float>
     /// T56: mono sum of the main output after the post insert, for the live spectrum (written only while polled).
     let spectrum = SpectrumRing()
     private let spectrumRT: SpectrumRingRT
@@ -1399,6 +1409,7 @@ final class RenderState: @unchecked Sendable {
         }
         meterPeak = .allocate(capacity: max(1, outCount)); meterPeak.initialize(repeating: 0, count: max(1, outCount))
         meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
+        meterFastMS = .allocate(capacity: max(1, outCount)); meterFastMS.initialize(repeating: 0, count: max(1, outCount))
         spectrumRT = spectrum.rt
         stats = .allocate(capacity: 1)
         stats.initialize(to: Stats())
@@ -1422,6 +1433,7 @@ final class RenderState: @unchecked Sendable {
         scratchPtrs.deallocate()
         meterPeak.deallocate()
         meterMS.deallocate()
+        meterFastMS.deallocate()
         stats.deallocate()
         rate.deallocate()
         laneRefs.deallocate(); laneChannels.deallocate(); laneTarget.deallocate(); laneGain.deallocate()
@@ -1643,13 +1655,16 @@ final class RenderState: @unchecked Sendable {
     @inline(__always)
     private func meter(_ nOut: Int, frames n: Int) {
         let decay = Float(exp(-Double(n) / max(1, rate.pointee * Self.meterSeconds)))
+        let fastDecay = Float(exp(-Double(n) / max(1, rate.pointee * Self.fastMeterSeconds)))
         for c in 0..<nOut {
             let p = outSlice[c]
             var pk: Float = 0, sum: Float = 0
             for i in 0..<n { let v = p.base[i * p.stride]; let a = abs(v); if a > pk { pk = a }; sum += v * v }
             let held = meterPeak[c] * decay
             meterPeak[c] = pk > held ? pk : held
-            meterMS[c] = meterMS[c] * decay + (sum / Float(max(1, n))) * (1 - decay)
+            let ms = sum / Float(max(1, n))
+            meterMS[c] = meterMS[c] * decay + ms * (1 - decay)
+            meterFastMS[c] = meterFastMS[c] * fastDecay + ms * (1 - fastDecay)
         }
     }
 
@@ -1668,7 +1683,8 @@ final class RenderState: @unchecked Sendable {
             rendererFrames: renderer.latencyFrames, outputDeviceFrames: outputDeviceFrames, insertFrames: insertFrames)
         s.outputLevel = CorrectionEngine.OutputLevel(
             peakDBFS: (0..<outCount).map { Self.dbfs(meterPeak[$0]) },
-            rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) })
+            rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) },
+            fastRMSDBFS: (0..<outCount).map { Self.dbfs(meterFastMS[$0].squareRoot()) })
         for (pair, peak) in laneLevels() {
             if let i = s.pairs.firstIndex(where: { $0.channels == pair.channels }) { s.pairs[i].peakDBFS = peak }
         }

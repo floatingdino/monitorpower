@@ -94,18 +94,18 @@ final class T60MenuBarIconTests: XCTestCase {
         XCTAssertFalse(p.isVisible)
         p.advance(peakDBFS: -6, dt: 0.1)
         XCTAssertEqual(p.levelDBFS, -6, "instant attack")
-        p.advance(peakDBFS: -30, dt: 0.4)
+        p.advance(peakDBFS: -30, dt: PeakHold.holdSeconds - 0.1)
         XCTAssertEqual(p.levelDBFS, -6, "held")
         p.advance(peakDBFS: -30, dt: 0.1)
         XCTAssertEqual(p.levelDBFS, -6, accuracy: 1e-9)
-        p.advance(peakDBFS: -30, dt: 0.5)
+        p.advance(peakDBFS: -50, dt: 0.5)
         XCTAssertEqual(p.levelDBFS, -6 - PeakHold.fallDBPerSecond * 0.5, accuracy: 1e-9)
-        // From 0 dBFS the tick leaves the scale ≈ 1.5 s after the hold.
-        var q = PeakHold()
-        q.advance(peakDBFS: 0, dt: 0.1)
+        // From 0 dBFS the drawn tick reaches the left stop ≈ 1.8 s after the 1 s hold (T72).
+        var m = MenuBarMeterModel()
+        m.advance(rmsDBFS: nil, peakDBFS: 0, limitedFrames: 0, dt: 0.1)
         var t = 0.0
-        while q.isVisible { q.advance(peakDBFS: nil, dt: 1.0 / 12); t += 1.0 / 12 }
-        XCTAssertEqual(t - PeakHold.holdSeconds, 1.5, accuracy: 0.15)
+        while m.face.peakStep != nil { m.advance(rmsDBFS: nil, peakDBFS: nil, limitedFrames: 0, dt: 1.0 / 30); t += 1.0 / 30 }
+        XCTAssertEqual(t - PeakHold.holdSeconds, 1.8, accuracy: 0.1)
     }
 
     func testLampFromPeakOrLimiterAndHold() {
@@ -151,11 +151,11 @@ final class T60MenuBarIconTests: XCTestCase {
         XCTAssertEqual(MenuBarMeterFace.peakStep(position: 1), 30)
     }
 
-    func testPeakTickHiddenWhenUnderTheNeedle() {
+    func testPeakTickShownEvenAtTheNeedle() {
         var m = MenuBarMeterModel()
         for _ in 0..<24 { m.advance(rmsDBFS: 0, peakDBFS: -0.1, limitedFrames: 0, dt: 1.0 / 12) }
         XCTAssertEqual(m.face.needleStep, 60)
-        XCTAssertNil(m.face.peakStep, "needle pinned at the peak position")
+        XCTAssertEqual(m.face.peakStep, 30, "T72: drawn outside the arc, even with the needle pinned under it")
         var q = MenuBarMeterModel()
         for _ in 0..<24 { q.advance(rmsDBFS: -24, peakDBFS: -6, limitedFrames: 0, dt: 1.0 / 12) }
         XCTAssertNotNil(q.face.peakStep)
@@ -170,7 +170,7 @@ final class T60MenuBarIconTests: XCTestCase {
             m.advance(rmsDBFS: nil, peakDBFS: nil, limitedFrames: 0, dt: 1.0 / 12); t += 1.0 / 12
         }
         XCTAssertTrue(m.isAtRest(rmsDBFS: nil))
-        XCTAssertLessThan(t, 2.5, "parks within the peak tick's fall")
+        XCTAssertLessThan(t, 3.0, "parks within the peak tick's hold and fall")
         XCTAssertEqual(m.face, MenuBarMeterFace(kind: .metering, needleStep: 0))
         XCTAssertFalse(m.isAtRest(rmsDBFS: -25), "a signal wakes it")
         XCTAssertTrue(m.isAtRest(rmsDBFS: -80), "below −60 dBFS is silence")
@@ -223,6 +223,8 @@ final class T60MenuBarIconTests: XCTestCase {
         XCTAssertFalse(d.isProbing)
         // Silence: the needle parks, then the timer drops to the slow probe.
         reading = nil
+        for _ in 0..<20 { t += 1.0 / 12; d.tick(now: t) }
+        XCTAssertFalse(d.isProbing, "peak tick still falling")
         for _ in 0..<40 { t += 1.0 / 12; d.tick(now: t) }
         XCTAssertEqual(d.face, MenuBarMeterFace(kind: .metering, needleStep: 0))
         XCTAssertTrue(d.isProbing)

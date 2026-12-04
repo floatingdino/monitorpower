@@ -145,6 +145,24 @@ final class InsertHookTests: XCTestCase {
         XCTAssertEqual(level.rmsDBFS[0], 20 * log10(Double(amp)) - 3.0103, accuracy: 0.05)
         XCTAssertEqual(level.peakDBFS[1], CorrectionEngine.OutputLevel.floorDB)
         XCTAssertEqual(level.maxPeakDBFS, level.peakDBFS[0])
+        XCTAssertEqual(level.fastRMSDBFS[0], level.rmsDBFS[0], accuracy: 0.05, "T72: same steady-state reading")
+        XCTAssertEqual(level.maxFastRMSDBFS, level.fastRMSDBFS[0])
+    }
+
+    /// T72: the fast RMS (for the menu-bar VU needle) settles within ~150 ms of a step; the 300 ms RMS is far off.
+    func testFastOutputRMSFollowsAStepQuickly() throws {
+        let r = EQRenderer()
+        try r.setEQ(nil, immediate: true)
+        let frames = 480   // 10 ms
+        let amp: Float = 0.5
+        let buf = CycleBuffers(frames: frames, outChannels: 2) { _, i in amp * Float(sin(2 * Double.pi * 1_000 * Double(i) / 48_000)) }
+        let (keep, body) = CorrectionEngine.makeIOCycleBody(renderer: r, outputChannels: [0, 1], sampleRate: 48_000,
+                                                            tapFirstChannel: 2, tapChannelCount: 2)
+        for _ in 0..<15 { body(buf.inABL.unsafePointer, buf.outABL.unsafeMutablePointer, frames) }   // 150 ms
+        let level = try XCTUnwrap(CorrectionEngine.ioCycleStatus(keep).outputLevel)
+        let steady = 20 * log10(Double(amp)) - 3.0103
+        XCTAssertEqual(level.fastRMSDBFS[0], steady, accuracy: 0.5)
+        XCTAssertLessThan(level.rmsDBFS[0], steady - 1.5, "the 300 ms RMS is still rising")
     }
 
     /// The live swap path: the IO body adopts posted insert pairs on its next cycle.

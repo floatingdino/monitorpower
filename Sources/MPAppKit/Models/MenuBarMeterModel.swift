@@ -129,13 +129,14 @@ public struct VUNeedle: Equatable, Sendable {
     public var isAtRest: Bool { position < 0.002 && abs(velocity) < 0.01 }
 }
 
-/// Peak-hold tick: jumps up instantly, holds, then falls (in dB) so a full fall takes about 1.5 s.
+/// Peak-hold tick: jumps up instantly, holds for 1 s, then falls (in dB) and glides into the left stop. (T72: it
+/// used to vanish at −24 dBFS, still ≈ 3° clear of the stop, which read as the marker popping out.)
 public struct PeakHold: Equatable, Sendable {
-    public static let holdSeconds = 0.5
-    /// Fall rate after the hold, dB/s (24 dB, from 0 dBFS to where the tick leaves the scale, in ~1.5 s).
-    public static let fallDBPerSecond = 16.0
-    /// Below this the tick is not shown.
-    public static let floorDBFS = -24.0
+    public static let holdSeconds = 1.0
+    /// Fall rate after the hold, dB/s (from 0 dBFS to the left stop, −36 dBFS, in ≈ 1.8 s).
+    public static let fallDBPerSecond = 20.0
+    /// Below this the level is dropped; the tick is already drawn at (merged into) the left stop well above it.
+    public static let floorDBFS = -40.0
 
     public private(set) var levelDBFS: Double = -.infinity
     private var held: Double = 0
@@ -200,10 +201,11 @@ public struct MenuBarMeterFace: Hashable, Sendable {
 
 /// The live meter: feed it engine readings at the tick rate, read back the quantised face.
 public struct MenuBarMeterModel: Equatable, Sendable {
-    /// Animation rate while the needle moves.
-    public static let framesPerSecond = 12.0
-    /// Rate of the level probe while the needle rests at the left stop (no redraws happen at this rate).
-    public static let restProbePerSecond = 2.0
+    /// Animation rate while anything on the face moves (T72: was 12 fps). Only changed faces are redrawn.
+    public static let framesPerSecond = 30.0
+    /// Rate of the level probe while the face is at rest (no redraws happen at this rate); bounds the delay before
+    /// the needle starts moving when audio begins (T72: was 2 Hz, up to 500 ms).
+    public static let restProbePerSecond = 10.0
     /// RMS below this is silence (the needle's target is the left stop; −20 VU is −30 dBFS).
     public static let silenceDBFS = -60.0
     /// Peak at or above this lights the lamp.
@@ -241,20 +243,23 @@ public struct MenuBarMeterModel: Equatable, Sendable {
     /// Forget the limiter baseline (e.g. after the engine restarted and its counter went back to zero).
     public mutating func resetLimiterBaseline() { lastLimitedFrames = nil }
 
-    /// Needle parked, no peak tick, lamp out, and the input is silent: the timer can stop.
+    /// The face shows the resting meter and the input would keep it there: the timer can drop to the slow probe.
+    /// Judged on the quantised face, so a faint signal that cannot lift the needle off the stop (or a peak level
+    /// still decaying inside the stop's step) does not keep the fast timer running.
     public func isAtRest(rmsDBFS: Double?) -> Bool {
-        needle.isAtRest && !peak.isVisible && lampRemaining == 0 && Self.target(rmsDBFS: rmsDBFS) == 0
+        face == .still(.metering) && abs(needle.velocity) < 0.01
+            && MenuBarMeterFace.needleStep(position: Self.target(rmsDBFS: rmsDBFS)) == 0
     }
 
-    /// The quantised face to draw. The peak tick is only shown when it is clear of the needle.
+    /// The quantised face to draw. The peak tick is drawn wherever it is (T72: it used to be hidden when within
+    /// 4.5° of the needle or left of it, which with loud or compressed music hid it most of the time); it sits just
+    /// outside the arc, so it never covers the needle. At the left stop it merges into the stop.
     public var face: MenuBarMeterFace {
         let n = MenuBarMeterFace.needleStep(position: needle.position)
         var p: Int? = nil
         if peak.isVisible {
             let s = MenuBarMeterFace.peakStep(position: VUScale.position(peakDBFS: peak.levelDBFS))
-            let peakDeg = Double(s) * MenuBarMeterFace.peakStepDegrees
-            let needleDeg = Double(n) * MenuBarMeterFace.needleStepDegrees
-            if peakDeg - needleDeg >= 4.5 { p = s }
+            if s > 0 { p = s }
         }
         return MenuBarMeterFace(kind: .metering, needleStep: n, peakStep: p, lamp: lampRemaining > 0)
     }

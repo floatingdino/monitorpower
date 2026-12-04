@@ -103,6 +103,7 @@ extension EngineStatus {
                   addedLatencyFrames: s.latency?.addedFrames, restarts: s.restarts, lastRebuildReason: s.lastRebuildReason,
                   outputPeakDBFS: s.outputLevel?.maxPeakDBFS, outputRMSDBFS: s.outputLevel?.maxRMSDBFS,
                   effectsActive: s.hasPreInsert || s.hasPostInsert, effectsLatencyFrames: s.latency?.insertFrames ?? 0)
+        outputFastRMSDBFS = s.outputLevel?.maxFastRMSDBFS
         pairs = s.pairs.compactMap { p in
             ChannelPair(channels: p.channels).map {
                 EnginePairStatus(pair: $0, enabled: p.enabled, profileID: p.profileID, bypassed: p.bypassed,

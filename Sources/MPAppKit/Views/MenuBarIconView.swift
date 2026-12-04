@@ -23,7 +23,9 @@ public struct MenuBarIconView: View {
 
     public var body: some View {
         let k = kind
-        MenuBarMeterIcon(face: k.animates ? driver.face : .still(k))
+        // T72: one view type for every state (always an `Image(nsImage:)` of the same 22 × 16 pt size), and the face
+        // always comes from the driver, which owns the state → face mapping (including the restart grace period).
+        Image(nsImage: MenuBarMeterRenderer.image(for: driver.face))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("MonitorPower")
             .accessibilityValue(k.accessibilityValue)
@@ -36,27 +38,20 @@ public struct MenuBarIconView: View {
         driver.run(k) { [model] in
             let s = model.liveEngineStatus()
             guard s.isRunning else { return nil }
-            return MenuBarMeterDriver.Reading(rmsDBFS: s.outputRMSDBFS, peakDBFS: s.outputPeakDBFS,
-                                              limitedFrames: s.limitedFrames)
+            // T72: the fast (≈ 50 ms) RMS; the needle's VU ballistics do the integrating. The 300 ms RMS under it
+            // made the needle take over 1 s instead of 300 ms to settle.
+            return MenuBarMeterDriver.Reading(rmsDBFS: s.outputFastRMSDBFS ?? s.outputRMSDBFS,
+                                              peakDBFS: s.outputPeakDBFS, limitedFrames: s.limitedFrames)
         }
     }
 }
 
-/// Draws one face: the warning symbol for `.failed`, the cached VU template image otherwise.
-struct MenuBarMeterIcon: View {
-    let face: MenuBarMeterFace
-
-    var body: some View {
-        if face.kind == .failed {
-            Image(systemName: "exclamationmark.triangle")
-        } else {
-            Image(nsImage: MenuBarMeterRenderer.image(for: face))
-        }
-    }
-}
-
-/// Runs the meter while the kind is `.metering`: 12 fps while the needle moves, a 2 Hz level probe (no redraws)
-/// while it rests at the left stop with silent output, no timer at all in every other state.
+/// Owns the displayed face for every state. While the kind is `.metering` it runs the meter: 30 fps while the face
+/// moves, a 10 Hz level probe (no redraws) while it rests, no timer at all in every other state.
+///
+/// A restart of the running engine (device or format change: phase `.starting` / `.waitingForDevice` for a moment)
+/// keeps the meter on screen with the needle falling, for up to `restartGraceSeconds`, instead of swapping to the
+/// needle-less "waiting" dial and back (T72: that read as the meter disappearing).
 @MainActor @Observable
 final class MenuBarMeterDriver {
     struct Reading: Equatable, Sendable {
@@ -65,45 +60,58 @@ final class MenuBarMeterDriver {
         var limitedFrames: Int?
     }
 
+    /// How long a running meter stays up while the engine restarts.
+    static let restartGraceSeconds = 3.0
+
     /// The face to draw; only assigned when it changes, so an unchanged face never re-renders the label.
-    private(set) var face = MenuBarMeterFace.still(.metering)
+    private(set) var face = MenuBarMeterFace.still(.waiting)
 
     @ObservationIgnored private var meter = MenuBarMeterModel()
-    @ObservationIgnored private var kind: MenuBarIconKind?
+    /// The kind on screen (nil = stopped).
+    @ObservationIgnored private(set) var kind: MenuBarIconKind?
+    /// A `.waiting` kind held back by the restart grace, and when it arrived.
+    @ObservationIgnored private var pending: (kind: MenuBarIconKind, since: TimeInterval)?
     @ObservationIgnored private var read: (@MainActor () -> Reading?)?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var timerInterval: TimeInterval = 0
     @ObservationIgnored private var lastTick: TimeInterval = 0
-    /// Ticks run (for tests / measurements).
+    /// Ticks run and faces published (for tests / measurements).
     @ObservationIgnored private(set) var ticks = 0
+    @ObservationIgnored private(set) var faceChanges = 0
 
     init() {}
 
     /// Switch to `kind`; `read` supplies the engine's levels (nil = not running).
-    func run(_ kind: MenuBarIconKind, read: @escaping @MainActor () -> Reading?) {
-        guard kind != self.kind else { return }
-        self.kind = kind
+    func run(_ kind: MenuBarIconKind, now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+             read: @escaping @MainActor () -> Reading?) {
         self.read = read
-        meter = MenuBarMeterModel()
-        set(.still(kind))
-        if kind.animates { schedule(1 / MenuBarMeterModel.framesPerSecond) } else { stopTimer() }
+        if kind == self.kind { pending = nil; return }   // back to running within the grace: keep the needle's state
+        if self.kind == .metering, kind == .waiting {
+            if pending == nil { pending = (kind, now) }
+            if timer == nil { schedule(1 / MenuBarMeterModel.framesPerSecond) }
+            return
+        }
+        apply(kind)
     }
 
     func stop() {
         stopTimer()
         kind = nil
+        pending = nil
     }
 
     var isTimerRunning: Bool { timer != nil }
     var isProbing: Bool { timer != nil && timerInterval > 1 / MenuBarMeterModel.framesPerSecond }
+    var isInRestartGrace: Bool { pending != nil }
 
     /// One step (the timer calls this; tests call it with an explicit time).
     func tick(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard kind == .metering else { stopTimer(); return }
+        if let p = pending, now - p.since >= Self.restartGraceSeconds { apply(p.kind); return }
         ticks += 1
         let dt = lastTick == 0 ? 1 / MenuBarMeterModel.framesPerSecond : now - lastTick
         lastTick = now
-        let r = read?() ?? Reading()
+        let r = pending == nil ? (read?() ?? Reading()) : Reading()
         meter.advance(rmsDBFS: r.rmsDBFS, peakDBFS: r.peakDBFS, limitedFrames: r.limitedFrames, dt: dt)
         set(meter.face)
         let resting = meter.isAtRest(rmsDBFS: r.rmsDBFS)
@@ -111,7 +119,17 @@ final class MenuBarMeterDriver {
         if resting, timerInterval != slow { schedule(slow) } else if !resting, timerInterval != fast { schedule(fast) }
     }
 
-    private func set(_ f: MenuBarMeterFace) { if f != face { face = f } }
+    private func apply(_ kind: MenuBarIconKind) {
+        self.kind = kind
+        pending = nil
+        meter = MenuBarMeterModel()
+        set(.still(kind))
+        if kind.animates { schedule(1 / MenuBarMeterModel.framesPerSecond) } else { stopTimer() }
+    }
+
+    private func set(_ f: MenuBarMeterFace) {
+        if f != face { face = f; faceChanges += 1 }
+    }
 
     private func schedule(_ interval: TimeInterval) {
         stopTimer()
@@ -120,7 +138,8 @@ final class MenuBarMeterDriver {
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        t.tolerance = interval * 0.2
+        // Animation: 10 % (≤ 3.3 ms) so frames stay even; probe: 20 ms of coalescing slack (wake-up ≤ 120 ms).
+        t.tolerance = interval < 0.05 ? interval * 0.1 : 0.02
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -133,7 +152,11 @@ final class MenuBarMeterDriver {
     }
 }
 
-/// Template images of the dial, 22 × 16 pt, drawn by handler (crisp at any backing scale) and cached per face.
+/// Template images of the dial, 22 × 16 pt, cached per face (the quantised face is the render key, so an unchanged
+/// face is never redrawn). Each image carries pre-rendered @1x and @2x bitmaps (T72: was a drawing-handler image,
+/// whose handler runs in whatever context draws it and needs `NSGraphicsContext.current`; a bitmap is fixed pixels,
+/// so what the tests check is what the menu bar shows). Every kind, `.failed` included, is the same size, so the
+/// status item never changes width.
 /// (A variant inside a thin rounded meter-face outline was tried and dropped: at 1x the outline dominated and the
 /// dial had to shrink to fit the peak tick.)
 @MainActor
@@ -141,19 +164,35 @@ enum MenuBarMeterRenderer {
     static let size = CGSize(width: 22, height: 16)
 
     private static var cache: [MenuBarMeterFace: NSImage] = [:]
-    private static let cacheLimit = 512
+    private static let cacheLimit = 1024
+    /// Images rendered (cache misses), for tests.
+    private(set) static var renders = 0
 
     static func image(for face: MenuBarMeterFace) -> NSImage {
         if let img = cache[face] { return img }
-        let img = NSImage(size: size, flipped: false) { _ in
-            draw(face)
-            return true
-        }
+        let img = NSImage(size: size)
+        img.addRepresentation(bitmap(face, scale: 1))
+        img.addRepresentation(bitmap(face, scale: 2))
         img.isTemplate = true
         img.accessibilityDescription = "MonitorPower"
         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[face] = img
+        renders += 1
         return img
+    }
+
+    /// `face` drawn into a bitmap at `scale` (1 or 2) pixels per point, black on clear.
+    static func bitmap(_ face: MenuBarMeterFace, scale: Int) -> NSBitmapImageRep {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale,
+                                   pixelsHigh: Int(size.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                                   bitsPerPixel: 0)!
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        draw(face)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
     }
 
     /// Dial geometry (points, origin bottom-left): pivot at the bottom centre, scale arc of radius `radius`.
@@ -169,6 +208,7 @@ enum MenuBarMeterRenderer {
     /// Draws `face` into the current graphics context (black; the image is a template).
     static func draw(_ face: MenuBarMeterFace) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        if face.kind == .failed { drawWarning(ctx); return }
         let R = radius
         let dialAlpha: CGFloat = (face.kind == .bypassed || face.kind == .safeMode) ? 0.4 : 1
         let dial = NSColor.black.withAlphaComponent(dialAlpha).cgColor, ink = NSColor.black.cgColor
@@ -234,5 +274,25 @@ enum MenuBarMeterRenderer {
             ctx.setLineWidth(1.25)
             ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
         }
+    }
+
+    /// `.failed`: a warning triangle with an exclamation mark, drawn (not an SF Symbol) so it is the same size as
+    /// the dial and cannot come back empty.
+    static func drawWarning(_ ctx: CGContext) {
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.setFillColor(NSColor.black.cgColor)
+        ctx.setLineWidth(1.25)
+        ctx.setLineJoin(.round)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: 11, y: 14.5))
+        ctx.addLine(to: CGPoint(x: 18.5, y: 1.5))
+        ctx.addLine(to: CGPoint(x: 3.5, y: 1.5))
+        ctx.closePath()
+        ctx.strokePath()
+        ctx.setLineWidth(1.5)
+        ctx.move(to: CGPoint(x: 11, y: 10))
+        ctx.addLine(to: CGPoint(x: 11, y: 6))
+        ctx.strokePath()
+        ctx.fillEllipse(in: CGRect(x: 10.1, y: 3.2, width: 1.8, height: 1.8))
     }
 }

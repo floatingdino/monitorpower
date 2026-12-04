@@ -157,6 +157,8 @@ Added by the user later on 2026-12-04 (agent D = T57+T58 in new files, coordinat
 
 | T71 | review (view only; `SetupAssistantModel.takeShortcut` kept, unused by the UI) | T54 | `Sources/MPAppKit/Views/SetupAssistantView.swift` (coordinator) | Remove the "Know what you need? Go straight there" shortcut buttons from the setup assistant's first step: redundant with the Speakers/Headphones choice. |
 
+| T72 | review (causes: needle smoothed twice — engine 300 ms RMS under the VU ballistics — now a 50 ms RMS; 30 fps, 10 Hz rest check; peak tick was hidden whenever it sat within 4.5° of the needle, now always drawn; meter stays up through engine restarts ≤ 3 s; whole-icon blanking not reproduced; not seen live, CPU at 30 fps not measured) | T60 | `Sources/MPAppKit/Models/MenuBarMeterModel.swift`, `Views/MenuBarIconView.swift`, their tests (agent L) | User (live): the menu-bar peak monitor's update rate seems slow and it sometimes disappears. Make the needle/peak marker update smoothly (was 12 fps, 2 Hz probe at rest) and find and fix why the meter (peak marker or whole icon) vanishes. |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

@@ -647,6 +647,22 @@ picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
   interaction hooks and was not changed). Previews: `target-editor-profile`, `target-editor-profile-dark`,
   `target-editor-flat-dark`.
 
+## Menu-bar icon (T60, T72)
+
+`MenuBarIconView` (the `MenuBarExtra` label) shows one `Image(nsImage:)` for every state: a 22 × 16 pt template image
+with pre-rendered @1x and @2x bitmaps, cached per quantised `MenuBarMeterFace` (needle in 1.5° steps, peak tick in 3°
+steps, lamp; adjacent needle steps differ in pixels, so an equal face is an identical image). `MenuBarMeterDriver`
+owns the face. While the kind is `.metering` a main-run-loop timer (`.common` modes) reads `AppModel.liveEngineStatus()`
+at 30 fps while anything on the face moves and at 10 Hz while the face is at rest (no faces published, so no label
+re-renders at rest); every other kind has no timer. The needle is driven by the engine's fast output RMS
+(`EngineStatus.outputFastRMSDBFS`, ≈ 50 ms; `CorrectionEngine.OutputLevel.fastRMSDBFS`) through VU ballistics
+(99 % in ≈ 300 ms); the 300 ms RMS the output monitor shows would have smoothed it twice (over 1 s to settle). Peak
+tick: instant attack, 1 s hold, 20 dB/s fall, always drawn while above the left stop (it sits outside the arc, so it
+never covers the needle). Lamp: peak ≥ −1 dBFS or the limiter counter rising, held 1 s. A `.starting` /
+`.waitingForDevice` phase while metering (an engine rebuild) keeps the meter up with the needle falling for up to 3 s
+before showing the waiting dial. Tests: `T60MenuBarIconTests`, `T72MenuBarMeterTests` (every face has ink at both
+scales and the same size; state transitions; wake from rest; no redraws at rest).
+
 ## Offscreen previews
 
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views

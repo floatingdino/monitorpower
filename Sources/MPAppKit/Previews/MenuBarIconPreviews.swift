@@ -26,6 +26,7 @@ enum MenuBarIconPreviews {
         [
             .init(id: "rest (silent)", face: metering(rms: nil, peak: nil)),
             .init(id: "−24 dBFS RMS", face: metering(rms: -24, peak: -12)),
+            .init(id: "−14 dBFS, compressed (peak −6)", face: metering(rms: -14, peak: -6)),
             .init(id: "−14 dBFS (≈ −4 VU)", face: metering(rms: -14, peak: -4)),
             .init(id: "−8 dBFS (≈ +2 VU)", face: metering(rms: -8, peak: -2.5)),
             .init(id: "pinned, limiter", face: metering(rms: -3, peak: 0, limited: true)),
@@ -37,28 +38,10 @@ enum MenuBarIconPreviews {
         ]
     }
 
-    /// A pixel-exact bitmap of `face` at `scale` (1 or 2), as a template image.
+    /// A pixel-exact bitmap of `face` at `scale` (1 or 2), as a template image (the renderer's own bitmap).
     static func bitmap(_ face: MenuBarMeterFace, scale: Int) -> NSImage {
-        let size = MenuBarMeterRenderer.size
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
-                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        rep.size = size
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        if face.kind == .failed {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-            if let sym = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)?
-                .withSymbolConfiguration(cfg) {
-                let s = sym.size
-                sym.draw(in: CGRect(x: (size.width - s.width) / 2, y: (size.height - s.height) / 2, width: s.width, height: s.height))
-            }
-        } else {
-            MenuBarMeterRenderer.draw(face)
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        let img = NSImage(size: size)
-        img.addRepresentation(rep)
+        let img = NSImage(size: MenuBarMeterRenderer.size)
+        img.addRepresentation(MenuBarMeterRenderer.bitmap(face, scale: scale))
         img.isTemplate = true
         return img
     }
@@ -67,7 +50,7 @@ enum MenuBarIconPreviews {
         let scale: Int
 
         var body: some View {
-            let cols = Array(repeating: GridItem(.fixed(196), spacing: 12), count: 5)
+            let cols = Array(repeating: GridItem(.fixed(196), spacing: 12), count: 6)
             VStack(alignment: .leading, spacing: 10) {
                 Text("Menu-bar VU icon · @\(scale)x pixels shown ×\(8 / scale) (8× point size)")
                     .font(.headline)
@@ -102,7 +85,7 @@ enum MenuBarIconPreviews {
     }
 
     static func render(save: (String, AnyView, CGSize, Bool) -> Void) -> [String] {
-        let size = CGSize(width: 1080, height: 470)
+        let size = CGSize(width: 1290, height: 470)
         for scale in [2, 1] {
             for dark in [false, true] {
                 save("menubar-icon-\(scale)x-\(dark ? "dark" : "light")", AnyView(Sheet(scale: scale)), size, dark)

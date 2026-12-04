@@ -20,6 +20,15 @@ Offscreen renders show controls in their inactive-window (grey) look.
 
 ## The menu
 
+The menu-bar icon is a small VU meter while the correction runs: the needle shows the corrected output's loudness (RMS; 0 VU =
+−10 dBFS, so normalised streaming music sits a little left of 0 VU), the short tick just outside the scale holds the
+recent peak for a second and then glides back to the left stop (it reaches the heavy part of the scale when peaks come
+within 3 dB of full scale), and the dot top right lights when peaks reach −1 dBFS or the safety limiter acts. The needle
+rests at the left stop when nothing plays and starts moving within about a tenth of a second when audio begins. While
+bypassed the dial is dimmed and struck through; while the correction starts (or restarts after a device change for
+longer than a few seconds) it shows the dial without a needle; a warning triangle means it failed. With Reduce Motion on,
+the needle stays still at mid-scale.
+
 Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`):
 
 - **Correction switch.** There is no separate on/off: while MonitorPower is open, the correction is active. The switch

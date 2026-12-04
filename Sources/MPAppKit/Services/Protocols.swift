@@ -146,6 +146,8 @@ public struct EngineStatus: Equatable, Sendable {
     /// Output meter after EQ + effects (loudest channel), dBFS; nil when not running.
     public var outputPeakDBFS: Double?
     public var outputRMSDBFS: Double?
+    /// RMS over ~50 ms (T72, for the menu-bar VU needle, which applies its own ballistics); nil = use `outputRMSDBFS`.
+    public var outputFastRMSDBFS: Double?
     /// Effects (Audio Unit chains) currently in the output path.
     public var effectsActive: Bool
     /// Latency of the effects, frames (part of `addedLatencyFrames`).

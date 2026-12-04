@@ -10,7 +10,7 @@ to be checked with you present, start with [first-run-checklist.md](first-run-ch
 Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
 `menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
 `wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
-`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
+`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-levels.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`, the setup assistant `setup-1-subject.png` …
 `setup-4-headphones-dark.png`). That directory is git-ignored. Regenerate it with
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
@@ -50,7 +50,7 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   works, but it can sound a few dB quieter than with correction off, and apps playing to other outputs are moved to
   this one. Click it for the reason in plain words (e.g. the output's left and right channels are on separate
   streams) and the technical detail. Quitting and reopening MonitorPower retries the normal capture.
-- **Hear yourself (sidetone)** toggle ([Sidetone](#sidetone)).
+- **Hear yourself** switch: your inputs, after their effects, in your headphones ([Hear yourself](#hear-yourself-sidetone)).
 - **Options…** (the Options window: profiles with their target and tone controls, devices, targets, microphones,
   effects, monitoring, settings) and **Quit MonitorPower**.
 
@@ -455,14 +455,13 @@ source (or a second, trusted mic) look flatter in the treble, not worse. This Ma
 +2.7 dB around 8 kHz) has the response shape, so it most plausibly needs Invert **off** (a judgement from the curve's
 shape, not verified against a reference). The parsers have been tested on hand-written fixtures plus that file.
 
-Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`. Manage them in
-Options → Microphones.
+Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`; the Measure
+wizard's mic-calibration row lists them. To remove one, move its file from that folder to the Trash.
 
 ## Calibrating a mic from a reference
 
 No cal file for a mic (a second measurement mic, a lavalier, an interface input)? Derive one by comparing it with
-something already known. In the app: **Options → Microphones → Calibrate a microphone…**, or **No file? Calibrate a
-mic…** under the Measure wizard's mic-calibration row. On the command line: `mpcal miccal` (see the
+something already known. In the app: **No file? Calibrate a mic…** under the Measure wizard's mic-calibration row. On the command line: `mpcal miccal` (see the
 [CLI reference](cli.md#miccal)).
 
 **In the app** (`miccal-1-method.png` … `miccal-6-save.png`):
@@ -486,7 +485,7 @@ mic…** under the Measure wizard's mic-calibration row. On the command line: `m
    coverage), and a chart of the curve with the untrusted ends shaded grey. Changing the reference file, its Invert
    option or the known response re-derives from the same sweeps without playing again.
 6. *Save*: name (the file name), optional serial number, REW/Dayton or miniDSP layout. **Save to calibration library**
-   adds it to Options → Microphones; **Save a copy…** writes it anywhere. Then **Use this calibration for <input> now**
+   adds it to the list the Measure wizard offers; **Save a copy…** writes it anywhere. Then **Use this calibration for <input> now**
    makes it the input's calibration: the Measure wizard selects it for that input (with Invert off).
 
 **Methods**
@@ -536,7 +535,9 @@ A **profile** is a set of PEQ filters plus a preamp, with optional snapshots of 
 settings and the fits made for other targets, notes, attribution, and effects chains. Profiles live in `~/Library/Application Support/MonitorPower/Profiles/` and are shared
 with `mpcal`.
 
-Options → **Profiles** (`more-profiles.png`): list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
+Options → **Profiles** (`more-profiles.png`): at the top, the current output's profile and the **output monitor**
+(level meter with peak hold, peak, RMS, added latency, DSP load, effects and limiter; the live spectrum is drawn
+behind the plot when the profile you are looking at is the one playing). Below it: list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
 a live plot and a headroom warning. **Target** switches the profile's target curve without measuring again
 ([details](#switching-targets-without-measuring-again)). **Live audition** plays your edits through the running
 engine. Use Save or Revert. Import and export are below.
@@ -602,60 +603,71 @@ have never been loaded**, AUv3 effects are untested, and commercial plug-ins may
 
 ---
 
-## Sidetone
+## Hear yourself (sidetone)
 
-"Hear yourself": plays your mic into your headphones, with gain (default −20 dB), a low cut, a limiter (−6 dBFS
-ceiling) and mute. Menu toggle; settings in Options → **Monitoring** (`more-monitoring.png`).
+"Hear yourself" plays your microphone into your headphones **after its input effects** (T68): it is the **My
+headphones** destination of the inputs in Options → **Microphones** (see [Input effects](#input-effects-a-separate-effect-path-per-input)),
+switched from the menu. There is no separate, effect-less sidetone any more.
+
+- **Menu switch on**: every input's "My headphones" send plays. If no input goes to your headphones yet, input 1 of
+  the selected input device (or the channel your old sidetone used) gets one, at the old sidetone level (−20 dB unless
+  you had changed it) and on your old sidetone output when it still exists; the inputs then start (microphone access
+  and the headphone confirmation first).
+- **Menu switch off**: the headphone sends are turned off; inputs going to other apps ("MonitorPower Mic") keep
+  running. Turning it on again brings back exactly those sends. The menu switch and the "My headphones" ticks in the
+  Microphones tab always show the same state.
+- Level, pan, effects and the headphone output/channels are set per input in the Microphones tab. Nothing starts by
+  itself at launch.
 
 Safety rules:
 
 - **Refused outright** for built-in speakers, outputs named like speakers (HomePod, soundbar, Sonos, "TV", …) and
   MonitorPower Output.
 - **Any physical output needs your one-time confirmation** "I'm listening on headphones on …" per device and data
-  source (`sidetone-confirm.png`).
-- If the output changes to something not allowed (unplugging from the jack, a switch to speakers), sidetone
-  **auto-mutes immediately** ("Muted: …") and refuses to unmute until an allowed output is back. It never unmutes by
-  itself.
-- Latency guidance: under 10 ms none, 10–20 ms slightly hollow, 20–30 ms noticeable, over 30 ms distracting.
-  Bluetooth always gets "use wired headphones" (100–250 ms).
+  source (`sidetone-confirm.png`, `menu-sidetone-confirm.png`). **Cancel** turns the switch back off.
+- If the output changes to something not allowed (unplugging from the jack, a switch to speakers), the headphone send
+  is **muted immediately** ("Muted: …" in the menu) and stays muted until you turn the inputs off and on again on
+  headphones.
+- Bluetooth headphones add 100–250 ms: hearing yourself over Bluetooth sounds like an echo. Use wired headphones.
 
-> **Interfaces whose headphone jack mirrors the monitor outputs (the Scarlett 2i4: outputs 1–2) will play sidetone
-> through the speakers too.** MonitorPower can't detect this. Turn the monitors off before confirming.
+Not carried over from the old sidetone: its fixed low cut (add a high-pass effect such as Apple's AUHipass to the
+input instead) and its −6 dBFS safety limiter (add AUPeakLimiter if you want one).
 
-Unverified on real headphones. Tested on virtual devices and with fakes only. Ducking (lowering sidetone when system
-audio is loud) is not implemented.
+> **Interfaces whose headphone jack mirrors the monitor outputs (the Scarlett 2i4: outputs 1–2) will play your
+> microphone through the speakers too.** MonitorPower can't detect this. Turn the monitors off before confirming.
+
+Unverified on real headphones. Tested on virtual devices and with fakes only.
 
 ---
 
 ## Input effects (a separate effect path per input)
 
-Options → Monitoring → **Input effects** (`more-monitoring-inputs.png`) gives every input of an interface its own
+Options → Microphones (`more-monitoring-levels.png`, `more-monitoring-inputs.png`) shows the selected input device's
+channels with **live level meters** as soon as the tab is open — before you set anything up. This only measures:
+nothing is played, and the meters stop when you leave the tab. Without microphone access the tab says so and offers
+**Allow Microphone Access…** (or **Open Microphone Settings** when it was turned off); with no input device connected it
+says that too. The device menu marks your default input. Each input can then get its own
 plug-ins, independent of the speaker correction. Typical uses: EQ and a compressor on a vocal mic you monitor in
 headphones, a stereo keyboard on inputs 1–2 with its own reverb, a cleaned-up mic sent to other apps.
 
-1. Pick the **input device**.
-2. Group its inputs into **strips**: **All mono** (one strip per input), **Stereo pairs** (1–2, 3–4, …), or add a
-   **Mono strip** / **Stereo strip** on free inputs. A strip's channel menu (e.g. "In 3 · mono") offers only inputs no
-   other strip uses; an input can be in one strip only. Inputs in no strip are listed as "Not processed".
-3. Per strip: a name, **Add effect** (Audio Units, same editor as the Effects tab; each strip has its own), **FX** on/off
-   (bypass the whole chain), **Mute**, **Trim** (input level before the effects), **Pan** for a mono strip or
-   **Balance** for a stereo one, and a live meter (after the effects, before mute — a muted strip still shows its input).
-4. **Add route** — where the strip is heard:
-   - **Monitor output**: an output device and a pair (or one channel), e.g. your interface's headphone outputs 3–4.
-     Mono strips are panned (centre = −3 dB per side), stereo strips balanced.
-   - **Sidetone**: like Monitor but without pan (a mono mic goes to both ears at full level).
-   - **Processed microphone** (only with the driver installed): sends the strip to "MonitorPower Mic" for other apps.
-     If the "Processed microphone" section below also runs, both are mixed into MonitorPower Mic.
-   Each route has its own level and on/off switch.
-5. Turn on **Run input effects**. The latency per destination appears under each strip ("6.0 ms → Headphones").
+1. Pick the **input device** (its channels' levels show at once).
+2. **Use inputs as**: **All mono** (one input per channel), **Stereo pairs** (1–2, 3–4, …), or **Add input** (mono or
+   stereo) on free channels. An input's channel menu (e.g. "In 3 · mono") offers only channels no other input uses.
+3. Per input: a name, In/Out meters, **Mute**, **Level** (before the effects), **Pan** (mono) or **Balance** (stereo,
+   headphones only), and **Effects** (Audio Units, same editor as the Effects tab; an **On** switch bypasses them all).
+4. **Goes to**: **Other apps (MonitorPower Mic)** (only with the driver installed) and/or **My headphones** (an output
+   device and channels, e.g. your interface's outputs 3–4, with its own level). The menu's **Hear yourself** switch
+   turns all "My headphones" sends on or off ([Hear yourself](#hear-yourself-sidetone)).
+5. Turn the device's inputs **On**. The status line says where they play; the latency per destination appears under
+   each input ("6.0 ms → Headphones").
 
 Mono plug-ins on mono strips: a mono strip runs its plug-ins in mono when they all support it; if one doesn't, the
 strip runs them in "dual mono" (the mic feeds both sides, the left result is used) — you don't need to do anything.
 A plug-in that only works in mono can't run on a stereo strip; it passes audio through unchanged.
 
-Safety is the same as for the sidetone: built-in speakers and speaker-named outputs are **refused**, any other
-physical output is used only after you confirm "I'm using headphones on this output" once (shared with the
-sidetone), and a switch to speakers while running **mutes** the input effects. On the Scarlett 2i4 the headphone jack
+Safety: built-in speakers and speaker-named outputs are **refused**, any other physical output is used only after you
+confirm "I'm using headphones on this output" once (shared with Hear yourself), and a switch to speakers while running
+**mutes** that destination. On the Scarlett 2i4 the headphone jack
 mirrors the monitors (outputs 1–2): turn the monitors off before confirming. Input effects never start by themselves;
 quitting stops them. Changes are saved immediately in `input-strips.json` (separate from your profiles) and applied
 live while running.
@@ -667,7 +679,7 @@ Unverified on real interfaces and headphones; tested offline and on virtual devi
 ## Processed microphone (optional, needs the driver)
 
 After installing the driver (`Driver/install.sh`, [first-run checklist step 6](first-run-checklist.md#6-optional-install-the-virtual-driver)),
-Options → Monitoring shows **Processed microphone**: pick the mic and channel, **Send to MonitorPower Mic**, and add input
+Options → Microphones shows **Processed microphone**: pick the mic and channel, **Send to MonitorPower Mic**, and add input
 effects. Other apps then record "MonitorPower Mic" with your processing applied.
 
 - **Use for all apps** makes MonitorPower Mic the system default input. Turning it off or quitting restores your

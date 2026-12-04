@@ -313,8 +313,11 @@ enum PluginEditorPresenter {
     static func close(slotID: UUID) { open[slotID]?.panel.close() }
 }
 
-// MARK: - Monitoring tab: inputs (with effects, to other apps and/or headphones) + quick "hear yourself"
+// MARK: - Microphones tab (tag "monitoring"): the inputs, with live levels, effects and where they go
 
+/// The Options window's Microphones tab: the input section (T66: live levels of the selected device's channels as
+/// soon as the tab is visible). Hearing yourself is an input sent to "My headphones" (T68); the menu's
+/// "Hear yourself" switch turns those sends on and off.
 struct MonitoringTab: View {
     let app: AppModel
 
@@ -322,56 +325,34 @@ struct MonitoringTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 InputStripsSection(model: app.inputFX)
-                SidetoneSection(model: app.sidetone, compact: false)
             }
             .padding(12)
         }
+        .onAppear { app.inputFX.beginLevelMetering() }
+        .onDisappear { app.inputFX.endLevelMetering() }
     }
 }
 
-/// Sidetone controls. `compact` = the menu's one-line toggle (+ prompt and auto-muted state).
+/// The menu's "Hear yourself" row (T68): one switch over the inputs' "My headphones" sends, plus the headphone
+/// confirmation, the auto-muted state, problems and the latency.
 struct SidetoneSection: View {
-    @Bindable var model: SidetoneModel
-    var compact: Bool
+    let model: SidetoneModel
+    /// Kept for call sites; the row is always the compact menu row (the standalone sidetone box is gone, T68).
+    var compact: Bool = true
 
     var body: some View {
-        if compact {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })) {
-                    Label("Hear yourself (sidetone)", systemImage: "mic.and.signal.meter")
-                }
-                .toggleStyle(.switch).controlSize(.small).font(.callout)
-                details(compactMode: true)
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })) {
+                Label("Hear yourself", systemImage: "mic.and.signal.meter")
             }
-        } else {
-            GroupBox("Hear yourself (quick) — one microphone straight to your headphones, no effects") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Hear yourself", isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })).toggleStyle(.switch)
-                    LabeledContent("Level") {
-                        Slider(value: Binding(get: { model.settings.gainDB }, set: { model.setGain($0.rounded()) }), in: -60...12)
-                            .accessibilityLabel("Sidetone level").accessibilityValue("\(Int(model.settings.gainDB)) dB")
-                        Text("\(Int(model.settings.gainDB)) dB").monospacedDigit().frame(width: 56, alignment: .trailing)
-                    }
-                    Picker("Low cut", selection: Binding(get: { model.settings.highPassHz ?? 0 }, set: { model.setHighPass($0 > 0 ? $0 : nil) })) {
-                        Text("Off").tag(0.0); Text("80 Hz").tag(80.0); Text("100 Hz").tag(100.0); Text("150 Hz").tag(150.0)
-                    }
-                    .frame(maxWidth: 260)
-                    Toggle("Mute", isOn: Binding(get: { model.isMuted }, set: { model.setMuted($0) })).disabled(!model.isOn)
-                    details(compactMode: false)
-                    Text("Headphones only. MonitorPower refuses speakers, mutes itself if the output changes to speakers, and asks you to confirm each headphone output once. For effects on your voice, or to send it to other apps, use Inputs above (don't run both on the same microphone, or you hear yourself twice).")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if !model.app.settings.settings.sidetoneConfirmations.isEmpty {
-                        Button("Forget confirmed headphone outputs (\(model.app.settings.settings.sidetoneConfirmations.count))") { model.forgetConfirmations() }
-                            .controlSize(.small)
-                    }
-                }
-                .padding(4)
-            }
+            .toggleStyle(.switch).controlSize(.small).font(.callout)
+            .help("Plays your inputs (after their effects) to your headphones. Set them up in Options → Microphones.")
+            details
         }
     }
 
     @ViewBuilder
-    private func details(compactMode: Bool) -> some View {
+    private var details: some View {
         if let c = model.confirmation {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Are you listening on headphones on **\(c.outputName)**?").font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -388,14 +369,16 @@ struct SidetoneSection: View {
             Label("Muted: \(r)", systemImage: "speaker.slash.fill").font(.caption.weight(.semibold)).foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if model.isOn, let l = model.latency {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(String(format: "Latency %.1f ms", l.milliseconds)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if let g = l.guidance { Text(g).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            }
+        ForEach(model.problems, id: \.self) { p in
+            Text(p).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        }
+        if model.isOn, let l = model.latencyText {
+            Text("Latency \(l) · effects and level in Options → Microphones").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         if let e = model.error {
-            ErrorBanner(error: e, onRecover: nil, onDismiss: { model.error = nil })
+            ErrorBanner(error: e, onRecover: { a in if let url = a.settingsURL { model.app.environment.urlOpener.open(url) } },
+                        onDismiss: { model.error = nil })
         }
     }
 }

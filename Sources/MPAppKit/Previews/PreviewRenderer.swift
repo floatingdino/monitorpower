@@ -207,21 +207,35 @@ public enum PreviewRenderer {
         effects.add(missing, position: .postEQ)
         if let r = effects.rows(.postEQ).last { effects.setMix(r.id, 0.35); effects.setBypass(r.id, true) }
 
-        // Sidetone: the confirmation prompt, then running.
-        app.sidetone.start()
         let manager = app.makeProfileManager()
         manager.selectedProfileID = effects.profileID
         let moreSize = CGSize(width: 900, height: 640)
+        // T66: the Microphones tab before anything is set up: live levels of the default input's channels.
+        app.inputFX.beginLevelMetering()
+        await waitForLevels(app.inputFX)
+        if app.inputFX.levelState != .running || app.inputFX.channelLevels.isEmpty { problems.append("input levels preview: not running") }
+        save("more-monitoring-levels", MoreWindowView(manager: manager, effects: effects, initialTab: "monitoring"), size: moreSize)
+        // "Hear yourself" (T68: the menu switch over the inputs' "My headphones" sends): the confirmation prompt, then running.
+        app.sidetone.start()
         save("sidetone-confirm", MoreWindowView(manager: manager, effects: effects, initialTab: "monitoring"), size: moreSize)
         save("menu-sidetone-confirm", MenuBarView(model: app), size: CGSize(width: 340, height: 640))
         app.sidetone.confirmHeadphones()
         app.processedMic.setInput(PreviewDevices.interface.uid)
         app.processedMic.start()
         await InputFXPreviewScenario.prepare(app)   // per-input strips (T27)
+        await waitForLevels(app.inputFX)   // the overview follows the selected device (8 channels)
+        if !app.sidetone.isOn { problems.append("hear-yourself preview: not on") }
 
         save("menu", MenuBarView(model: app), size: CGSize(width: 340, height: 600))
         save("menu-dark", MenuBarView(model: app), size: CGSize(width: 340, height: 600), dark: true)
         save("more-profiles", MoreWindowView(manager: manager, effects: effects, initialTab: "profiles"), size: CGSize(width: 900, height: 760))
+        // T69: the profile that is playing, so the editor's plot carries the live spectrum under the output monitor.
+        if let active = app.activeProfile?.profile?.id {
+            let shown = manager.selectedProfileID
+            manager.selectedProfileID = active
+            save("more-profiles-active", MoreWindowView(manager: manager, effects: effects, initialTab: "profiles"), size: CGSize(width: 900, height: 760))
+            manager.selectedProfileID = shown
+        }
         save("more-devices", MoreWindowView(manager: manager, effects: effects, initialTab: "devices"), size: moreSize)
         // Channel pairs (T25): the interface's outputs 3–4 (headphone amp) with their own profile next to the monitors.
         let pairProfile = app.profiles.first { $0.kind == .headphones } ?? app.profiles.last
@@ -236,7 +250,6 @@ public enum PreviewRenderer {
         save("more-monitoring-inputs", ScrollView { InputStripsSection(model: app.inputFX).padding(12) }, size: CGSize(width: 900, height: 900))
         if !app.inputFX.isRunning || app.inputFX.strips.count != 3 { problems.append("input-fx preview: strips not running") }
         save("more-settings", MoreWindowView(manager: manager, effects: effects, initialTab: "settings"), size: moreSize)
-        save("more-microphones", MoreWindowView(manager: manager, effects: effects, initialTab: "mics"), size: moreSize)
         // Target switched without recalibrating (T28): the measured profile refitted to B&K 1974, the original target one click away.
         await manager.retargetSelected(to: "room.bk-1974")
         if let e = manager.error { problems.append("retarget: \(e.title): \(e.message)") }

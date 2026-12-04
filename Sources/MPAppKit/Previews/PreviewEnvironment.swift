@@ -193,8 +193,14 @@ final class PreviewMeter: InputMeterControlling {
     func start() throws {}
     func stop() {}
     func read() -> [InputLevelMeter.Level] {
-        Array([InputLevelMeter.Level(peakDBFS: -24.5, rmsDBFS: -33.0, clipped: false),
-               InputLevelMeter.Level(peakDBFS: -61, rmsDBFS: -70, clipped: false)].prefix(channels))
+        let first = [InputLevelMeter.Level(peakDBFS: -24.5, rmsDBFS: -33.0, clipped: false),
+                     InputLevelMeter.Level(peakDBFS: -61, rmsDBFS: -70, clipped: false)]
+        // More channels (the Microphones tab's overview, T66): steady invented levels, some silent.
+        return (0..<channels).map { c in
+            if c < first.count { return first[c] }
+            let p = c % 3 == 2 ? InputLevelMeter.floorDB : -12.0 - Double(c * 7 % 23)
+            return InputLevelMeter.Level(peakDBFS: p, rmsDBFS: p <= InputLevelMeter.floorDB ? p : p - 9, clipped: false)
+        }
     }
 }
 

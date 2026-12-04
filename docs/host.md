@@ -372,16 +372,13 @@ third-party plug-ins in strips, device unplug/rate change during input FX, CPU w
 
 ## How the app presents this (MPAppKit, T22 — see docs/app.md)
 
-* **Effects** (More → Effects): per profile; rows from the persisted `PluginChainState` (no unit needed to list, reorder,
+* **Effects** (Options → Effects): per profile; rows from the persisted `PluginChainState` (no unit needed to list, reorder,
   bypass, set mix or move pre/post EQ); catalogue grouped by manufacturer (Apple first, others "runs isolated"); "Edit…"
   opens the plug-in's own editor in an `NSPanel` (or a generic SwiftUI parameter list) only on a click, using the live
   unit when that profile is playing, else a unit loaded for editing; its `fullState` is saved back when the panel closes.
   Missing plug-ins show "Missing plug-in — settings kept". When the edited profile is the active one, the app hands the
   change to the engine (bypass/mix on live units; layout changes re-load the chains off the main thread).
-* **Sidetone** (menu toggle + More → Monitoring): gain, low cut, mute, latency + guidance, auto-muted state; the app
-  plays the mic to a physical output only after the user confirmed that output (device + data source) — stricter than
-  the policy, which would auto-allow recognised headphones.
-* **Inputs** (More → Monitoring; T27, merged with the processed microphone in T55): one section. Pick the input device →
+* **Inputs** (Options → Microphones; T27, merged with the processed microphone in T55): one section. Pick the input device →
   its inputs as mono channels or stereo pairs → per input: in/out meters, mute, "Goes to: Other apps (MonitorPower Mic)
   / My headphones" (= `.processedMic` / `.monitor` routes), headphone device + channels + level, pan/balance, level
   (trim), effects (add, edit — own view or generic controls —, bypass, mix, order). One On/Off for the device with a
@@ -391,7 +388,18 @@ third-party plug-ins in strips, device unplug/rate change during input FX, CPU w
   processedMic`) is gone from the UI: its settings are migrated once into an input sending to Other apps (plug-ins and
   their state included; the old settings stay as a backup). "Make MonitorPower Mic the default input" stays an
   explicit click (`ProcessedMicModel`), restored when no input feeds the Mic any more, on quit and at the next launch.
-* **Hear yourself (quick)** = the sidetone above, kept as its own engine (menu toggle + a box under Inputs).
+* **Input levels** (T66): while the Microphones tab is visible, `InputFXModel.beginLevelMetering()` meters every channel
+  (≤ 16) of the selected input device with the `InputMetering` seam (`InputLevelMeter`: input-only IOProc, output
+  streams disabled — nothing is played); it stops on `endLevelMetering()` and follows the device picker. Without the
+  microphone permission nothing is opened: the tab shows the state and asks only on a click; no device / safe mode
+  say so. Strips' "In" meters fall back to these levels while their device is off.
+* **Hear yourself** (T68, menu switch): `SidetoneModel` is now a facade over `InputFXModel.setHearYourself(_:)` —
+  the inputs' "My headphones" (`.monitor`) sends, post-FX. On: re-enable the sends it turned off, else add one to the
+  first input (creating a mono "Microphone" input when the device has none) with the old `AppSettings.sidetone`
+  output/channels/gain as defaults, then start through the permission check and the headphone confirmation (Cancel
+  reverts). Off: disable the headphone sends; Other apps keep running; a device with nothing left stops. The
+  standalone MPHost `Sidetone` engine is no longer used by the app (the library, its tests and the `SidetoneProviding`
+  seam remain); its high-pass and limiter are not carried over.
 
 ## Generic plug-in editor (T59)
 
@@ -440,7 +448,7 @@ monitors and the headphone jack from the same outputs 1–2); keep the measureme
 with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = true`).
 
 1. `swift test --filter MPHostTests` — all live tests run on the Wing/X32 simulators only.
-1b. Effects through the correction engine (System Audio Recording allowed, monitors low): in the app, More → Effects,
+1b. Effects through the correction engine (System Audio Recording allowed, monitors low): in the app, Options → Effects,
    add AUNBandEQ to the playing profile "after EQ", Edit…, pull a band down 12 dB → audible; bypass toggle → no click;
    move it "before EQ"; quit and relaunch → the chain is restored; uninstall a third-party plug-in → "Missing plug-in".
 2. Plugin UI: in the app (or a scratch AppKit host) add AUNBandEQ and a third-party effect to a chain → "Edit…" opens its
@@ -452,7 +460,7 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
 4. Sidetone on the Scarlett: expect "needs confirmation"; confirm only with monitors muted; verify the readout; check that
    unmuting is impossible after selecting "MacBook Pro Speakers" as the default output.
 5. Bluetooth (AirPods): allowed; guidance warns about echo; confirm it is unusable as a sidetone (expected).
-6. After the driver is installed: More → Monitoring → Inputs, device Scarlett, "All mono", In 2 "Other apps" ticked,
+6. After the driver is installed: Options → Microphones → Inputs, device Scarlett, "All mono", In 2 "Other apps" ticked,
    add AUNBandEQ, Edit… a band −12 dB, switch On; the In and Out meters move when you speak; record "MonitorPower Mic" in
    QuickTime: the EQ must be audible in the recording. Set the Scarlett to 44.1 kHz in Audio MIDI Setup: it keeps
    working (the Mic follows). Then tick "My headphones" (monitors muted first; confirm headphones once).

@@ -14,6 +14,7 @@ struct InputStripsSection: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 header
+                InputLevelsOverview(model: model)
                 StatusLine(model: model)
                 Text(model.isProcessedMicAvailable
                      ? "Each input gets its own effects and level. Send it to other apps (they pick “MonitorPower Mic” as their microphone) and/or to your headphones."
@@ -22,7 +23,7 @@ struct InputStripsSection: View {
                 grouping
                 messages
                 if model.strips.isEmpty {
-                    Text("Choose how to use this device's inputs: “All mono” for microphones, “Stereo pairs” for keyboards and other stereo sources, or add one input.")
+                    Text("To add effects, send an input to other apps or hear it in your headphones, choose how to use this device's inputs: “All mono” for microphones, “Stereo pairs” for keyboards and other stereo sources, or add one input. (The menu's “Hear yourself” switch sets up input 1 for you.)")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(model.strips) { s in InputStripCard(model: model, strip: s) }
@@ -31,8 +32,12 @@ struct InputStripsSection: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 OtherAppsFooter(model: model)
-                Text("Headphones only for anything you hear: MonitorPower never plays inputs on speakers and asks you to confirm each headphone output once (shared with “Hear yourself”). Inputs never turn on by themselves.")
+                Text("“Hear yourself” in the menu turns every “My headphones” send on or off (inputs going to other apps keep running). Headphones only for anything you hear: MonitorPower never plays inputs on speakers and asks you to confirm each headphone output once. Inputs never turn on by themselves.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !model.app.settings.settings.sidetoneConfirmations.isEmpty {
+                    Button("Forget confirmed headphone outputs (\(model.app.settings.settings.sidetoneConfirmations.count))") { model.forgetConfirmations() }
+                        .controlSize(.small)
+                }
             }
             .padding(4)
         } label: {
@@ -48,7 +53,9 @@ struct InputStripsSection: View {
                 if let uid = model.deviceUID, !model.inputs.contains(where: { $0.uid == uid }) {
                     Text("\(model.config?.deviceName ?? uid) (not connected)").tag(Optional(uid))
                 }
-                ForEach(model.inputs) { d in Text("\(d.name) — \(d.inputChannels) in").tag(Optional(d.uid)) }
+                ForEach(model.inputs) { d in
+                    Text("\(d.name) — \(d.inputChannels) in" + (d.isDefaultInput ? " (default input)" : "")).tag(Optional(d.uid))
+                }
             }
             .frame(maxWidth: 380)
             Spacer()
@@ -99,6 +106,80 @@ struct InputStripsSection: View {
             ErrorBanner(error: e, onRecover: { a in if let url = a.settingsURL { model.app.environment.urlOpener.open(url) } },
                         onDismiss: { model.error = nil })
         }
+    }
+}
+
+/// T66: the selected device's input channels with live level meters, shown as soon as the tab is visible
+/// (metering only — nothing is played), or why they can't be shown (no device, microphone access, safe mode).
+struct InputLevelsOverview: View {
+    let model: InputFXModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch model.levelState {
+            case .idle:
+                EmptyView()
+            case .noDevice:
+                Label("No input device: connect a microphone or audio interface (MonitorPower's own devices are not listed).", systemImage: "mic.slash")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .needsPermission:
+                HStack(spacing: 8) {
+                    Label("MonitorPower needs microphone access to show your input levels.", systemImage: "mic.badge.xmark")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Allow Microphone Access…") { model.requestMicrophoneAccess() }.controlSize(.small)
+                }
+            case .denied:
+                HStack(spacing: 8) {
+                    Label("Microphone access is off, so every input is silent. Allow MonitorPower in System Settings → Privacy & Security → Microphone.",
+                          systemImage: "mic.slash.fill")
+                        .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Open Microphone Settings") {
+                        if let u = RecoveryAction.openMicrophoneSettings.settingsURL { model.app.environment.urlOpener.open(u) }
+                    }.controlSize(.small)
+                    Button("Check Again") { model.restartLevelMeter() }.controlSize(.small)
+                }
+            case .starting:
+                Text("Reading input levels…").font(.caption).foregroundStyle(.secondary)
+            case let .unavailable(reason):
+                HStack(spacing: 8) {
+                    Label("Input levels unavailable: \(reason)", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Try Again") { model.restartLevelMeter() }.controlSize(.small)
+                }
+            case .running:
+                levels
+            }
+        }
+    }
+
+    private var levels: some View {
+        let n = model.channelLevels.count
+        let cols = n > 4 ? 2 : 1
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Input levels" + (model.channelCount > n ? " (first \(n) of \(model.channelCount))" : "") + " — live, nothing is played")
+                .font(.caption.weight(.semibold))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: cols), alignment: .leading, spacing: 3) {
+                ForEach(0..<n, id: \.self) { c in
+                    let r = model.channelLevels[c]
+                    HStack(spacing: 6) {
+                        Text("In \(c + 1)").font(.caption2.monospacedDigit()).frame(width: 34, alignment: .leading)
+                        DBMeterBar(peakDBFS: r.peakDB > -119 ? r.peakDB : nil, rmsDBFS: r.rmsDB > -119 ? r.rmsDB : nil, height: 6)
+                        Text(r.peakDB > -119 ? String(format: "%.0f", r.peakDB) : "—").font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary).frame(width: 26, alignment: .trailing)
+                        Text(model.stripName(forChannel: c) ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            .frame(width: 70, alignment: .leading)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Input \(c + 1)" + (model.stripName(forChannel: c).map { ", \($0)" } ?? ""))
+                    .accessibilityValue(r.peakDB > -119 ? String(format: "%.0f dBFS", r.peakDB) : "silent")
+                }
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.06)))
     }
 }
 
@@ -314,7 +395,7 @@ struct InputStripMeters: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-            let inM = model.inputMeters(strip.id)
+            let inM = model.inputMeters(strip.id) ?? model.overviewInputMeters(strip.id)
             let outM = model.meters(strip.id)
             let hint = model.noSignalHint(strip.id)
             HStack(alignment: .center, spacing: 6) {

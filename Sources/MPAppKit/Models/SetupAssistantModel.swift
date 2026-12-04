@@ -397,7 +397,7 @@ public final class SetupAssistantModel {
         if micAnswer == .micWithoutCalibration {
             return .init(kind: .micCalibration, title: title, state: .warning,
                          detail: "No file: bass and mids are fine, the top octave can be off by a few dB.",
-                         fix: "Import it later in the Measure window, or calibrate the mic against a reference (Options → Microphones).")
+                         fix: "Import it later in the Measure window, or calibrate the mic against a reference (Measure window → No file? Calibrate a mic…).")
         }
         return .init(kind: .micCalibration, title: title, state: .warning, detail: "Not loaded for \(input.name) yet.",
                      fix: "Import the file in the Measure window's mic calibration row; it's remembered for this input.")

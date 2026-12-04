@@ -180,8 +180,8 @@ step.
    62.5 Hz (ramp zone above the roll-off) and 125 Hz (dip beyond the boost limits) octaves are now judged only on
    their correctable part and pass.
 
-**Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from Options → Microphones and from the wizard's
-mic-calibration row): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.
+**Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from the wizard's
+mic-calibration row, **No file? Calibrate a mic…**; the Options tab for calibration files was removed in T67): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.
 
 - *Method*: side by side, substitution, loopback, known speaker response (one-line explanation each).
 - *Setup*: output device + channels, physical-output confirmation (cleared on device change), input device, DUT channel
@@ -217,14 +217,15 @@ AutoEq target, predicted), **Correction**: AutoEq's own filters or "Refit to <he
 licence notice (kept either way), import as profile, assign to an output/data source.
 
 **Options** window (`WindowID.more`, titled "MonitorPower Options"; "More" before T52): Profiles (top bar: current
-output's profile + Edit, New calibration… / Headphone library… / Setup assistant…; list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
+output's profile + Edit, New calibration… / Headphone library… / Setup assistant…; under it the full output monitor
+(T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak, RMS, latency, DSP load, effects, limiter;
+the live spectrum is drawn behind the editor's plot when the profile shown is the one playing); list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
 .mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
-bypass, default profile, global bypass) · Targets (list, import, remove) · Microphones (calibration files,
-which inputs use them, **Calibrate a microphone…**, T26 below) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
+bypass, default profile, global bypass) · Targets (list, import, remove) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
 "after the correction EQ" with on/off, mix, move up/down, move before/after EQ, Edit… (plug-in window or generic
 parameter list, only on click), remove; "Add effect" menu from the catalogue grouped by manufacturer, Apple first,
-others "runs isolated"; missing plug-ins keep their settings) · **Monitoring** (sidetone: toggle, level, low cut,
+others "runs isolated"; missing plug-ins keep their settings) · **Microphones** (tag `monitoring`; called "Monitoring" before T70. Sidetone: toggle, level, low cut,
 mute, latency + guidance, confirmed outputs; processed microphone, shown only when the T18 driver is installed:
 microphone + channel, "Send to MonitorPower Mic", input effects, "Use for all apps" = make MonitorPower Mic the
 default input, restored on disable/quit/next launch; **input effects**, T27: per-input strips, below) · Settings (launch at login, **Match loudness when bypassed**, keyboard shortcuts, **About** (T61: version from
@@ -240,7 +241,7 @@ user's explicit "I'm using headphones on this output" once per device + data sou
 
 ### Input effects (T27)
 
-Options → Monitoring → **Input effects** (`InputFXModel`, `Views/InputFXViews.swift`, `more-monitoring-inputs.png`): pick
+Options → Microphones → **Input effects** (`InputFXModel`, `Views/InputFXViews.swift`, `more-monitoring-inputs.png`): pick
 an input device; group its inputs with **All mono** / **Stereo pairs** or add mono/stereo strips on free inputs (each
 strip's channel menu offers only free inputs); per strip: name, channels, live meter (post-effects, pre-mute; 10 Hz),
 **FX** on/off (whole-chain bypass), mute, trim, pan (mono) / balance (stereo), latency per destination ("6.0 ms →
@@ -653,11 +654,11 @@ with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` �
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
 `menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-3-measure-map`, `wizard-3-measure-overlay` (position 3 flagged), `wizard-3-measure-done` (T34, own preview room whose bass changes per spot), `wizard-3-measure-moving-live` (T38: paused mid-capture: ring, live average) and `wizard-3-measure-moving-done`, `wizard-lr-1-setup`, `wizard-lr-2-level`, `wizard-lr-3-measure`,
-`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
+`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`, `more-profiles-active.png` (T69: the playing profile, live spectrum behind its plot),
 `more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored
-measurement, Harman one click away), `more-microphones.png`, `more-history.png` + `more-history-dark.png` (T37), and the mic-calibration flow (T26):
+measurement, Harman one click away), `more-history.png` + `more-history-dark.png` (T37), and the mic-calibration flow (T26):
 `miccal-1-method`, `miccal-2-setup`, `miccal-3-level`, `miccal-4-swap`, `miccal-4b-level-new-mic`, `miccal-5-result`,
 `miccal-6-save`, `miccal-sidebyside-setup.png`, the setup assistant (T33: `setup-1-subject`, `setup-2-microphone`,
 `setup-3-output`, `setup-4-measure`, `setup-4-nomic-speakers` (with an invented app hogging the interface),
@@ -699,7 +700,7 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
     yourself; latency label shows (< 10 ms at 64 frames on the built-in jack). Unplug the headphones → "Muted: …" in
     red, no sound from the speakers; unmute stays refused until headphones are back. On the Scarlett (monitors share
     outputs 1–2!) confirm only with the monitors muted.
-12. After installing the driver (`Driver/install.sh`): Options → Monitoring shows "Processed microphone": pick the
+12. After installing the driver (`Driver/install.sh`): Options → Microphones shows "Processed microphone": pick the
     EMM-6 input, Send to MonitorPower Mic, add AUNBandEQ, record "MonitorPower Mic" in QuickTime (EQ audible).
     "Use for all apps" → System Settings → Sound → Input shows MonitorPower Mic; turn it off / quit → your previous
     input is back. Force-quit while it is the default, relaunch → previous input restored.

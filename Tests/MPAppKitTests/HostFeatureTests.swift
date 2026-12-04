@@ -9,52 +9,6 @@ import XCTest
 
 // MARK: - Fakes for the host seams (no audio I/O, no system defaults)
 
-final class FakeSidetone: SidetoneControlling {
-    let settings: Sidetone.Settings
-    private(set) var policy: LoudspeakerPolicy
-    var traits: OutputDeviceTraits?
-    private(set) var state: Sidetone.State = .off
-    private(set) var started = 0
-    var handler: (@Sendable (Sidetone.State) -> Void)?
-    init(settings: Sidetone.Settings, policy: LoudspeakerPolicy, traits: OutputDeviceTraits?) {
-        self.settings = settings; self.policy = policy; self.traits = traits
-    }
-    var isRunning: Bool { state != .off }
-    var isMuted = false { didSet { state = isMuted ? .muted : .on } }
-    var gainDB: Double = 0
-    var highPassHz: Double? = 100
-    var latencyReadout: Sidetone.LatencyReadout? { isRunning ? .init(milliseconds: 4, frames: 192, guidance: nil) : nil }
-    func setPolicy(_ p: LoudspeakerPolicy) { policy = p }
-    func currentOutputTraits() -> OutputDeviceTraits? { traits }
-    func evaluateCurrentOutput() -> LoudspeakerPolicy.Verdict? { traits.map(policy.evaluate) }
-    func start() throws {
-        guard let t = traits else { throw Sidetone.SidetoneError.noOutput }
-        switch policy.evaluate(t) {
-        case .allowed: break
-        case let .needsConfirmation(r): throw Sidetone.SidetoneError.needsConfirmation(r)
-        case let .refused(r): throw Sidetone.SidetoneError.refused(r)
-        }
-        if !t.isVirtual && !settings.allowPhysicalOutput { throw PassthroughError.outputRefused(uid: t.uid, reason: "physical") }
-        started += 1
-        state = .on
-    }
-    func stop() { state = .off }
-    func addStateHandler(_ h: @escaping @Sendable (Sidetone.State) -> Void) -> UUID { handler = h; return UUID() }
-    /// Simulates MPHost's auto-mute after an output change.
-    func simulateAutoMute(_ reason: String) { state = .autoMuted(reason); handler?(state) }
-}
-
-final class FakeSidetoneProvider: SidetoneProviding, @unchecked Sendable {
-    var traits: OutputDeviceTraits?
-    private(set) var made: [FakeSidetone] = []
-    init(traits: OutputDeviceTraits?) { self.traits = traits }
-    func makeSidetone(settings: Sidetone.Settings, policy: LoudspeakerPolicy) -> SidetoneControlling {
-        let s = FakeSidetone(settings: settings, policy: policy, traits: traits)
-        made.append(s)
-        return s
-    }
-}
-
 final class FakeProcessedMic: ProcessedMicHosting, @unchecked Sendable {
     var isDriverInstalled: Bool
     private(set) var isRunning = false
@@ -226,88 +180,7 @@ final class EffectsModelTests: XCTestCase {
     }
 }
 
-@MainActor
-final class SidetoneModelTests: XCTestCase {
-    static let phones = OutputDeviceTraits(uid: "BuiltIn", name: "MacBook Pro Speakers", transport: .builtIn, dataSourceName: "Headphones")
-    static let speakers = OutputDeviceTraits(uid: "BuiltIn", name: "MacBook Pro Speakers", transport: .builtIn, dataSourceName: "MacBook Pro Speakers")
-    static let interface = OutputDeviceTraits(uid: "usb-iface", name: "Test Interface", transport: .usb)
-    static let virtual = OutputDeviceTraits(uid: "virtual-loop", name: "Virtual Loop", transport: .virtual)
-
-    func makeApp(_ traits: OutputDeviceTraits?) async throws -> (AppModel, FakeSidetoneProvider, Harness) {
-        var h = try Harness()
-        let provider = FakeSidetoneProvider(traits: traits)
-        h.host = HostServices(effects: InertEffectsHost(), sidetone: provider, processedMic: InertProcessedMicHost(),
-                              defaultInput: FakeDefaultInput(nil, log: EventLog()), inputMetering: RefusingInputMetering())
-        return (await h.makeApp(), provider, h)
-    }
-
-    func testPhysicalHeadphonesNeedExplicitConfirmationOnce() async throws {
-        let (app, provider, h) = try await makeApp(Self.phones); defer { h.cleanup() }
-        let st = app.sidetone
-        st.setEnabled(true)
-        XCTAssertFalse(st.isOn, "even recognised headphones are not played to before the user confirms")
-        let c = try XCTUnwrap(st.confirmation)
-        XCTAssertEqual(c.traits, Self.phones)
-        XCTAssertTrue(provider.made.allSatisfy { $0.started == 0 })
-        st.confirmHeadphones()
-        XCTAssertTrue(st.isOn)
-        XCTAssertEqual(provider.made.last?.settings.allowPhysicalOutput, true)
-        XCTAssertEqual(app.settings.settings.sidetoneConfirmations, [LoudspeakerPolicy.Confirmation(Self.phones)])
-        XCTAssertEqual(st.latency?.milliseconds, 4)
-        st.stop()
-        st.setEnabled(true)
-        XCTAssertNil(st.confirmation, "remembered")
-        XCTAssertTrue(st.isOn)
-        XCTAssertFalse(app.settings.settings.sidetone.allowPhysicalOutput, "never persisted as allowed")
-    }
-
-    func testSpeakersAreRefusedAndNeverStarted() async throws {
-        let (app, provider, h) = try await makeApp(Self.speakers); defer { h.cleanup() }
-        app.sidetone.setEnabled(true)
-        XCTAssertFalse(app.sidetone.isOn)
-        XCTAssertNil(app.sidetone.confirmation)
-        XCTAssertNotNil(app.sidetone.error)
-        XCTAssertTrue(provider.made.allSatisfy { $0.started == 0 })
-    }
-
-    func testAmbiguousInterfaceAsksAndVirtualDoesNot() async throws {
-        let (app, provider, h) = try await makeApp(Self.interface); defer { h.cleanup() }
-        app.sidetone.setEnabled(true)
-        XCTAssertNotNil(app.sidetone.confirmation)
-        app.sidetone.cancelConfirmation()
-        XCTAssertFalse(app.sidetone.isOn)
-
-        provider.traits = Self.virtual
-        app.sidetone.setEnabled(true)
-        XCTAssertNil(app.sidetone.confirmation)
-        XCTAssertTrue(app.sidetone.isOn)
-        XCTAssertEqual(provider.made.last?.settings.allowPhysicalOutput, false)
-    }
-
-    func testAutoMuteIsVisibleAndControlsPersist() async throws {
-        let (app, provider, h) = try await makeApp(Self.virtual); defer { h.cleanup() }
-        let st = app.sidetone
-        st.setEnabled(true)
-        st.setGain(-12)
-        st.setHighPass(150)
-        XCTAssertEqual(app.settings.settings.sidetone.gainDB, -12)
-        XCTAssertEqual(app.settings.settings.sidetone.highPassHz, 150)
-        XCTAssertEqual(provider.made.last?.gainDB, -12)
-        st.setMuted(true)
-        XCTAssertTrue(st.isMuted)
-        provider.made.last?.simulateAutoMute("speakers selected")
-        await waitUntil { st.autoMutedReason == "speakers selected" }
-        XCTAssertTrue(st.isMuted)
-    }
-
-    func testSafeModeRefuses() async throws {
-        let h = try Harness(safeMode: true); defer { h.cleanup() }
-        let app = await h.makeApp()
-        app.sidetone.setEnabled(true)
-        XCTAssertFalse(app.sidetone.isOn)
-        XCTAssertNotNil(app.sidetone.error)
-    }
-}
+// SidetoneModel (T68: a facade over the inputs' "My headphones" sends) is tested in T66T68MicrophonesTests.
 
 @MainActor
 final class ProcessedMicTests: XCTestCase {
@@ -493,7 +366,7 @@ final class LiveMeterAndT20Tests: XCTestCase {
         XCTAssertGreaterThanOrEqual(out.files.count, 32)
         let names = Set(out.files.map(\.lastPathComponent))
         for n in ["miccal-1-method", "miccal-2-setup", "miccal-3-level", "miccal-4-swap", "miccal-5-result", "miccal-6-save",
-                  "miccal-sidebyside-setup", "more-microphones"] {
+                  "miccal-sidebyside-setup", "more-profiles", "more-profiles-active", "more-monitoring"] {
             XCTAssertTrue(names.contains(n + ".png"), n)
         }
         for f in out.files {

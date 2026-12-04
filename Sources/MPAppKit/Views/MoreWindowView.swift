@@ -4,10 +4,11 @@ import MPProfile
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "Options" window (window id `WindowID.more`; called "More" before T52): profiles, assignments, targets, mic
-/// calibration, effects, monitoring (sidetone, processed microphone), settings. The Profiles tab opens on the profile
-/// of the current output (its target and tone controls are right there) and has the entry points to a new
-/// calibration, the headphone library and the setup assistant (T52/T54).
+/// The "Options" window (window id `WindowID.more`; called "More" before T52): profiles (with the live output monitor,
+/// T69), history, devices, targets, effects, microphones (sidetone, processed microphone, input effects; T70),
+/// settings. The Profiles tab opens on the profile of the current output (its target and tone controls are right
+/// there) and has the entry points to a new calibration, the headphone library and the setup assistant (T52/T54).
+/// Mic calibration files live in the measurement wizard (pick, import, "Calibrate a mic…"), not here (T67).
 public struct MoreWindowView: View {
     @Bindable var manager: ProfileManagerModel
     @State private var tab: String
@@ -16,7 +17,7 @@ public struct MoreWindowView: View {
     public init(manager: ProfileManagerModel, effects: EffectsModel? = nil, initialTab: String = "profiles") {
         self.manager = manager
         _effects = State(initialValue: effects)
-        _tab = State(initialValue: initialTab)
+        _tab = State(initialValue: Self.resolveTab(initialTab))
     }
 
     public var body: some View {
@@ -29,17 +30,24 @@ public struct MoreWindowView: View {
                 HistoryTab(manager: manager).tabItem { Text("History") }.tag("history")   // T37
                 DevicesTabView(manager: manager).tabItem { Text("Devices") }.tag("devices")
                 TargetsTabView(manager: manager).tabItem { Text("Targets") }.tag("targets")
-                MicCalTab(manager: manager).tabItem { Text("Microphones") }.tag("mics")
                 effectsTab.tabItem { Text("Effects") }.tag("effects")
-                MonitoringTab(app: manager.app).tabItem { Text("Monitoring") }.tag("monitoring")
-                ScrollView { OutputMonitorView(model: manager.app, compact: false).padding(12) }   // T56
-                    .tabItem { Text("Output") }.tag("output")
+                // T70: sidetone and the processed microphone / input effects. Tag kept as "monitoring".
+                MonitoringTab(app: manager.app).tabItem { Text("Microphones") }.tag("monitoring")
                 SettingsTab(manager: manager).tabItem { Text("Settings") }.tag("settings")
             }
             .padding(8)
             if let n = manager.notice { NoticeText(text: n, systemImage: "checkmark.circle").padding(.bottom, 6) }
         }
         .frame(minWidth: 820, minHeight: 560)
+    }
+
+    /// Tags of tabs that were removed map to where their content went: "output" (T69) → the Profiles tab's output
+    /// monitor, "mics" (T67) → Profiles (mic calibrations are now picked, imported and made in the measurement wizard).
+    static func resolveTab(_ tag: String) -> String {
+        switch tag {
+        case "output", "mics": return "profiles"
+        default: return tag
+        }
     }
 
     @ViewBuilder
@@ -63,6 +71,13 @@ private struct ProfilesTab: View {
     var body: some View {
         VStack(spacing: 0) {
             ActiveOutputBar(manager: manager)
+            // T69: the output monitor (level, peak, latency, DSP load, effects, limiter) for the current output, a
+            // slim strip under the bar; its live spectrum is drawn behind the editor's plot when the profile shown
+            // is the one playing (`liveSpectrumFeed`).
+            OutputMonitorView(model: manager.app, compact: false, showsSpectrum: false)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 8).padding(.bottom, 8)
             Divider()
             profileSplit
         }
@@ -127,7 +142,9 @@ private struct ProfilesTab: View {
                     ProfileTargetSection(manager: manager)
                     ProfileToneTrimSection(manager: manager)   // T35
                     ProfileChannelAlignmentSection(manager: manager)   // T43
-                    if let plot = manager.draftPlot { ResponsePlotView(model: plot).frame(minHeight: 200) }
+                    if let plot = manager.draftPlot {
+                        ResponsePlotView(model: plot, liveSpectrum: liveSpectrumFeed(for: d, plot: plot)).frame(minHeight: 200)
+                    }
                     if let c = manager.draftCorrectionPlot, !d.measurements.isEmpty {
                         ResponsePlotView(model: c, compact: true).frame(height: 110)
                     }
@@ -170,6 +187,13 @@ private struct ProfilesTab: View {
         } else {
             Text("No profile selected").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// The live output spectrum behind the plot (T69), only when the profile shown is the one the current output
+    /// plays and the plot has a target to align it to (as in the menu).
+    private func liveSpectrumFeed(for d: Profile, plot: PlotModel) -> LiveSpectrumFeed? {
+        guard plot.target != nil, manager.app.activeProfile?.profile?.id == d.id else { return nil }
+        return LiveSpectrumFeed(model: manager.app)
     }
 
     private func filterTable(_ d: Profile) -> some View {
@@ -270,42 +294,6 @@ private struct HistoryTab: View {
 }
 
 // Devices tab: DevicesTabView.swift (T57). Targets tab: TargetsTabView.swift (T58).
-
-// MARK: - Mic calibration
-
-private struct MicCalTab: View {
-    @Bindable var manager: ProfileManagerModel
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            List {
-                ForEach(manager.app.micCals.entries) { e in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(e.displayName)
-                            Text(e.summary).font(.caption).foregroundStyle(.secondary)
-                            let used = manager.inputs(using: e.id)
-                            if !used.isEmpty { Text("Used for: " + used.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary) }
-                        }
-                        Spacer()
-                        Button { manager.removeMicCal(e.id) } label: { Image(systemName: "trash").minimumHitTarget() }.buttonStyle(.plain).help("Remove calibration").accessibilityLabel("Remove calibration")
-                    }
-                }
-            }
-            HStack {
-                Button("Import calibration file…") { if let u = FilePanels.open() { manager.importMicCal(from: u) } }
-                Text("miniDSP UMIK, REW .cal/.txt, Dayton EMM-6/UMM-6, CSV.").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Calibrate a microphone…") { activateApp(); openWindow(id: WindowID.micCalibration) }
-                Text("No file for a mic or input? Make one from a calibrated reference mic, a loopback cable or a speaker you measured before.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(12)
-    }
-}
 
 // MARK: - Settings
 

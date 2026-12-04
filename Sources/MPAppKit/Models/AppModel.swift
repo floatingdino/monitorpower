@@ -73,7 +73,7 @@ public final class AppModel {
 
     /// Problems reported when the active profile's effects were loaded (missing plug-ins, rejected settings).
     public private(set) var effectsProblems: [String] = []
-    /// Sidetone ("hear yourself").
+    /// The menu's "Hear yourself" switch (T68: over the inputs' "My headphones" sends).
     @ObservationIgnored public private(set) lazy var sidetone = SidetoneModel(app: self)
     /// Processed microphone for other apps (driver installed only).
     @ObservationIgnored public private(set) lazy var processedMic = ProcessedMicModel(app: self)
@@ -152,7 +152,7 @@ public final class AppModel {
     /// Stops the engine synchronously (normal playback resumes) and cancels subscriptions.
     /// Called from `applicationWillTerminate` and the SIGTERM/SIGINT handler.
     public func shutdown() {
-        sidetone.stop()
+        // T68: "Hear yourself" is an input route now; the inputs stop below without changing their settings.
         processedMic.shutdown()
         environment.host.inputFX.stopAll()
         environment.engine.stop()

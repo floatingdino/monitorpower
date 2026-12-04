@@ -209,6 +209,16 @@ final class PreviewInputFXHost: InputFXHosting, @unchecked Sendable {
 
 // MARK: - Preview scenario
 
+extension PreviewRenderer {
+    /// Waits (≤ 1 s) for the Microphones tab's level overview to start on the fake meter (T66).
+    @MainActor
+    static func waitForLevels(_ m: InputFXModel) async {
+        for _ in 0..<100 where m.levelState != .running || m.levelMeterDevice != m.deviceUID || m.channelLevels.count != min(m.channelCount, InputFXModel.maxMeteredChannels) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+}
+
 /// Sample input-effects setup for `--render-previews`: the 8-input "Virtual Loop" as one stereo strip (keys), two mono
 /// strips (vocal with EQ + limiter, guitar panned and muted) and four unprocessed inputs, routed to the interface's
 /// headphone outputs 3–4 (confirmed); the vocal also goes to other apps (MonitorPower Mic).

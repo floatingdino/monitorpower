@@ -345,7 +345,7 @@ system_profiler SPAudioDataType | grep -A8 MonitorPower       # "MonitorPower Mi
 refuses to start ("Pick your real output"); that refusal has only been tested with fakes, since the driver isn't
 installed.
 
-Processed mic (app): Options → **Monitoring** shows "Processed microphone" once the driver is detected. Choose the EMM-6
+Processed mic (app): Options → **Microphones** shows "Processed microphone" once the driver is detected. Choose the EMM-6
 input, click **Send to MonitorPower Mic**, optionally add an effect, then record "MonitorPower Mic" in QuickTime → New
 Audio Recording. "Use for all apps" makes MonitorPower Mic the default input. Turning it off or quitting restores your
 previous input, and so does the next launch after a crash. Apps pinned to the physical mic still get the raw signal.
@@ -376,7 +376,7 @@ The safest first test is the **Mac's built-in headphone jack**: the policy recog
 3. Bluetooth (AirPods): allowed, but expect a warning about 100–250 ms of latency. It is unusable as sidetone, which is
    expected.
 
-**Back out:** toggle sidetone off in the menu (or the mute in Options → Monitoring). Confirmations are remembered per
+**Back out:** toggle sidetone off in the menu (or the mute in Options → Microphones). Confirmations are remembered per
 device and data source in the app settings.
 
 ---

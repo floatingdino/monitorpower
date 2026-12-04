@@ -145,6 +145,18 @@ Added by the user later on 2026-12-04 (agent D = T57+T58 in new files, coordinat
 
 | T65 | review (files in place; ad-hoc artefact build ran in a scratch copy; workflows never run on GitHub; repo is public with no releases/tags; draft releases only; follow-ups: `bundle.sh` should read `VERSION` and take `--dist`, Apple-silicon-only builds, CHANGELOG 0.1.0 date is TBD) | T61,T63 | new `.github/workflows/`, `scripts/release.sh`, `docs/releasing.md`, `CHANGELOG.md` (agent I) | GitHub releases: one version source, a local `scripts/release.sh <version>` (test → bundle app + driver installer + uninstall script → zip/DMG + checksums + release notes) and a tag-triggered workflow that builds the same artefacts on a macOS runner and publishes a GitHub release, so the T61 "Check for updates" link has something to show. Prepared locally only: nothing is pushed, tagged or published without the user (push-to-origin and Developer ID/notarisation are still open user decisions — without them CI builds are ad-hoc signed and Gatekeeper warns). |
 
+| T66 | review (cause: the tab only metered inputs that were added, routed and switched on; now every channel of the selected device is metered while the tab is open, with mic-permission states; fakes only — not seen on the Scarlett) | T55 | `Sources/MPAppKit/Views/InputFXViews.swift`, `EffectsViews.swift` (MonitoringTab), `Models/InputFXModel.swift`, `Sources/MPHost` (agent K) | User (live signed build at 89f5503): "I still don't see any input monitoring in the monitor tab". Diagnose and fix: the Microphones tab must show the available inputs with live level meters without the user first having to discover/add anything (mic permission state shown and requestable; a clear reason when there is no input). |
+
+| T67 | review (no in-app way left to delete a saved mic calibration) | — | `Sources/MPAppKit/Views/MoreWindowView.swift`, docs (agent J) | Remove the mic-calibration "Microphones" tab (`MicCalTab`) from Options: microphones are set up during profiling, no persistent access needed. Keep the wizard's own mic-cal entry points working. |
+
+| T68 | review (SidetoneModel is a facade over InputFXModel.setHearYourself; new headphone sends start at −20 dB; old high-pass/limiter not carried over; `HostServices.sidetone` now unused; not tried on real headphones) | T55,T66 | `EffectsViews.swift` (SidetoneSection), `Models/HostFeatureModels.swift` (SidetoneModel), `Models/InputFXModel.swift`, the sidetone line in `MenuBarView.swift`, `Sources/MPHost` (agent K) | Sidetone comes after the input FX: remove the standalone "Hear yourself (quick)" sidetone management; the menu's sidetone toggle enables/bypasses the Inputs FX → "My headphones" tap (so the user hears the processed mic). Migrate existing sidetone settings; keep the loudspeaker safety policy. |
+
+| T69 | review (monitor strip under the active-output bar; live spectrum behind the playing profile's plot) | T56 | `Sources/MPAppKit/Views/MoreWindowView.swift` (agent J) | Remove the Options "Output" tab; integrate the output monitor into the Profiles page. |
+
+| T70 | review | T67 | `Sources/MPAppKit/Views/MoreWindowView.swift`, docs (agent J) | Rename the Options "Monitoring" tab to "Microphones" (after T67 frees the name). |
+
+| T71 | review (view only; `SetupAssistantModel.takeShortcut` kept, unused by the UI) | T54 | `Sources/MPAppKit/Views/SetupAssistantView.swift` (coordinator) | Remove the "Know what you need? Go straight there" shortcut buttons from the setup assistant's first step: redundant with the Speakers/Headphones choice. |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

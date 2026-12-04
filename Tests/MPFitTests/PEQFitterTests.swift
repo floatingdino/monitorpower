@@ -254,7 +254,9 @@ final class PEQFitterTests: XCTestCase {
         let elapsed = Date().timeIntervalSince(start)
         print("[T07] perf: \(r.filters.count) filters on 1/24-oct grid in \(String(format: "%.3f", elapsed)) s, after \(String(format: "%.2f", r.after.rmsDB)) dB RMS")
         XCTAssertEqual(r.filters.count, 10)
-        XCTAssertLessThan(elapsed, 2.0, "debug-build bound (typically ~0.4 s); release is several times faster")
+        // Shared CI runners are several times slower than a desk machine (2.2 s seen on GitHub's macOS runner).
+        let bound = ProcessInfo.processInfo.environment["CI"] != nil ? 10.0 : 2.0
+        XCTAssertLessThan(elapsed, bound, "debug-build bound (typically ~0.4 s); release is several times faster")
     }
 
     // MARK: Misc

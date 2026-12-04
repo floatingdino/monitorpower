@@ -37,14 +37,20 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   MonitorPower completely, quit it. The very first time, the menu shows an explanation card; **Continue** starts the
   correction and macOS asks for System Audio Recording. After that the correction starts by itself at every launch.
   If it can't start, the menu shows why with a fix (e.g. **Try Again**); turning the switch on retries too.
-- **Status line**, plus the **current output** and its data source (e.g. "MacBook Pro Speakers — Headphones").
+- **Current output**, next to the switch: a headphones or speaker icon (green while correcting, orange while bypassed,
+  yellow while starting or waiting, red after a failure) and, under the "MonitorPower" title, the output device and
+  its data source (e.g. "MacBook Pro Speakers · Headphones"). When it isn't simply correcting, a short state follows:
+  "· Bypassed", "· No profile", "· Starting…", "· Not running", "· Stopped — see message", "· Safe mode", or "Waiting
+  for an output device".
 - **Profile picker for this output.** Choosing a profile *assigns* it to this output. When the device has data
-  sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one.
+  sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one. A
+  problem with the profile shows as a warning line under it.
 - **No profile yet?** When the current output has no profile, the menu shows one line and **Set up correction…**,
   which opens the [setup assistant](#setup-assistant-first-launch): **Measure speakers** or **Find headphones**. An
   existing profile can still be picked right there.
-- A small plot (measured / target / predicted, or the EQ curve), the output level meter, a limiter indicator, DSP
-  load, added latency, and "Effects" when plug-ins are in the path.
+- A small plot (measured / target / predicted, or the EQ curve, with the live spectrum behind it) and, right under it
+  and lined up with the plot area, the output level meter ("OUT", with the held peak in dB on the right). The
+  limiter, DSP load, latency and effects are on the menu-bar icon and in Options.
 - **Coverage line** (only while correction is on): "All audio corrected", or e.g. "2 apps not corrected". Click it
   for a list of each app that bypasses the correction, why, and how to fix it (usually: turn off exclusive/hog mode
   in that app, or pick a real device instead of a Multi-Output device). Apps you set to play to a *different* output
@@ -59,7 +65,7 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   works, but it can sound a few dB quieter than with correction off, and apps playing to other outputs are moved to
   this one. Click it for the reason in plain words (e.g. the output's left and right channels are on separate
   streams) and the technical detail. Quitting and reopening MonitorPower retries the normal capture.
-- **Hear yourself** switch: your inputs, after their effects, in your headphones ([Hear yourself](#hear-yourself-sidetone)).
+- **Hear yourself** switch (on the right edge, like the Correction switch): your inputs, after their effects, in your headphones ([Hear yourself](#hear-yourself-sidetone)).
 - **Options…** (the Options window: profiles with their target and tone controls, devices, targets, microphones,
   effects, monitoring, settings) and **Quit MonitorPower**.
 

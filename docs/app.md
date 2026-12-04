@@ -69,17 +69,23 @@ change (save, assignment) re-resolves the current output. The app only writes as
 
 **Menu bar** (MenuBarExtra, window style, `LSUIElement` — no Dock icon):
 correction switch (T53: the bypass — on = corrected, off = bypassed; `AppModel.isCorrecting` / `setCorrected(_:)`;
-"on" also starts a stopped or failed engine, the first time via the explanation card; there is no master off) · status
-line · current output + data source · profile picker for this output (assigns; scoped to the data source when the
-device has one, e.g. built-in "Headphones" vs "Internal Speakers") · while bypassed with loudness matching, a caption
-saying how many dB quieter bypass plays · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
-RMS after correction and effects, read from the engine 10× a second while the menu is open) · limiter indicator,
-DSP load, added latency, "Effects" when plug-ins are in the path · coverage line (T42/T50) and, on the global fallback
-tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** toggle (with the
-headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · **Options…** · **Quit MonitorPower**.
+"on" also starts a stopped or failed engine, the first time via the explanation card; there is no master off), with
+the output's headphones/speaker icon (tinted by engine state) next to the title and, under it, the output + data source
+plus a short state when not simply correcting (T73, `MenuBarView.headerSubtitle`: "Name · Bypassed", "· No profile",
+"· Starting…", "· Not running", "· Stopped — see message", "· Safe mode"; "Waiting for an output device") · profile
+picker for this output (assigns; scoped to the data source when the device has one, e.g. built-in "Headphones" vs
+"Internal Speakers"; a warning line only when the profile has a problem, no "assigned to…" caption) · while bypassed
+with loudness matching, a caption saying how many dB quieter bypass plays · compact plot (measured / target /
+predicted, or the EQ curve, live spectrum behind) · output level meter (peak + RMS after correction and effects; the
+limiter, DSP load, latency and effects are on the menu-bar icon, T60) · coverage line (T42/T50) and, on the global
+fallback tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** switch, right-aligned
+(with the headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · **Options…** · **Quit
+MonitorPower**. Edges (T73): every block shares the popover's 12 pt content insets; the compact meter's bar starts
+at the plot well (`ResponsePlotView.leadingGutter(compact:)`, "OUT" sits in that gutter flush left like the Y tick
+labels), or on the left edge under the standalone spectrum; switches end on the right edge.
 
 **Empty state** (T54, `AppModel.showsEmptyState`: an output, no profile resolved for it, no error, no first-run card):
-instead of the profile details the menu shows the output, one line and **Set up correction…** (opens the setup
+instead of the profile details the menu shows one line (the header names the output, "· No profile") and **Set up correction…** (opens the setup
 assistant), plus the profile picker ("Or use a profile") when profiles exist.
 
 T52 moved out of the menu: the target submenu and the tone trims (both in Options → Profiles, which opens on the

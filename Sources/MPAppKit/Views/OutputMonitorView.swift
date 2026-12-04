@@ -87,13 +87,22 @@ public struct OutputMonitorView: View {
     // MARK: Meter
 
     private func meterRow(_ r: MeterReading) -> some View {
-        HStack(alignment: compact ? .center : .top, spacing: compact ? 8 : 10) {
-            if compact {
-                Text("OUT").font(.system(size: 9, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
-                    .frame(width: 22, alignment: .leading)
+        let gutter = compact && !showsSpectrum ? ResponsePlotView.leadingGutter(compact: true) : 0
+        return HStack(alignment: compact ? .center : .top, spacing: compact ? 8 : 10) {
+            HStack(spacing: 0) {
+                if gutter > 0 {
+                    Text("OUT").font(.system(size: 8, weight: .semibold)).tracking(0.3).foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize()
+                        .frame(width: gutter, height: 22, alignment: .topLeading)   // centred on the bar (top 8 pt)
+                        .accessibilityHidden(true)
+                }
+                OutputLevelMeter(reading: r, compact: compact, highContrast: contrast == .increased)
+                    .frame(height: compact ? 22 : 30)
             }
-            OutputLevelMeter(reading: r, compact: compact, highContrast: contrast == .increased)
-                .frame(height: compact ? 22 : 30)
+    /// Compact (T73): the bar lines up with the plot well directly above it — under the menu's `ResponsePlotView`
+    /// (`showsSpectrum == false`) it starts after the plot's Y-label gutter, with the "OUT" caption in that gutter
+    /// (flush with the popover's left edge, like the tick labels); under the standalone spectrum (whose well has no
+    /// gutter) it starts on the left edge. The readout ends on the right edge, like the plot.
             readout(r)
             if !compact {
                 LimiterBadge(limiting: r.limiting, limitedEarlier: r.limitedEarlier, running: r.running, compact: compact)

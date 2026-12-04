@@ -342,10 +342,13 @@ struct SidetoneSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) })) {
-                Label("Hear yourself", systemImage: "mic.and.signal.meter")
+            // T73: label on the left, switch flush with the popover's right edge (like the Correction switch).
+            HStack {
+                Label("Hear yourself", systemImage: "mic.and.signal.meter").font(.callout)
+                Spacer(minLength: 8)
+                Toggle("Hear yourself", isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) }))
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
-            .toggleStyle(.switch).controlSize(.small).font(.callout)
             .help("Plays your inputs (after their effects) to your headphones. Set them up in Options → Microphones.")
             details
         }
@@ -362,6 +365,7 @@ struct SidetoneSection: View {
                     Button("I'm using headphones on this output") { model.confirmHeadphones() }.controlSize(.small)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)   // T73: the box spans the menu's full width
             .padding(6)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.12)))
         }

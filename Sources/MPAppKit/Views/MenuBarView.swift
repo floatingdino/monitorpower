@@ -46,14 +46,26 @@ public struct MenuBarView: View {
 
     // MARK: Header
 
+    /// T73: the output's icon (headphones or speaker, tinted by the engine state) next to the title, and the output
+    /// device directly under it — just the name while correcting, the name plus a short state otherwise.
     private var header: some View {
-        HStack {
-            Image(systemName: "slider.horizontal.3").foregroundStyle(statusColor)
+        let output = model.currentOutput ?? model.engineStatus.output
+        let subtitle = Self.headerSubtitle(phase: model.engineStatus.phase, bypassed: model.engineStatus.bypassed,
+                                           hasProfile: model.activeProfile?.profile != nil, safeMode: model.safeMode,
+                                           introAcknowledged: model.settings.settings.introAcknowledged, output: output)
+        return HStack {
+            Image(systemName: Self.outputSymbol(output))
+                .font(.system(size: 17)).foregroundStyle(statusColor)
+                .frame(width: 22, alignment: .leading)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text("MonitorPower").font(.headline)
-                Text(statusText).font(.caption).foregroundStyle(.secondary)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(subtitle)
             }
-            Spacer()
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
             if model.engineBusy { ProgressView().controlSize(.small) }
             // T53: the switch is the bypass. On = corrected; off = bypassed (uncorrected sound). Turning it on also
             // starts a stopped or failed engine (first time: the explanation below).
@@ -68,26 +80,35 @@ public struct MenuBarView: View {
         }
     }
 
+    /// Headphones when the output's data source says so, otherwise a speaker.
+    static func outputSymbol(_ out: OutputIdentity?) -> String {
+        guard let out else { return "speaker.slash" }
+        return out.dataSource?.localizedCaseInsensitiveContains("headphone") == true ? "headphones" : "hifispeaker"
+    }
+
+    /// The line under the title (T73): the output ("Name · Data source") while correcting; with a short state
+    /// appended ("… · Bypassed") otherwise; the state alone when there is no output.
+    static func headerSubtitle(phase: EnginePhase, bypassed: Bool, hasProfile: Bool, safeMode: Bool,
+                               introAcknowledged: Bool, output: OutputIdentity?) -> String {
+        let state: String?
+        switch phase {
+        case .stopped:
+            state = safeMode ? "Safe mode" : introAcknowledged ? "Not running" : "Not started yet"
+        case .starting: state = "Starting…"
+        case .running:
+            state = bypassed ? "Bypassed" : hasProfile ? nil : "No profile"
+        case .waitingForDevice: state = "Waiting for an output device"
+        case .failed: state = "Stopped — see message"
+        }
+        let name = phase == .waitingForDevice ? nil : output.map { o in [o.name, o.dataSource].compactMap { $0 }.joined(separator: " · ") }
+        return [name, state].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var switchHelp: String {
         guard model.engineEnabled else { return "Start the correction" }
         return model.levelMatchedBypass
             ? "Off = bypass: the uncorrected sound at the correction's loudness, so the comparison is fair"
             : "Off = bypass: the uncorrected sound, bit for bit (usually louder than the correction)"
-    }
-
-    private var statusText: String {
-        switch model.engineStatus.phase {
-        case .stopped:
-            if model.safeMode { return "Safe mode" }
-            return model.settings.settings.introAcknowledged ? "Not running — turn the switch on to start" : "Not started yet"
-        case .starting: return "Starting…"
-        case .running:
-            if model.engineStatus.bypassed { return "Bypassed — uncorrected sound" }
-            if model.activeProfile?.profile == nil { return "Running — no profile for this output" }
-            return "Correcting \(model.engineStatus.output?.name ?? "this output")"
-        case .waitingForDevice: return "Waiting for an output device"
-        case .failed: return "Stopped — see message"
-        }
     }
 
     private var statusColor: Color {
@@ -105,7 +126,6 @@ public struct MenuBarView: View {
     /// Headphones). Existing profiles can still be picked.
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let out = model.currentOutput { outputRow(out) }
             Text("Nothing is corrected on this output yet. Measure your speakers or pick your headphones to set it up.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Button {
@@ -118,16 +138,6 @@ public struct MenuBarView: View {
             .keyboardShortcut(.defaultAction)
             if !model.profiles.isEmpty, let out = model.currentOutput {
                 profilePicker(for: out, title: "Or use a profile")
-            }
-        }
-    }
-
-    private func outputRow(_ out: OutputIdentity) -> some View {
-        HStack {
-            Image(systemName: out.dataSource?.localizedCaseInsensitiveContains("headphone") == true ? "headphones" : "hifispeaker")
-            VStack(alignment: .leading, spacing: 0) {
-                Text(out.name).font(.callout.weight(.medium)).lineLimit(1)
-                if let ds = out.dataSource { Text(ds).font(.caption).foregroundStyle(.secondary) }
             }
         }
     }
@@ -158,10 +168,11 @@ public struct MenuBarView: View {
     private var outputSection: some View {
         if let out = model.currentOutput {
             VStack(alignment: .leading, spacing: 8) {
-                outputRow(out)
                 profilePicker(for: out)
-                if let info = model.activeProfile {
-                    Text(info.reason + (info.problem.map { " — \($0)" } ?? "")).font(.caption2).foregroundStyle(.secondary)
+                // T73: no "assigned to this device" commentary; only a problem with the profile is worth a line.
+                if let problem = model.activeProfile?.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !model.activePairs.isEmpty { pairsList }
                 if model.levelMatchedBypass, model.engineStatus.bypassed, model.engineStatus.bypassGainDB < -0.05 {

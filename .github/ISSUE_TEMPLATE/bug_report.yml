@@ -1,0 +1,77 @@
+name: Bug report
+description: Something in MonitorPower doesn't work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't paste anything private (names of other people's devices, file paths with your full name, etc.) unless you're happy for it to be public.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+      placeholder: "1. Opened Options → Devices\n2. ...\nExpected: ...\nActual: ..."
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: MonitorPower version
+      description: Options → Settings → About shows it, e.g. "0.1.0 (57)". Say "built from source" plus the commit if you built it yourself.
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Apple menu → About This Mac, e.g. "macOS 26.6.2".
+    validations:
+      required: true
+  - type: dropdown
+    id: mac
+    attributes:
+      label: Mac
+      options:
+        - Apple silicon
+        - Intel
+    validations:
+      required: true
+  - type: input
+    id: audio-interface
+    attributes:
+      label: Audio interface / output device
+      description: The device MonitorPower was correcting or measuring with, e.g. "Focusrite Scarlett 2i4", "MacBook Pro Speakers", "AirPods Pro". Include the measurement mic if relevant.
+    validations:
+      required: true
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Is the MonitorPower audio driver installed?
+      description: The optional driver adds "MonitorPower Mic" / "MonitorPower Output" devices.
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Playback correction (EQ on all Mac audio)
+        - Measurement / calibration wizard
+        - Headphones / AutoEq
+        - Profiles, targets, import/export
+        - Input effects / processed mic / sidetone
+        - Audio driver install or uninstall
+        - Menu bar / Options window
+        - Download, Gatekeeper or permissions
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Optional. A screenshot of the problem, or the output of `log show --last 5m --predicate 'process == "MonitorPower"'` run in Terminal.
+      render: text

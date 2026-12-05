@@ -103,13 +103,13 @@ database (docs/process-tap.md).
      Try Again.
 3. Play music at low volume. It must sound **unchanged** while no profile is assigned. Doubled or comb-filtered
    sound means the original isn't muted: switch correction off and note it.
-4. Bypass A/B: once a profile is assigned (step 4 or 5, or import any EQ file in More → Profiles and assign it in
-   More → Devices), toggling **Bypass (compare)** should change the tone audibly and without clicks. With no profile
+4. Bypass A/B: once a profile is assigned (step 4 or 5, or import any EQ file in Options → Profiles and assign it in
+   Options → Devices), switching the menu's header switch off (bypass) should change the tone audibly and without clicks. With no profile
    assigned, bypass has no audible effect, which is expected.
 5. Quit from the menu while music plays. Music must **continue uncorrected**, with no more than about 0.5 s of
    silence. Relaunch: the engine starts again automatically, because it remembers that you enabled it.
 6. Optional robustness check: `kill -9 $(pgrep -x MonitorPower)` while music plays. Music must continue.
-7. Look at every window (menu, Measure…, Headphones…, More…, Setup assistant…) in light and dark mode. Check for clipped text, unreadable
+7. Look at every window (menu, Options…, and from Options: New calibration…, Headphone library…, Setup assistant…) in light and dark mode. Check for clipped text, unreadable
    plot colours and broken layouts. Compare with the offscreen renders in `dist/previews/*.png` (built locally, not in
    git).
 
@@ -124,7 +124,7 @@ process).
 rows are still unknown. It comes from docs/engine.md and is task T16's matrix.
 
 **Setup:** correction on, and a profile assigned to the current output that you can clearly hear. A temporary
-exaggerated one makes A/B obvious. Make it in More → Profiles with a −10 dB peak at 1 kHz, Q 1, assigned to the
+exaggerated one makes A/B obvious. Make it in Options → Profiles with a −10 dB peak at 1 kHz, Q 1, assigned to the
 Scarlett. Delete it afterwards. Then for each row, play the source and toggle **Bypass (compare)**:
 
 - **Covered** = bypass changes the sound, and there is no doubled (dry + wet) comb filtering.
@@ -151,7 +151,7 @@ Also watch the menu's status line and output meter.
 Rows 2, 4, 5 and 6 decide whether the driver's fallback output (docs/engine.md, "What forces the virtual-device
 fallback") is needed.
 
-**Back out:** delete the exaggerated test profile (More → Profiles → Move to Trash).
+**Back out:** delete the exaggerated test profile (Options → Profiles → Move to Trash).
 
 ---
 
@@ -286,7 +286,7 @@ by the CLI appear in the app, because both use the same store.
 shows a clear RMS improvement, verification passes in the band you chose, and it sounds better with correction on than
 in bypass.
 
-**Back out:** More → Devices → trash icon on the Scarlett rule (or `mpcal profile unassign --device "Scarlett 2i4 USB"`),
+**Back out:** Options → Devices → trash icon on the Scarlett rule (or `mpcal profile unassign --device "Scarlett 2i4 USB"`),
 or switch correction off. Profiles go to the Trash when deleted.
 
 ---
@@ -311,7 +311,7 @@ headphones show up as their own device or data source: the Mac's built-in jack, 
 **Worked if:** plugging or unplugging (or switching output) swaps the profile shown in the menu without you touching
 it.
 
-**Back out:** remove the rule in More → Devices, or `mpcal profile unassign --device … --data-source …`.
+**Back out:** remove the rule in Options → Devices, or `mpcal profile unassign --device … --data-source …`.
 
 ---
 
@@ -345,7 +345,7 @@ system_profiler SPAudioDataType | grep -A8 MonitorPower       # "MonitorPower Mi
 refuses to start ("Pick your real output"); that refusal has only been tested with fakes, since the driver isn't
 installed.
 
-Processed mic (app): More → **Monitoring** shows "Processed microphone" once the driver is detected. Choose the EMM-6
+Processed mic (app): Options → **Microphones** shows "Processed microphone" once the driver is detected. Choose the EMM-6
 input, click **Send to MonitorPower Mic**, optionally add an effect, then record "MonitorPower Mic" in QuickTime → New
 Audio Recording. "Use for all apps" makes MonitorPower Mic the default input. Turning it off or quitting restores your
 previous input, and so does the next launch after a crash. Apps pinned to the physical mic still get the raw signal.
@@ -376,14 +376,14 @@ The safest first test is the **Mac's built-in headphone jack**: the policy recog
 3. Bluetooth (AirPods): allowed, but expect a warning about 100–250 ms of latency. It is unusable as sidetone, which is
    expected.
 
-**Back out:** toggle sidetone off in the menu (or the mute in More → Monitoring). Confirmations are remembered per
+**Back out:** toggle sidetone off in the menu (or the mute in Options → Microphones). Confirmations are remembered per
 device and data source in the app settings.
 
 ---
 
 ## 8. Audio Unit effects
 
-1. More → **Effects** → choose the profile that is playing → **Add effect** → *AUNBandEQ*, "after the correction
+1. Options → **Effects** → choose the profile that is playing → **Add effect** → *AUNBandEQ*, "after the correction
    EQ" → **Edit…** → pull a band down 12 dB (audible) → close the panel → toggle it off/on (no click) → move it before
    the EQ → quit and relaunch: the chain is restored.
 2. **Third-party plug-ins have never been loaded by MonitorPower.** The scan listed 13 on this Mac and none was
@@ -433,7 +433,7 @@ BACKLOG ("Host requirements": "Sign with the Developer ID identity in the keycha
 input at launch), or pick your mic in System Settings → Sound → Input.
 
 **Remove assignments / stop a profile being applied:**
-- App: More → **Devices** → trash icon on the rule; "Default profile" → No correction; or **Bypass all outputs**.
+- App: Options → **Devices** → trash icon on the rule; "Default profile" → No correction; or **Bypass all outputs**.
 - CLI: `mpcal profile unassign --device "Scarlett 2i4 USB"`, `mpcal profile default none`, `mpcal profile bypass on`.
 
 **Where data lives** (the app and `mpcal` share it):

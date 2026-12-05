@@ -70,6 +70,8 @@ public final class InputStripProcessor: @unchecked Sendable {
     public let chain: PluginChain?
     /// Post-chain, pre-mute level of the strip (1 or 2 channels).
     public let meters: LevelMeters
+    /// Raw input level of the strip's channel(s), before trim and plug-ins ("is anything arriving?").
+    public let inputMeters: LevelMeters
     public let sliceFrames: Int
 
     let controls: UnsafeMutablePointer<StripControls>
@@ -94,6 +96,7 @@ public final class InputStripProcessor: @unchecked Sendable {
         self.chain = chain
         self.sliceFrames = sliceFrames
         meters = LevelMeters(channels: layout.width)
+        inputMeters = LevelMeters(channels: layout.width)
         _sends = sends
         controls = .allocate(capacity: 1)
         let trim = Self.linear(gainDB, lo: -60, hi: 24)
@@ -234,6 +237,7 @@ struct FXStripRecord {
     var controls: UnsafeMutablePointer<StripControls>
     var rt: UnsafeMutablePointer<StripRT>
     var meters: Unmanaged<LevelMeters>
+    var inMeters: Unmanaged<LevelMeters>
     var sendStart: Int
     var sendCount: Int
 }
@@ -292,6 +296,7 @@ final class InputFXProgram {
                                            work: p.work, dry: p.dry, workPtrs: p.workPtrs,
                                            chainFn: cb?.function, chainCtx: cb?.context,
                                            controls: p.controls, rt: p.rt, meters: Unmanaged.passUnretained(p.meters),
+                                           inMeters: Unmanaged.passUnretained(p.inputMeters),
                                            sendStart: start, sendCount: sendRecs.count - start))
         }
         callbacks = cbs
@@ -562,6 +567,7 @@ public final class InputFXRenderer: @unchecked Sendable {
                 d.update(repeating: 0, count: n)
             }
         }
+        s.inMeters._withUnsafeGuaranteedRef { m in for c in 0..<w { m.accumulate(channel: c, s.workPtrs[c], frames: n) } }
         let ctl = s.controls.pointee
         let rt = s.rt
         // 2. Trim.

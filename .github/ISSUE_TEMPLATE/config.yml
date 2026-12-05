@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://github.com/floatingdino/monitorpower/blob/main/docs/user-guide.md
+    about: How measuring, profiles, targets and the optional driver work.
+  - name: Releases and known issues
+    url: https://github.com/floatingdino/monitorpower/releases
+    about: Download builds and read each release's notes (including how to open an un-notarised build).

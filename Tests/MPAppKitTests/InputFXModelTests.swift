@@ -106,7 +106,7 @@ final class InputFXModelTests: XCTestCase {
         m.setRouteDevice(r, in: mid, Devices.builtInSpeakers.uid)
         await m.settled()
         XCTAssertEqual(host.applied.last?.strips[1].routes.filter { $0.id == r }, [])
-        XCTAssertTrue(m.issues.contains { $0.contains("Refused") })
+        XCTAssertTrue(m.issues.contains { $0.contains("Not played") })
         // A virtual output needs no confirmation.
         m.setRouteDevice(r, in: mid, Devices.virtualLoop.uid)
         await m.settled()
@@ -168,7 +168,7 @@ final class InputFXModelTests: XCTestCase {
         let dir = keep.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("MPPreviews-T27-\(UUID().uuidString)", isDirectory: true)
         defer { if keep == nil { try? FileManager.default.removeItem(at: dir) } }
-        let out = await PreviewRenderer.renderAll(to: dir)
+        let out = await SharedPreviews.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
         let png = try XCTUnwrap(out.files.first { $0.lastPathComponent == "more-monitoring-inputs.png" })
         XCTAssertGreaterThan((try FileManager.default.attributesOfItem(atPath: png.path)[.size] as? Int) ?? 0, 10_000)

@@ -54,18 +54,6 @@ struct ToneTrimControls: View {
     }
 }
 
-/// Menu section: the trims of the profile active on the current output.
-struct ActiveProfileToneTrims: View {
-    let model: AppModel
-    let profile: Profile
-
-    var body: some View {
-        ToneTrimControls(trims: profile.trims, note: profile.trimShelves.note, compact: true,
-                         onChange: { b, t in model.setActiveTrim(bass: b, treble: t) },
-                         onReset: { model.resetTrims(forProfile: profile.id) })
-    }
-}
-
 /// Profile editor section: the selected profile's trims.
 struct ProfileToneTrimSection: View {
     let manager: ProfileManagerModel

@@ -776,7 +776,7 @@ public final class MicTransferCalibrationModel {
         return lower.hasSuffix(".txt") || lower.hasSuffix(".cal") ? n : n + ".txt"
     }
 
-    /// Writes the calibration into the app's calibration library (More → Microphones), so the wizard can use it.
+    /// Writes the calibration into the app's calibration library, so the wizard can use it.
     public func saveToLibrary() {
         guard let text = fileText else { return refuse(.nothingToSave) }
         guard let name = fileName else { return refuse(.noName) }

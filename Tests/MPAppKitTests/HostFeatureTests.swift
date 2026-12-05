@@ -9,52 +9,6 @@ import XCTest
 
 // MARK: - Fakes for the host seams (no audio I/O, no system defaults)
 
-final class FakeSidetone: SidetoneControlling {
-    let settings: Sidetone.Settings
-    private(set) var policy: LoudspeakerPolicy
-    var traits: OutputDeviceTraits?
-    private(set) var state: Sidetone.State = .off
-    private(set) var started = 0
-    var handler: (@Sendable (Sidetone.State) -> Void)?
-    init(settings: Sidetone.Settings, policy: LoudspeakerPolicy, traits: OutputDeviceTraits?) {
-        self.settings = settings; self.policy = policy; self.traits = traits
-    }
-    var isRunning: Bool { state != .off }
-    var isMuted = false { didSet { state = isMuted ? .muted : .on } }
-    var gainDB: Double = 0
-    var highPassHz: Double? = 100
-    var latencyReadout: Sidetone.LatencyReadout? { isRunning ? .init(milliseconds: 4, frames: 192, guidance: nil) : nil }
-    func setPolicy(_ p: LoudspeakerPolicy) { policy = p }
-    func currentOutputTraits() -> OutputDeviceTraits? { traits }
-    func evaluateCurrentOutput() -> LoudspeakerPolicy.Verdict? { traits.map(policy.evaluate) }
-    func start() throws {
-        guard let t = traits else { throw Sidetone.SidetoneError.noOutput }
-        switch policy.evaluate(t) {
-        case .allowed: break
-        case let .needsConfirmation(r): throw Sidetone.SidetoneError.needsConfirmation(r)
-        case let .refused(r): throw Sidetone.SidetoneError.refused(r)
-        }
-        if !t.isVirtual && !settings.allowPhysicalOutput { throw PassthroughError.outputRefused(uid: t.uid, reason: "physical") }
-        started += 1
-        state = .on
-    }
-    func stop() { state = .off }
-    func addStateHandler(_ h: @escaping @Sendable (Sidetone.State) -> Void) -> UUID { handler = h; return UUID() }
-    /// Simulates MPHost's auto-mute after an output change.
-    func simulateAutoMute(_ reason: String) { state = .autoMuted(reason); handler?(state) }
-}
-
-final class FakeSidetoneProvider: SidetoneProviding, @unchecked Sendable {
-    var traits: OutputDeviceTraits?
-    private(set) var made: [FakeSidetone] = []
-    init(traits: OutputDeviceTraits?) { self.traits = traits }
-    func makeSidetone(settings: Sidetone.Settings, policy: LoudspeakerPolicy) -> SidetoneControlling {
-        let s = FakeSidetone(settings: settings, policy: policy, traits: traits)
-        made.append(s)
-        return s
-    }
-}
-
 final class FakeProcessedMic: ProcessedMicHosting, @unchecked Sendable {
     var isDriverInstalled: Bool
     private(set) var isRunning = false
@@ -226,129 +180,61 @@ final class EffectsModelTests: XCTestCase {
     }
 }
 
-@MainActor
-final class SidetoneModelTests: XCTestCase {
-    static let phones = OutputDeviceTraits(uid: "BuiltIn", name: "MacBook Pro Speakers", transport: .builtIn, dataSourceName: "Headphones")
-    static let speakers = OutputDeviceTraits(uid: "BuiltIn", name: "MacBook Pro Speakers", transport: .builtIn, dataSourceName: "MacBook Pro Speakers")
-    static let interface = OutputDeviceTraits(uid: "usb-iface", name: "Test Interface", transport: .usb)
-    static let virtual = OutputDeviceTraits(uid: "virtual-loop", name: "Virtual Loop", transport: .virtual)
-
-    func makeApp(_ traits: OutputDeviceTraits?) async throws -> (AppModel, FakeSidetoneProvider, Harness) {
-        var h = try Harness()
-        let provider = FakeSidetoneProvider(traits: traits)
-        h.host = HostServices(effects: InertEffectsHost(), sidetone: provider, processedMic: InertProcessedMicHost(),
-                              defaultInput: FakeDefaultInput(nil, log: EventLog()), inputMetering: RefusingInputMetering())
-        return (await h.makeApp(), provider, h)
-    }
-
-    func testPhysicalHeadphonesNeedExplicitConfirmationOnce() async throws {
-        let (app, provider, h) = try await makeApp(Self.phones); defer { h.cleanup() }
-        let st = app.sidetone
-        st.setEnabled(true)
-        XCTAssertFalse(st.isOn, "even recognised headphones are not played to before the user confirms")
-        let c = try XCTUnwrap(st.confirmation)
-        XCTAssertEqual(c.traits, Self.phones)
-        XCTAssertTrue(provider.made.allSatisfy { $0.started == 0 })
-        st.confirmHeadphones()
-        XCTAssertTrue(st.isOn)
-        XCTAssertEqual(provider.made.last?.settings.allowPhysicalOutput, true)
-        XCTAssertEqual(app.settings.settings.sidetoneConfirmations, [LoudspeakerPolicy.Confirmation(Self.phones)])
-        XCTAssertEqual(st.latency?.milliseconds, 4)
-        st.stop()
-        st.setEnabled(true)
-        XCTAssertNil(st.confirmation, "remembered")
-        XCTAssertTrue(st.isOn)
-        XCTAssertFalse(app.settings.settings.sidetone.allowPhysicalOutput, "never persisted as allowed")
-    }
-
-    func testSpeakersAreRefusedAndNeverStarted() async throws {
-        let (app, provider, h) = try await makeApp(Self.speakers); defer { h.cleanup() }
-        app.sidetone.setEnabled(true)
-        XCTAssertFalse(app.sidetone.isOn)
-        XCTAssertNil(app.sidetone.confirmation)
-        XCTAssertNotNil(app.sidetone.error)
-        XCTAssertTrue(provider.made.allSatisfy { $0.started == 0 })
-    }
-
-    func testAmbiguousInterfaceAsksAndVirtualDoesNot() async throws {
-        let (app, provider, h) = try await makeApp(Self.interface); defer { h.cleanup() }
-        app.sidetone.setEnabled(true)
-        XCTAssertNotNil(app.sidetone.confirmation)
-        app.sidetone.cancelConfirmation()
-        XCTAssertFalse(app.sidetone.isOn)
-
-        provider.traits = Self.virtual
-        app.sidetone.setEnabled(true)
-        XCTAssertNil(app.sidetone.confirmation)
-        XCTAssertTrue(app.sidetone.isOn)
-        XCTAssertEqual(provider.made.last?.settings.allowPhysicalOutput, false)
-    }
-
-    func testAutoMuteIsVisibleAndControlsPersist() async throws {
-        let (app, provider, h) = try await makeApp(Self.virtual); defer { h.cleanup() }
-        let st = app.sidetone
-        st.setEnabled(true)
-        st.setGain(-12)
-        st.setHighPass(150)
-        XCTAssertEqual(app.settings.settings.sidetone.gainDB, -12)
-        XCTAssertEqual(app.settings.settings.sidetone.highPassHz, 150)
-        XCTAssertEqual(provider.made.last?.gainDB, -12)
-        st.setMuted(true)
-        XCTAssertTrue(st.isMuted)
-        provider.made.last?.simulateAutoMute("speakers selected")
-        await waitUntil { st.autoMutedReason == "speakers selected" }
-        XCTAssertTrue(st.isMuted)
-    }
-
-    func testSafeModeRefuses() async throws {
-        let h = try Harness(safeMode: true); defer { h.cleanup() }
-        let app = await h.makeApp()
-        app.sidetone.setEnabled(true)
-        XCTAssertFalse(app.sidetone.isOn)
-        XCTAssertNotNil(app.sidetone.error)
-    }
-}
+// SidetoneModel (T68: a facade over the inputs' "My headphones" sends) is tested in T66T68MicrophonesTests.
 
 @MainActor
 final class ProcessedMicTests: XCTestCase {
-    func make(installed: Bool, defaultInput: String? = "usb-iface") async throws -> (AppModel, FakeProcessedMic, FakeDefaultInput, EventLog, Harness) {
+    /// T55: the processed microphone is an input (InputFXModel) sending to Other apps; the fake input host pretends
+    /// destinations run. The default-input bookkeeping stays in ProcessedMicModel.
+    func make(installed: Bool, defaultInput: String? = "usb-iface") async throws -> (AppModel, InertInputFXHost, FakeDefaultInput, EventLog, Harness) {
         var h = try Harness()
         let log = EventLog()
-        let mic = FakeProcessedMic(installed: installed, log: log)
+        let fx = InertInputFXHost(outputTraits: [OutputDeviceTraits(uid: "usb-iface", name: "Test Interface", transport: .usb)], simulateRunning: true)
         let def = FakeDefaultInput(defaultInput, log: log)
         h.host = HostServices(effects: InertEffectsHost(catalogue: Plugins.catalogue), sidetone: RefusingSidetoneProvider(),
-                              processedMic: mic, defaultInput: def, inputMetering: RefusingInputMetering())
-        return (await h.makeApp(), mic, def, log, h)
+                              processedMic: FakeProcessedMic(installed: installed, log: log), defaultInput: def,
+                              inputMetering: RefusingInputMetering(), inputFX: fx)
+        return (await h.makeApp(), fx, def, log, h)
     }
 
     func testHiddenWithoutDriver() async throws {
         let (app, _, _, _, h) = try await make(installed: false); defer { h.cleanup() }
         XCTAssertFalse(app.processedMic.isAvailable)
+        app.inputFX.addStrip(stereo: false)
+        XCTAssertEqual(app.inputFX.strips.first?.routes, [], "no Other apps route without the driver")
+        app.inputFX.setSends(app.inputFX.strips[0].id, to: .otherApps, true)
+        XCTAssertNotNil(app.inputFX.error)
     }
 
     func testDefaultInputOnlyOnExplicitActionAndRestoredBeforeStopping() async throws {
-        let (app, mic, def, log, h) = try await make(installed: true); defer { h.cleanup() }
-        let pm = app.processedMic
+        let (app, fx, def, _, h) = try await make(installed: true); defer { h.cleanup() }
+        let pm = app.processedMic, m = app.inputFX
         XCTAssertTrue(pm.isAvailable)
         XCTAssertFalse(pm.microphones.contains { MonitorPowerVirtualDevice.isVirtualDeviceUID($0.uid) })
-        pm.start()
-        XCTAssertFalse(pm.isRunning, "needs a microphone first")
-        pm.setInput("usb-iface")
+        m.addStrip(stereo: false)
+        XCTAssertEqual(m.strips[0].routes.map(\.destination), [.processedMic], "with the driver a new input goes to other apps")
         pm.makeDefaultInput()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface", "not running → no default change")
-        pm.start()
+        m.start()
+        await m.settled()
         XCTAssertTrue(pm.isRunning)
         XCTAssertEqual(def.defaultInputUID(), "usb-iface", "starting never changes the default")
-        pm.add(Plugins.eq)
-        XCTAssertEqual(mic.starts.last?.2?.slots.count, 1, "chain edit restarts the route with the chain")
         pm.makeDefaultInput()
         XCTAssertEqual(def.defaultInputUID(), MonitorPowerVirtualDevice.micUID)
         XCTAssertEqual(app.settings.settings.processedMic.previousDefaultInputUID, "usb-iface")
-        pm.setEnabled(false)
+        // Unticking "Other apps" on the only input that feeds the Mic puts the default back.
+        m.setSends(m.strips[0].id, to: .otherApps, false)
+        await m.settled()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface")
-        let i = try XCTUnwrap(log.events.lastIndex(of: "default=usb-iface")), j = try XCTUnwrap(log.events.lastIndex(of: "stop"))
-        XCTAssertLessThan(i, j, "restore the default, then stop the feed")
         XCTAssertFalse(app.settings.settings.processedMic.madeDefault)
+        // Again, then the main switch off: default restored before the feed stops.
+        m.setSends(m.strips[0].id, to: .otherApps, true)
+        await m.settled()
+        pm.makeDefaultInput()
+        XCTAssertEqual(def.defaultInputUID(), MonitorPowerVirtualDevice.micUID)
+        m.stop()
+        XCTAssertEqual(def.defaultInputUID(), "usb-iface")
+        XCTAssertFalse(fx.isRunning(deviceUID: "usb-iface"))
     }
 
     func testLaunchCheckRestoresAfterACrash() async throws {
@@ -360,8 +246,8 @@ final class ProcessedMicTests: XCTestCase {
                               inputMetering: RefusingInputMetering())
         defer { h.cleanup() }
         // A previous run made MonitorPower Mic the default and died.
-        let settings = await SettingsStore(url: h.paths.settingsFile)
-        await settings.update { $0.processedMic.madeDefault = true; $0.processedMic.previousDefaultInputUID = "usb-iface" }
+        let settings = SettingsStore(url: h.paths.settingsFile)
+        settings.update { $0.processedMic.madeDefault = true; $0.processedMic.previousDefaultInputUID = "usb-iface" }
         _ = await h.makeApp()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface")
     }
@@ -369,8 +255,11 @@ final class ProcessedMicTests: XCTestCase {
     func testQuitRestoresDefault() async throws {
         let (app, _, def, _, h) = try await make(installed: true); defer { h.cleanup() }
         app.processedMic.setInput("usb-iface")
-        app.processedMic.start()
+        app.processedMic.start()          // compatibility path: adds an input sending to other apps and turns it on
+        await app.inputFX.settled()
+        XCTAssertTrue(app.processedMic.isRunning)
         app.processedMic.makeDefaultInput()
+        XCTAssertEqual(def.defaultInputUID(), MonitorPowerVirtualDevice.micUID)
         app.shutdown()
         XCTAssertEqual(def.defaultInputUID(), "usb-iface")
     }
@@ -472,17 +361,19 @@ final class LiveMeterAndT20Tests: XCTestCase {
     func testPreviewRendererWritesPNGs() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MPPreviews-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let out = await PreviewRenderer.renderAll(to: dir)
+        let out = await SharedPreviews.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
         XCTAssertGreaterThanOrEqual(out.files.count, 32)
         let names = Set(out.files.map(\.lastPathComponent))
         for n in ["miccal-1-method", "miccal-2-setup", "miccal-3-level", "miccal-4-swap", "miccal-5-result", "miccal-6-save",
-                  "miccal-sidebyside-setup", "more-microphones"] {
+                  "miccal-sidebyside-setup", "more-profiles", "more-profiles-active", "more-monitoring"] {
             XCTAssertTrue(names.contains(n + ".png"), n)
         }
         for f in out.files {
             let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int) ?? 0
-            XCTAssertGreaterThan(size, 10_000, f.lastPathComponent)
+            // "Not blank", not a quality bar: a small view (the idle compact output monitor) is only ~8 KB when the
+            // host renders at 1x, as GitHub's runners do.
+            XCTAssertGreaterThan(size, 3_000, f.lastPathComponent)
         }
     }
 }

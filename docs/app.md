@@ -68,22 +68,37 @@ change (save, assignment) re-resolves the current output. The app only writes as
 ## UX flow
 
 **Menu bar** (MenuBarExtra, window style, `LSUIElement` — no Dock icon):
-on/off switch · status line · current output + data source · profile picker for this output (assigns;
-scoped to the data source when the device has one, e.g. built-in "Headphones" vs "Internal Speakers") ·
-**Target: …** submenu for the active profile (T28: "Instant" = targets fitted before, ✓ = active; "Refit from the
-measurement" = the other targets for the profile's kind; disabled with "Can't refit (no measurement)" for imports) ·
-"Bypass (level-matched)" (T31; reads "Bypass (compare with uncorrected)" when matching is off) with a small
-"Match loudness when bypassed" switch (`AppSettings.levelMatchedBypass`, default on → `AppModel.setLevelMatchedBypass`
-→ `EngineControlling.setLevelMatchedBypass` → `CorrectionEngine.bypassMode`; while bypassed a caption says how many dB
-quieter bypass plays) · compact plot (measured / target / predicted, or the EQ curve) · output level meter (peak +
-RMS after correction and effects, read from the engine 10× a second while the menu is open) · limiter indicator,
-DSP load, added latency, "Effects" when plug-ins are in the path · coverage line (T42/T50) and, on the global fallback
-tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** toggle (with the
-headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · Measure… · Headphones… · More… ·
-Setup assistant… · Quit.
+correction switch (T53: the bypass — on = corrected, off = bypassed; `AppModel.isCorrecting` / `setCorrected(_:)`;
+"on" also starts a stopped or failed engine, the first time via the explanation card; there is no master off), with
+the output's headphones/speaker icon (tinted by engine state) next to the title and, under it, the output + data source
+plus a short state when not simply correcting (T73, `MenuBarView.headerSubtitle`: "Name · Bypassed", "· No profile",
+"· Starting…", "· Not running", "· Stopped — see message", "· Safe mode"; "Waiting for an output device") · profile
+picker for this output (assigns; scoped to the data source when the device has one, e.g. built-in "Headphones" vs
+"Internal Speakers"; a warning line only when the profile has a problem, no "assigned to…" caption) · while bypassed
+with loudness matching, a caption saying how many dB quieter bypass plays · compact plot (measured / target /
+predicted, or the EQ curve, live spectrum behind) · output level meter (momentary loudness bar, sample-peak extension,
+LUFS-I tick (T75) after correction and effects; LUFS-I and its reset on the meter's tooltip / click; the
+limiter, DSP load, latency and effects are on the menu-bar icon, T60) · coverage line (T42/T50) and, on the global
+fallback tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** switch, right-aligned
+(with the headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · **Options…** · **Quit
+MonitorPower**. Edges (T73): every block shares the popover's 12 pt content insets; the compact meter's bar starts
+at the plot well (`ResponsePlotView.leadingGutter(compact:)`, "OUT" sits in that gutter flush left like the Y tick
+labels), or on the left edge under the standalone spectrum; switches end on the right edge.
+
+**Empty state** (T54, `AppModel.showsEmptyState`: an output, no profile resolved for it, no error, no first-run card):
+instead of the profile details the menu shows one line (the header names the output, "· No profile") and **Set up correction…** (opens the setup
+assistant), plus the profile picker ("Or use a profile") when profiles exist.
+
+T52 moved out of the menu: the target submenu and the tone trims (both in Options → Profiles, which opens on the
+active profile; the Profiles tab's top bar names the current output's profile with **Edit** to select it, and has
+**New calibration…** / **Headphone library…** / **Setup assistant…**) and "Match loudness when bypassed" (Options →
+Settings → Bypass; `AppSettings.levelMatchedBypass`, default on → `AppModel.setLevelMatchedBypass` →
+`EngineControlling.setLevelMatchedBypass` → `CorrectionEngine.bypassMode`).
 
 **Setup Assistant** window (T33, `WindowID.setupAssistant`, `SetupAssistantModel` + `Views/SetupAssistantView.swift`):
-What (speakers / headphones) → Microphone (with cal file / without / not yet; input picker when there is a mic) →
+What (speakers / headphones, plus two direct buttons — **Measure speakers…** / **Find headphones…**,
+`takeShortcut(_:)`: marks the assistant seen, preselects the default output for the wizard, opens the window; T54) →
+Microphone (with cal file / without / not yet; input picker when there is a mic) →
 Output → Next step. `SetupAssistantModel.Destination.route(subject:mic:)`: speakers + mic → **Measure** (the chosen
 output/input are written to `AppSettings.lastMeasurementOutputUID/InputUID`, so the wizard preselects them); headphones →
 **Headphones**; speakers without a mic → "no mic yet" page (recommended mic, correction stays off until you measure);
@@ -172,8 +187,8 @@ step.
    62.5 Hz (ramp zone above the roll-off) and 125 Hz (dip beyond the boost limits) octaves are now judged only on
    their correctable part and pass.
 
-**Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from More → Microphones and from the wizard's
-mic-calibration row): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.
+**Calibrate a Microphone** window (T26, `WindowID.micCalibration`; opened from the wizard's
+mic-calibration row, **No file? Calibrate a mic…**; the Options tab for calibration files was removed in T67): `MicTransferCalibrationModel` + `MicCalibrationView`, Method → Setup → Level → Measure → Result → Save.
 
 - *Method*: side by side, substitution, loopback, known speaker response (one-line explanation each).
 - *Setup*: output device + channels, physical-output confirmation (cleared on device change), input device, DUT channel
@@ -208,17 +223,22 @@ AutoEq target, predicted), **Correction**: AutoEq's own filters or "Refit to <he
 `PEQFitter` `.headphone` on AutoEq's raw curve; the plot then shows raw / your target / refit prediction), attribution +
 licence notice (kept either way), import as profile, assign to an output/data source.
 
-**More** window: Profiles (list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
+**Options** window (`WindowID.more`, titled "MonitorPower Options"; "More" before T52): Profiles (top bar: current
+output's profile + Edit, New calibration… / Headphone library… / Setup assistant…; under it the full output monitor
+(T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak (dBTP, T76), LUFS-I (T75: click or
+the accessibility action "Reset" restarts it; tooltip shows how long it has integrated), latency, DSP load, effects, limiter;
+the live spectrum is drawn behind the editor's plot when the profile shown is the one playing); list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
 .mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
-bypass, default profile, global bypass) · Targets (list, import, remove) · Microphones (calibration files,
-which inputs use them, **Calibrate a microphone…**, T26 below) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
+bypass, default profile, global bypass) · Targets (list, import, remove) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
 "after the correction EQ" with on/off, mix, move up/down, move before/after EQ, Edit… (plug-in window or generic
 parameter list, only on click), remove; "Add effect" menu from the catalogue grouped by manufacturer, Apple first,
-others "runs isolated"; missing plug-ins keep their settings) · **Monitoring** (sidetone: toggle, level, low cut,
+others "runs isolated"; missing plug-ins keep their settings) · **Microphones** (tag `monitoring`; called "Monitoring" before T70. Sidetone: toggle, level, low cut,
 mute, latency + guidance, confirmed outputs; processed microphone, shown only when the T18 driver is installed:
 microphone + channel, "Send to MonitorPower Mic", input effects, "Use for all apps" = make MonitorPower Mic the
-default input, restored on disable/quit/next launch; **input effects**, T27: per-input strips, below) · Settings (launch at login, sample rate / buffer / latency /
+default input, restored on disable/quit/next launch; **input effects**, T27: per-input strips, below) · Settings (launch at login, **Match loudness when bypassed**, keyboard shortcuts, **About** (T61: version from
+`CFBundleShortVersionString`/`CFBundleVersion`, "Development build" unbundled; SwiftUI `Link`s from `Support/AppLinks.swift`
+to the GitHub releases, new issue and repository pages — no network request by the app, no auto-update), sample rate / buffer / latency /
 effects latency / load, diagnostics export, load problems).
 
 Effects reach the engine through `AppModel.syncEffects` whenever the active profile (or its chain) changes while
@@ -229,7 +249,7 @@ user's explicit "I'm using headphones on this output" once per device + data sou
 
 ### Input effects (T27)
 
-More → Monitoring → **Input effects** (`InputFXModel`, `Views/InputFXViews.swift`, `more-monitoring-inputs.png`): pick
+Options → Microphones → **Input effects** (`InputFXModel`, `Views/InputFXViews.swift`, `more-monitoring-inputs.png`): pick
 an input device; group its inputs with **All mono** / **Stereo pairs** or add mono/stereo strips on free inputs (each
 strip's channel menu offers only free inputs); per strip: name, channels, live meter (post-effects, pre-mute; 10 Hz),
 **FX** on/off (whole-chain bypass), mute, trim, pan (mono) / balance (stereo), latency per destination ("6.0 ms →
@@ -251,14 +271,16 @@ with level and on/off. "Not processed: In 5, …" lists inputs in no strip. **Ru
 ## State diagram (engine intent)
 
 ```
-            first enable                Continue
-  [Off] ───────────────► [Intro shown] ─────────► [Starting] ──ok──► [On: running | waitingForDevice]
-    ▲  ◄──── Not now ────────┘                       │                     │   │
-    │                                               fail                 user off / Quit / SIGTERM
-    │   (engineEnabled=false persisted,              ▼                     │   │
-    └──────── error + recovery button ◄──── [Failed: permission, hog, …] ◄─┘   ▼
+  launch, intro not acknowledged          Continue
+  [Off] ─────────────────► [Intro shown] ─────────► [Starting] ──ok──► [Running | waitingForDevice] ◄─► [Bypassed]
+    ▲  ◄──── Not now ────────────┘                     │  ▲                 │      (menu switch / hotkey / intent)
+    │   (switch on → intro again)                     fail │ switch on,      │
+    │                                                  ▼  │ Try Again       Quit / SIGTERM
+    └──────── error + recovery button ◄──── [Failed: permission, hog, …]     ▼
                                                                          engine.stop()
-  launch: engineEnabled (persisted) && !safe mode → [Starting] directly (intro already acknowledged)
+  launch, intro acknowledged && !safe mode → [Starting] directly, every time (T53: no master off; the old
+  persisted AppSettings.engineEnabled is ignored). Default output = MonitorPower Output → refused, started by itself
+  once a real output becomes the default.
 ```
 
 Wizard: `setup → levelCheck → measure(×N) → result → fit → save → verify`; `goTo` refuses forward steps
@@ -304,10 +326,11 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
 
 ## Safety behaviours
 
-- **Engine off by default.** It starts only after the user enabled it once (then the choice is
-  remembered). A failed start persists "off", so the next launch doesn't loop into the same failure.
+- **Engine off until the first-run explanation is acknowledged** (Continue). From then on it starts at every launch
+  (T53: no master on/off; bypass or quit). A failed start shows the error with its fix; nothing is retried in a loop
+  (the next attempt is the user's Try Again / switch on, or the next launch).
 - **Never without audio.** The tap uses `.mutedWhenTapped`: originals are muted only while our IOProc
-  runs. `stop()` (menu off, Quit, `applicationWillTerminate`, SIGTERM/SIGINT handler) tears down tap +
+  runs. `stop()` (Quit, `applicationWillTerminate`, SIGTERM/SIGINT handler) tears down tap +
   aggregate and normal playback resumes. On a crash or `kill -9` the private tap/aggregate die with the
   process and the HAL unmutes — nothing persistent is changed. The app never changes default devices,
   volumes, sample rates or (beyond its own aggregate's per-client buffer) buffer sizes.
@@ -363,7 +386,7 @@ stderr must list the targets with "problems: none", then SIGTERM. Last run (T22,
 ## Switching targets without recalibrating (T28)
 
 A measured profile keeps its raw (mic-corrected, pre-target, multi-position-averaged) response per channel
-(`Profile.measurements`) and its `fitRecipe`. The **Target** picker in More → Profiles and the menu's **Target**
+(`Profile.measurements`) and its `fitRecipe`. The **Target** picker in Options → Profiles and the menu's **Target**
 submenu switch the profile's target:
 
 - **Instant** (section "Instant — fitted before"): every target the profile was fitted to is cached in
@@ -409,7 +432,7 @@ submenu switch the profile's target:
   Over 3 dB → "the room or speaker position seems to have changed — consider refitting". Shown in the wizard's Result
   step (`driftNote`, vs the profile assigned to the measured output) and in History (each output's latest entry vs its
   assigned profile; nothing when the latest entry *is* that profile's measurement).
-- **History tab** (More → History, `HistoryView` / `MeasurementHistoryModel`): outputs on the left (drift badge),
+- **History tab** (Options → History, `HistoryView` / `MeasurementHistoryModel`): outputs on the left (drift badge),
   entries newest first; tick one to view it or two to overlay (A = first ticked, B = second; a third tick replaces A).
   The overlay uses `PlotModel`/`PlotTrace` with roles measurement (A) / reference (B), so T40 gives each trace its own
   colour, dash and marker; each entry is level-aligned on its own (first curve's 200 Hz–2 kHz mean at 0 dB) so a change
@@ -426,7 +449,7 @@ submenu switch the profile's target:
 Per-profile **Bass** (low shelf 105 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
 corner it acts as a gentle tilt of the top octaves) on top of the fitted correction, 0.5 dB steps, with a **Reset**
 link. Shown in the menu under the Target submenu (`ActiveProfileToneTrims`, active profile of the current output) and
-in More → Profiles under the Target picker (`ProfileToneTrimSection`); views in `Views/ToneTrimViews.swift`.
+in Options → Profiles under the Target picker (`ProfileToneTrimSection`); views in `Views/ToneTrimViews.swift`.
 
 - Model: `Profile.trims` (`MPProfile/ToneTrims.swift`). The pure composition `Profile.applyingTrims(headroom:)` gives
   fitted EQ + trim shelves per channel with the preamp lowered by `max(0, headroom(fitted) − headroom(fitted+shelves))`
@@ -450,7 +473,7 @@ in More → Profiles under the Target picker (`ProfileToneTrimSection`); views i
 
 ## Channel alignment (T43)
 
-Per-channel **Level** (±6 dB), **Delay** (0–10 ms, with the cm equivalent at 343 m/s) and **Invert** in More → Profiles
+Per-channel **Level** (±6 dB), **Delay** (0–10 ms, with the cm equivalent at 343 m/s) and **Invert** in Options → Profiles
 under the tone trims (`ProfileChannelAlignmentSection`, `Views/ChannelAlignmentViews.swift`; sliders/fields/checkboxes
 with accessibility labels and values).
 
@@ -482,15 +505,18 @@ owns the shortcuts: no defaults, persisted in `AppSettings.hotkeys` (`[rawValue:
 `.assigned` / `.invalid` / `.conflict(otherAction)` / `.unavailable` (another app owns it; nothing saved, previous
 combo re-registered), saved combos that fail at launch show a problem but are kept, `suspend()`/`resume()` while the
 recorder listens. The delegate creates it with the Carbon registrar (`AppModel.hotkeys`, nil in tests) and calls
-`start()`; More → Settings → **Keyboard shortcuts** (`Views/HotkeySettingsView.swift`) records with a *local*
+`start()`; Options → Settings → **Keyboard shortcuts** (`Views/HotkeySettingsView.swift`) records with a *local*
 `NSEvent` monitor (Esc cancels, ⌫ clears).
 
 **Shared control surface.** `Models/AppControlActions.swift` (extension on `AppModel`): `setCorrection(_:)`,
 `toggleCorrection()`, `toggleBypassFromControl()`, `selectProfileForCurrentOutput(id:)`, `nextProfile(after:)` /
 `selectNextProfile()` (wraps through `profiles` order; first when none), `perform(_ HotkeyAction)`. Errors are
-`AppControlError`. Neither path ever triggers the first-run explanation's permission prompt: before correction was
-turned on once, the hotkey queues the explanation (shown when the menu opens) and the intent fails with
-`.needsFirstRun`. Bypass requires running correction.
+`AppControlError`. Neither path ever triggers the first-run explanation's permission prompt: before the explanation was
+acknowledged once, the hotkey queues the explanation (shown when the menu opens) and the intent fails with
+`.needsFirstRun`. T53: "correction on/off" (`toggleCorrection` hotkey, `ToggleCorrectionIntent`,
+`SetCorrectionIntent` — identifiers unchanged so saved shortcuts keep working) means corrected vs bypassed; "on" also
+(re)starts a stopped/failed engine; nothing stops the engine. `toggleBypass` / `ToggleBypassIntent` require running
+correction.
 
 **App Intents.** `Intents/MonitorPowerIntents.swift`: `ToggleCorrectionIntent`, `SetCorrectionIntent(enabled:)`,
 `ToggleBypassIntent`, `SetProfileIntent(profile:)` (assigns to the current output, like the menu picker),
@@ -500,7 +526,7 @@ over `AppModel.profiles`: by id keeping order, case/diacritic-insensitive name m
 app process; `Intents/IntentAppBridge.swift` hands them the model: the delegate registers it at init and marks it
 ready after `launch()`; an intent waits up to 10 s (`.appNotReady`). **When the app isn't running**, macOS launches
 it (background, it is an `LSUIElement` agent) to perform the intent, so the normal launch runs first (including
-restoring the engine choice). No intent sets `openAppWhenRun`.
+starting the engine). No intent sets `openAppWhenRun`.
 
 **Metadata.** SwiftPM has no App Intents step. `scripts/bundle.sh` (when `xcrun --find appintentsmetadataprocessor`
 succeeds) builds with `-emit-const-values` + `-const-gather-protocols-file` (Xcode 26's protocol list), then runs the
@@ -591,17 +617,45 @@ the corrected output" on the global fallback.
   (REW's description). Long FFT responses are reduced by `PlotTrace.compact` (14 Hz–28 kHz; > 2048 points → 1/48
   octave, 96 points/octave), so "None" means plot resolution. The selector is a small menu under non-compact plots
   with smoothable curves; the menu-bar plot follows the setting.
-- **Controls.** Accessibility labels/values added to unlabelled controls in More (PEQ table, assignments, device pairs,
+- **Controls.** Accessibility labels/values added to unlabelled controls in Options (PEQ table, assignments, device pairs,
   targets, mic calibrations), Effects, Input effects and mic calibration. PEQ table rows use large controls, a 24 × 24
   pt checkbox (`HitTargetCheckboxStyle`) and 24 × 24 pt remove buttons (`minimumHitTarget()`).
 - Previews: `plot-verify-overlap`, `plot-verify-overlap-dark`, `plot-psychoacoustic`, `plot-unsmoothed-dark`.
 - **Unverified:** VoiceOver and Audio Graph have not been run against the live app; only the descriptor and summary
   values are tested. Contrast is checked numerically against fixed background colours, not on screen.
 
+## Frequency axis and hover crosshair (T74)
+
+- **Axis.** `FrequencyAxis` (pure, `Models/FrequencyAxis.swift`) is the one log-frequency axis of every frequency plot
+  (`ResponsePlotView`, the live spectrum `SpectrumDrawing`, the target editor, the Targets tab detail graph). Grid
+  lines at 1–9 × 10ⁿ inside 20 Hz–20 kHz (30…90, 100…900, 1k…9k, 10k; the edges are the well's border), decades
+  `ChartChrome.gridMajor`, the rest the fainter `gridFine`. Labels come in tiers — 100/1k/10k, the edges 20/20k, then
+  50/500/5k, then 200/2k — for the plot's actual width (`ticks(width:labelWidth:)`, measured in the axis font): the
+  decades and each edge are placed one by one, the later tiers only whole, and every label keeps 6 pt from its
+  neighbours; 20 and 20k are anchored inside the plot. At 650 pt all ten labels show; the ~295 pt menu plot drops 20k
+  (it would touch 10k). The compact standalone RTA (no label row) keeps 100/1k/10k inside its well.
+- **Gutter and legend.** Y labels have a fixed width (widest three-glyph label, "−88") and spacing, so the plot well
+  starts exactly `ResponsePlotView.leadingGutter(compact:)` from the view's leading edge (22 pt compact, 23 pt full; the
+  chart has no trailing inset). The legend has `legendGap(compact:)` (5/7 pt) of extra space under it, so the top Y
+  label, centred on the well's top edge, no longer crowds it.
+- **Crosshair.** `.onContinuousHover` on the chart writes the pointer into a `PlotHover` (`@Observable` reference in
+  `@State`); only `PlotCrosshairLayer`, drawn in `chartOverlay`, reads it, so mouse moves re-render that layer and not
+  the curves. It draws a vertical hairline, a dashed horizontal one, a dot snapped onto the hero curve, and a readout
+  (frequency as "63 Hz" / "1.25 kHz", the level under the pointer, the hero's and — in the level view — the target's
+  value at that frequency, all of the plot as drawn, so "vs Target" reads differences). The readout is placed by a
+  `Layout` from `PlotCrosshair.readoutOrigin` (above-right, flipped left near the right edge and below near the top,
+  clamped inside the well); the layer is not hit-testable and hidden from VoiceOver. Mapping and value logic
+  (`PlotMapping`, `PlotCrosshair.value/frequencyText/levelText/readoutOrigin`) are pure and tested
+  (`T74FrequencyAxisTests`). The target editor and the Targets tab detail graph use the same layer (the target's
+  value). Previews inject a pointer with `ResponsePlotView.previewHover`: `plot-crosshair-level`,
+  `plot-crosshair-diff-dark`, `plot-compact-crosshair`, `plot-compact-crosshair-edge-dark`.
+- **Unverified:** hover in the real menu-bar popover (MenuBarExtra window) and in Options windows has not been tried
+  live; previews only show the injected pointer.
+
 ## Target curve editor (T48)
 
-**Edit target…** / **New custom target…** next to the Target picker in More → Profiles, the row menu (⋯ Edit /
-Duplicate / Rename / Export CSV) and **New custom target…** in More → Targets, and **Edit…** next to the wizard's target
+**Edit target…** / **New custom target…** next to the Target picker in Options → Profiles, the row menu (⋯ Edit /
+Duplicate / Rename / Export CSV) and **New custom target…** in Options → Targets, and **Edit…** next to the wizard's target
 picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
 
 - Model (`MPCurves.EditableTarget`): nodes (Hz, dB) joined by a monotone cubic (Fritsch–Carlson / PCHIP) in
@@ -625,9 +679,40 @@ picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
 - Opened from a profile with a stored measurement: the measurement (and, 0.4 s after edits pause, a real refit's
   prediction, computed off the main thread) is drawn behind the target, level-aligned over 200 Hz–2 kHz. **Save and use
   for this profile** saves and calls `retargetProfile(refit: true)` (T28 path, no sweep). Tone trims are untouched.
-- The plot is a dedicated Swift Charts view with `ResponsePlotView`'s axes/grid/colours (`ResponsePlotView` has no
-  interaction hooks and was not changed). Previews: `target-editor-profile`, `target-editor-profile-dark`,
+- The plot is a dedicated Swift Charts view with `ResponsePlotView`'s axes/grid/colours (T74: the shared
+  `FrequencyAxis` marks and the hover crosshair). Previews: `target-editor-profile`, `target-editor-profile-dark`,
   `target-editor-flat-dark`.
+
+## Output monitor loudness (T75)
+
+`OutputMonitorView`'s bar shows momentary loudness (`EngineStatus.outputLoudness.momentaryLUFS`, 400 ms) as the solid
+part, the sample peak (dBFS) as the lighter extension and a thin tick at LUFS-I, all on the same −60…0 `MeterScale`
+(LUFS ≈ dB of the channel-summed mean square: a stereo 1 kHz sine of peak A dBFS reads A LUFS). The full monitor's
+"RMS" stat became "LUFS-I" (a plain button: click to reset → `AppModel.resetOutputLoudness()` →
+`EngineControlling.resetOutputLoudness()`; protocol default no-op, `FakeEngine` counts calls). "—" until the engine has
+a gated block. The engine's reset rules (silence ≥ 3 s then audio, output / profile / bypass change) are in
+`docs/engine.md`. `outputRMSDBFS` / `outputFastRMSDBFS` stay in the status. Tests: `T75LoudnessMonitorTests`.
+
+## Menu-bar icon (T60, T72, T76)
+
+`MenuBarIconView` (the `MenuBarExtra` label) shows one `Image(nsImage:)` for every state: a 22 × 16 pt template image
+with pre-rendered @1x and @2x bitmaps, cached per quantised `MenuBarMeterFace` (needle in 1.5° steps, LUFS-I tick in
+3° steps, lamp; adjacent needle steps differ in pixels, so an equal face is an identical image). `MenuBarMeterDriver`
+owns the face. While the kind is `.metering` a main-run-loop timer (`.common` modes) reads `AppModel.liveEngineStatus()`
+at 30 fps while the needle moves and at 10 Hz while it rests (a face is published only when it changes, so at rest
+the label re-renders only when the LUFS-I tick moves a step); every other kind has no timer. T76 (user): the dial is a
+dB scale (`DialScale`: −40 at the left stop, −20 at 30 %, −10 at 60 %, −3 at 85 %, 0 at the right stop; heavy segment
+from −1 dBTP; ticks −30/−20/−10/−3). The **needle** reads the corrected output's true peak
+(`EngineStatus.outputTruePeakDBTP`, BS.1770-4 Annex 2; the sample peak from engines without it) with peak-programme
+ballistics (`PeakNeedle`: rises at once — the engine value is already the maximum of each ≤ 10.7 ms buffer, polled at
+30 fps — falls 20 dB/s, no hold); this replaced the VU needle on RMS (0 VU = −10 dBFS). The **tick** just outside the
+arc marks LUFS-I (`outputLoudness.integratedLUFS`, T75) on the same numbers (−14 LUFS at the −14 dB angle); hidden only
+while there is no integrated value, kept through the restart grace. Lamp: true peak ≥ −1 dBTP or the limiter counter
+rising, held 1 s. A `.starting` /
+`.waitingForDevice` phase while metering (an engine rebuild) keeps the meter up with the needle falling for up to 3 s
+before showing the waiting dial. Tests: `T60MenuBarIconTests`, `T72MenuBarMeterTests` (scale, needle rise within one
+frame and 20 dB/s fall without jumps, LUFS-I tick, every face has ink at both scales and the same size; state
+transitions; wake from rest; no redraws at rest, one per LUFS-I step).
 
 ## Offscreen previews
 
@@ -636,11 +721,11 @@ with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` �
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
 `menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-3-measure-map`, `wizard-3-measure-overlay` (position 3 flagged), `wizard-3-measure-done` (T34, own preview room whose bass changes per spot), `wizard-3-measure-moving-live` (T38: paused mid-capture: ring, live average) and `wizard-3-measure-moving-done`, `wizard-lr-1-setup`, `wizard-lr-2-level`, `wizard-lr-3-measure`,
-`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`,
+`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `headphone-library.png`, `more-profiles.png`, `more-profiles-active.png` (T69: the playing profile, live spectrum behind its plot),
 `more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored
-measurement, Harman one click away), `more-microphones.png`, `more-history.png` + `more-history-dark.png` (T37), and the mic-calibration flow (T26):
+measurement, Harman one click away), `more-history.png` + `more-history-dark.png` (T37), and the mic-calibration flow (T26):
 `miccal-1-method`, `miccal-2-setup`, `miccal-3-level`, `miccal-4-swap`, `miccal-4b-level-new-mic`, `miccal-5-result`,
 `miccal-6-save`, `miccal-sidebyside-setup.png`, the setup assistant (T33: `setup-1-subject`, `setup-2-microphone`,
 `setup-3-output`, `setup-4-measure`, `setup-4-nomic-speakers` (with an invented app hogging the interface),
@@ -654,9 +739,10 @@ rendering shows controls in their inactive-window look (grey switches/accents).
 Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if testing launch at login
 (`MP_ENABLE_LOGIN_ITEM=1`). Monitors at a low volume.
 
-1. Launch `dist/MonitorPower.app`. Menu-bar icon appears, no Dock icon, correction off, current output shown.
-2. Flip the switch → explanation → Continue → System Audio Recording prompt → Allow. Status "Correcting
-   all Mac audio". Play music: no doubled/comb-filtered sound; Bypass toggles audibly only if a profile is
+1. Launch `dist/MonitorPower.app`. Menu-bar icon appears, no Dock icon, the menu shows the explanation card, current
+   output shown.
+2. Continue → System Audio Recording prompt → Allow. Status "Correcting
+   all Mac audio". Play music: no doubled/comb-filtered sound; flipping the switch off (bypass) changes the sound audibly only if a profile is
    assigned. Switch output in Control Centre (e.g. to headphones): the menu shows the new device and its
    profile within ~0.5 s. Unplug/replug the interface.
 3. Deny path (on a second machine/user or after `tccutil`-free reset in System Settings): card with
@@ -668,11 +754,11 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
    (expect ≈ −12 dBFS per BACKLOG); 6 s sweep; check verdict text (trusted range ≈ 69 Hz–22 kHz, 27 Hz
    tonal note); fit; save + assign; verify. Check the profile shows in the menu plot.
 6. Headphones: search "HD 600", preview, import, assign to the headphone output; plug headphones → switch.
-7. More: edit a filter with Live audition on (audible change, no clicks); export each format and open the
+7. Options: edit a filter with Live audition on (audible change, no clicks); export each format and open the
    files; delete a profile (appears in Trash); diagnostics export.
 8. Visual check in light and dark mode: plot colours/dashes distinguishable, text readable, no clipped
    layouts at default sizes. Compare with `dist/previews/*.png`.
-9. Effects: More → Effects, profile = the one playing, Add effect → AUNBandEQ "after EQ", Edit… → pull a band down
+9. Effects: Options → Effects, profile = the one playing, Add effect → AUNBandEQ "after EQ", Edit… → pull a band down
    12 dB (audible), close the panel, toggle it off/on (no click), move it before the EQ; quit + relaunch → restored.
    Add a third-party effect → "runs isolated" (Activity Monitor shows `AUHostingService`); licence dialogs possible.
 10. Wizard level step: "Show live input level" → the meter moves when you talk/clap, nothing plays; Back stops it.
@@ -681,7 +767,7 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
     yourself; latency label shows (< 10 ms at 64 frames on the built-in jack). Unplug the headphones → "Muted: …" in
     red, no sound from the speakers; unmute stays refused until headphones are back. On the Scarlett (monitors share
     outputs 1–2!) confirm only with the monitors muted.
-12. After installing the driver (`Driver/install.sh`): More → Monitoring shows "Processed microphone": pick the
+12. After installing the driver (`Driver/install.sh`): Options → Microphones shows "Processed microphone": pick the
     EMM-6 input, Send to MonitorPower Mic, add AUNBandEQ, record "MonitorPower Mic" in QuickTime (EQ audible).
     "Use for all apps" → System Settings → Sound → Input shows MonitorPower Mic; turn it off / quit → your previous
     input is back. Force-quit while it is the default, relaunch → previous input restored.
@@ -706,7 +792,7 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 - Input effects (T27) are tested with a fake host (view model) and MPHost on offline buffers + the Wing simulator;
   never with a real interface, real headphones, the driver's Mic Feed or third-party plug-ins. The processed-mic
   section and an input strip routed to the processed mic both feed MonitorPower Mic and are mixed there.
-- Per-channel (L/R) profiles: the wizard and `mpcal fit --measurement-left/-right` create them. The More → Profiles
+- Per-channel (L/R) profiles: the wizard and `mpcal fit --measurement-left/-right` create them. The Options → Profiles
   PEQ editor shows and edits only the left (base) channel; saving keeps the right channel's EQ unchanged (since T23;
   it used to make the profile linked). There is no editor for the right channel yet.
 - Retargeting (T28) is tested with the simulated room and synthetic measurements only. Profile notes keep the text

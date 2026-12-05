@@ -22,6 +22,9 @@ final class PreviewEngine: EngineControlling, @unchecked Sendable {
             _status = EngineStatus(phase: .running, output: output, sampleRate: 48_000, cycles: 120_000, callbackLoad: 0.004,
                                    limitedFrames: 0, bufferFrames: 256, addedLatencyFrames: 512 + 96, restarts: 1,
                                    outputPeakDBFS: -14.2, outputRMSDBFS: -23.5, effectsActive: true, effectsLatencyFrames: 96)
+            _status.outputLoudness = OutputLoudness(momentaryLUFS: -19.8, shortTermLUFS: -20.6, integratedLUFS: -21.4,
+                                                    integrationSeconds: 154)
+            _status.outputTruePeakDBTP = -13.8   // T76
         }
     }
     func stop() { lock.withLock { _status = .stopped } }
@@ -32,8 +35,14 @@ final class PreviewEngine: EngineControlling, @unchecked Sendable {
     func attach(resolver: ProfileResolver) {}
     func audition(_ eq: StereoEQ?, profileID: UUID?) throws {}
     func endAudition() {}
+    /// T75: the integration restarts (no value until a block was measured).
+    func resetOutputLoudness() { lock.withLock { _status.outputLoudness?.integratedLUFS = nil; _status.outputLoudness?.integrationSeconds = 0 } }
     var status: EngineStatus { lock.withLock { _status } }
     func statusUpdates() -> AsyncStream<EngineStatus> { let s = status; return AsyncStream { $0.yield(s) } }
+    /// T56: a synthetic music-like spectrum while "running".
+    func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot? {
+        status.isRunning ? .synthetic(bandsPerOctave: bandsPerOctave, time: Date().timeIntervalSinceReferenceDate) : nil
+    }
 }
 
 final class PreviewDevices: AudioDeviceProviding, @unchecked Sendable {
@@ -189,8 +198,14 @@ final class PreviewMeter: InputMeterControlling {
     func start() throws {}
     func stop() {}
     func read() -> [InputLevelMeter.Level] {
-        Array([InputLevelMeter.Level(peakDBFS: -24.5, rmsDBFS: -33.0, clipped: false),
-               InputLevelMeter.Level(peakDBFS: -61, rmsDBFS: -70, clipped: false)].prefix(channels))
+        let first = [InputLevelMeter.Level(peakDBFS: -24.5, rmsDBFS: -33.0, clipped: false),
+                     InputLevelMeter.Level(peakDBFS: -61, rmsDBFS: -70, clipped: false)]
+        // More channels (the Microphones tab's overview, T66): steady invented levels, some silent.
+        return (0..<channels).map { c in
+            if c < first.count { return first[c] }
+            let p = c % 3 == 2 ? InputLevelMeter.floorDB : -12.0 - Double(c * 7 % 23)
+            return InputLevelMeter.Level(peakDBFS: p, rmsDBFS: p <= InputLevelMeter.floorDB ? p : p - 9, clipped: false)
+        }
     }
 }
 

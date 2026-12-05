@@ -59,6 +59,10 @@ public final class LiveCorrectionEngine: EngineControlling, @unchecked Sendable 
 
     public func setLevelMatchedBypass(_ on: Bool) { engine.bypassMode = on ? .levelMatched : .bitTransparent }
 
+    /// T56: the engine's lock-free output capture, analysed on the caller's thread.
+    public func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot? { engine.outputSpectrum(bandsPerOctave: bandsPerOctave) }
+    public func resetOutputLoudness() { engine.resetOutputLoudness() }
+
     /// Installs the chains through MPEngine's `setInserts` (lock-free hand-off while running).
     public func installEffects(_ effects: OutputEffects?) {
         if let effects { effects.install(into: engine) } else { engine.setInserts(pre: nil, post: nil) }
@@ -100,6 +104,9 @@ extension EngineStatus {
                   addedLatencyFrames: s.latency?.addedFrames, restarts: s.restarts, lastRebuildReason: s.lastRebuildReason,
                   outputPeakDBFS: s.outputLevel?.maxPeakDBFS, outputRMSDBFS: s.outputLevel?.maxRMSDBFS,
                   effectsActive: s.hasPreInsert || s.hasPostInsert, effectsLatencyFrames: s.latency?.insertFrames ?? 0)
+        outputFastRMSDBFS = s.outputLevel?.maxFastRMSDBFS
+        outputTruePeakDBTP = s.outputLevel?.maxTruePeakDBTP
+        outputLoudness = s.outputLoudness
         pairs = s.pairs.compactMap { p in
             ChannelPair(channels: p.channels).map {
                 EnginePairStatus(pair: $0, enabled: p.enabled, profileID: p.profileID, bypassed: p.bypassed,
@@ -131,6 +138,10 @@ public final class InertEngine: EngineControlling, @unchecked Sendable {
     public var status: EngineStatus { .stopped }
     public func statusUpdates() -> AsyncStream<EngineStatus> {
         AsyncStream { $0.yield(.stopped) }
+    }
+    /// A synthetic (marked) spectrum so spectrum views have something to lay out; they show the engine as stopped.
+    public func outputSpectrum(bandsPerOctave: Int) -> SpectrumSnapshot? {
+        .synthetic(bandsPerOctave: bandsPerOctave, time: Date().timeIntervalSinceReferenceDate)
     }
 }
 

@@ -68,7 +68,7 @@ public struct ProfileEntityQuery: EntityStringQuery {
 
 public struct ToggleCorrectionIntent: AppIntent {
     public static let title: LocalizedStringResource = "Toggle Correction"
-    public static let description = IntentDescription("Turns MonitorPower's speaker/headphone correction on if it is off, and off if it is on.")
+    public static let description = IntentDescription("Switches MonitorPower between the corrected and the uncorrected (bypassed) sound. Turning it on also restarts the correction if it stopped.")
 
     public init() {}
 
@@ -76,13 +76,13 @@ public struct ToggleCorrectionIntent: AppIntent {
     public func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
         let app = try await IntentAppBridge.app()
         let on = try await app.toggleCorrection()
-        return .result(value: on, dialog: IntentDialog(stringLiteral: on ? "Correction is on." : "Correction is off."))
+        return .result(value: on, dialog: IntentDialog(stringLiteral: on ? "Correction is on." : "Correction is off (bypassed)."))
     }
 }
 
 public struct SetCorrectionIntent: AppIntent {
     public static let title: LocalizedStringResource = "Set Correction"
-    public static let description = IntentDescription("Turns MonitorPower's correction on or off.")
+    public static let description = IntentDescription("Turns MonitorPower's correction on (corrected sound) or off (bypassed: the uncorrected sound). MonitorPower keeps running either way; quit it to stop it completely.")
 
     @Parameter(title: "On", default: true)
     public var enabled: Bool
@@ -99,13 +99,13 @@ public struct SetCorrectionIntent: AppIntent {
     public func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
         let app = try await IntentAppBridge.app()
         let on = try await app.setCorrection(enabled)
-        return .result(value: on, dialog: IntentDialog(stringLiteral: on ? "Correction is on." : "Correction is off."))
+        return .result(value: on, dialog: IntentDialog(stringLiteral: on ? "Correction is on." : "Correction is off (bypassed)."))
     }
 }
 
 public struct ToggleBypassIntent: AppIntent {
     public static let title: LocalizedStringResource = "Toggle Bypass"
-    public static let description = IntentDescription("Switches between the corrected and the uncorrected sound (A/B) while correction is on.")
+    public static let description = IntentDescription("Switches between the corrected and the uncorrected sound (A/B) while correction is running.")
 
     public init() {}
 

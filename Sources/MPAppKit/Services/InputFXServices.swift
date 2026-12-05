@@ -23,8 +23,12 @@ public protocol InputFXHosting: AnyObject, Sendable {
     func isRunning(deviceUID: String) -> Bool
     /// Output traits for the safety check before anything is opened (nil = not present).
     func traits(outputUID: String) -> OutputDeviceTraits?
-    /// Strip meter since the previous read (nil = not running).
+    /// Strip meter (after the plug-ins, before mute) since the previous read (nil = not running).
     func meters(deviceUID: String, stripID: UUID) -> [StripMeterReading]?
+    /// Raw input level of a strip (before trim and plug-ins) since the previous read (nil = not running).
+    func inputMeters(deviceUID: String, stripID: UUID) -> [StripMeterReading]?
+    /// State of each destination engine of an input device (empty = nothing running).
+    func destinationStates(deviceUID: String) -> [String: InputFXEngine.State]
     func latency(deviceUID: String, stripID: UUID) -> [InputFXSession.StripLatency]
     /// The running unit of a strip's slot (plug-in editor).
     func liveSlot(deviceUID: String, stripID: UUID, slotID: UUID) -> PluginSlot?
@@ -87,6 +91,10 @@ public final class LiveInputFXHost: InputFXHosting, @unchecked Sendable {
     public func meters(deviceUID: String, stripID: UUID) -> [StripMeterReading]? {
         session(deviceUID)?.meters(stripID: stripID)?.map { StripMeterReading(peakDB: $0.peakDB, rmsDB: $0.rmsDB) }
     }
+    public func inputMeters(deviceUID: String, stripID: UUID) -> [StripMeterReading]? {
+        session(deviceUID)?.inputMeters(stripID: stripID)?.map { StripMeterReading(peakDB: $0.peakDB, rmsDB: $0.rmsDB) }
+    }
+    public func destinationStates(deviceUID: String) -> [String: InputFXEngine.State] { session(deviceUID)?.engineStates ?? [:] }
     public func latency(deviceUID: String, stripID: UUID) -> [InputFXSession.StripLatency] {
         session(deviceUID)?.latency(stripID: stripID) ?? []
     }
@@ -133,6 +141,27 @@ public final class InertInputFXHost: InputFXHosting, @unchecked Sendable {
     public func meters(deviceUID: String, stripID: UUID) -> [StripMeterReading]? {
         isRunning(deviceUID: deviceUID) ? [StripMeterReading(peakDB: -18, rmsDB: -26)] : nil
     }
+    /// Raw input level the fake reports while running (tests set it to check the "no signal" hint).
+    public var inputLevelDB: Double {
+        get { lock.withLock { _inputLevelDB } }
+        set { lock.withLock { _inputLevelDB = newValue } }
+    }
+    private var _inputLevelDB = -12.0
+    public func inputMeters(deviceUID: String, stripID: UUID) -> [StripMeterReading]? {
+        isRunning(deviceUID: deviceUID) ? [StripMeterReading(peakDB: inputLevelDB, rmsDB: inputLevelDB - 8)] : nil
+    }
+    /// Destination states the fake reports (tests); default: every destination of the last applied setup is running.
+    public var stateOverrides: [String: InputFXEngine.State] {
+        get { lock.withLock { _overrides } }
+        set { lock.withLock { _overrides = newValue } }
+    }
+    private var _overrides: [String: InputFXEngine.State] = [:]
+    public func destinationStates(deviceUID: String) -> [String: InputFXEngine.State] {
+        guard isRunning(deviceUID: deviceUID), let cfg = lock.withLock({ _applied.last(where: { $0.deviceUID == deviceUID }) }) else { return [:] }
+        let devs = Set(cfg.strips.flatMap { $0.routes.filter(\.enabled).map(\.destination.deviceUID) })
+        let o = stateOverrides
+        return Dictionary(uniqueKeysWithValues: devs.map { ($0, o[$0] ?? .running) })
+    }
     public func latency(deviceUID: String, stripID: UUID) -> [InputFXSession.StripLatency] { [] }
     public func liveSlot(deviceUID: String, stripID: UUID, slotID: UUID) -> PluginSlot? { nil }
     public func loadForEditing(_ slot: PluginChainState.Slot) async throws -> PluginSlot { throw WizardRefusal.safeMode }
@@ -161,6 +190,13 @@ final class PreviewInputFXHost: InputFXHosting, @unchecked Sendable {
         let base = -14.0 - Double(s.layout.channels[0] * 5 % 17)
         return (0..<s.layout.width).map { StripMeterReading(peakDB: base - Double($0) * 2.5, rmsDB: base - 9 - Double($0) * 2.5) }
     }
+    func inputMeters(deviceUID: String, stripID: UUID) -> [StripMeterReading]? {
+        meters(deviceUID: deviceUID, stripID: stripID)?.map { StripMeterReading(peakDB: $0.peakDB - 4, rmsDB: $0.rmsDB - 4) }
+    }
+    func destinationStates(deviceUID: String) -> [String: InputFXEngine.State] {
+        guard let cfg = lock.withLock({ configs[deviceUID] }) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: Set(cfg.strips.flatMap { $0.routes.filter(\.enabled).map(\.destination.deviceUID) }).map { ($0, .running) })
+    }
     func latency(deviceUID: String, stripID: UUID) -> [InputFXSession.StripLatency] {
         guard let s = lock.withLock({ configs[deviceUID]?.strip(id: stripID) }) else { return [] }
         let devices = Set(s.routes.filter(\.enabled).map(\.destination.deviceUID)).sorted()
@@ -173,12 +209,22 @@ final class PreviewInputFXHost: InputFXHosting, @unchecked Sendable {
 
 // MARK: - Preview scenario
 
+extension PreviewRenderer {
+    /// Waits (≤ 1 s) for the Microphones tab's level overview to start on the fake meter (T66).
+    @MainActor
+    static func waitForLevels(_ m: InputFXModel) async {
+        for _ in 0..<100 where m.levelState != .running || m.levelMeterDevice != m.deviceUID || m.channelLevels.count != min(m.channelCount, InputFXModel.maxMeteredChannels) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+}
+
 /// Sample input-effects setup for `--render-previews`: the 8-input "Virtual Loop" as one stereo strip (keys), two mono
 /// strips (vocal with EQ + limiter, guitar panned and muted) and four unprocessed inputs, routed to the interface's
-/// headphone outputs 3–4 (confirmed) and the processed mic.
+/// headphone outputs 3–4 (confirmed); the vocal also goes to other apps (MonitorPower Mic).
 @MainActor
 enum InputFXPreviewScenario {
-    static let outputTraits = [
+    nonisolated static let outputTraits = [
         OutputDeviceTraits(uid: PreviewDevices.interface.uid, name: PreviewDevices.interface.name, transport: .usb),
         OutputDeviceTraits(uid: PreviewDevices.laptop.uid, name: PreviewDevices.laptop.name, transport: .builtIn, dataSourceName: "Headphones"),
         OutputDeviceTraits(uid: PreviewDevices.loop.uid, name: PreviewDevices.loop.name, transport: .virtual),
@@ -210,7 +256,9 @@ enum InputFXPreviewScenario {
         if let eq = PreviewCatalogue.all.first(where: { $0.name == "AUNBandEQ" }) { m.addEffect(eq, to: ids[1]) }
         if let lim = PreviewCatalogue.all.first(where: { $0.name == "AUPeakLimiter" }) { m.addEffect(lim, to: ids[1]) }
         if let comp = PreviewCatalogue.all.first(where: { $0.name == "Example Compressor" }) { m.addEffect(comp, to: ids[2]) }
-        m.addRoute(.processedMic, to: ids[1])
+        m.setSends(ids[0], to: .otherApps, false)
+        m.setSends(ids[2], to: .otherApps, false)
+        m.setSends(ids[1], to: .otherApps, true)
         m.setGain(ids[1], 6)
         m.setPan(ids[2], -0.3)
         m.setMuted(ids[2], true)

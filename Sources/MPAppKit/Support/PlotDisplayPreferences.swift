@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// Shared display preferences of response plots (T40): the smoothing selector, persisted in `AppSettings.plotSmoothing`.
+/// Shared display preferences of response plots (T40): the smoothing selector, persisted in `AppSettings.plotSmoothing`,
+/// and (T56) the level / difference view mode.
 /// One instance is put into the environment of every window (`MonitorPowerScenes`); `ResponsePlotView` reads it and
 /// falls back to its own state when there is none (previews, tests).
 @MainActor
@@ -15,6 +16,9 @@ public final class PlotDisplayPreferences {
             store?.update { $0.plotSmoothing = smoothing }
         }
     }
+
+    /// T56: level vs difference-from-target view of every plot with a target (not persisted; starts automatic).
+    public var viewMode: PlotViewMode = .automatic
 
     public init(store: SettingsStore?) {
         self.store = store

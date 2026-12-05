@@ -245,6 +245,26 @@ public final class SetupAssistantModel {
         return d.windowID
     }
 
+    /// The two routes, offered directly on the first step (T54: the menu's empty state opens the assistant, which must
+    /// lead to "Measure speakers" or "Find headphones" without detours). Skips the remaining questions: remembers the
+    /// default output for the wizard (speakers), marks the assistant seen and returns the window to open.
+    @discardableResult
+    public func takeShortcut(_ subject: Subject) -> String {
+        self.subject = subject
+        let d: Destination = subject == .speakers ? .measure : .headphoneLibrary
+        if d == .measure, let out = outputUID {
+            app.settings.update { $0.lastMeasurementOutputUID = out }
+        }
+        markShown()
+        isFinished = true
+        return d.windowID ?? WindowID.headphones
+    }
+
+    /// Title of a route's button ("Measure speakers", "Find headphones").
+    public static func routeTitle(_ subject: Subject) -> String {
+        subject == .speakers ? "Measure speakers" : "Find headphones"
+    }
+
     /// Opens the System Settings pane for an item's fix (a URL open — no permission request).
     public func perform(_ action: RecoveryAction) {
         if let url = action.settingsURL { app.environment.urlOpener.open(url) }
@@ -274,7 +294,7 @@ public final class SetupAssistantModel {
                          action: .openSystemAudioRecordingSettings)
         case .notDetermined:
             return .init(kind: .systemAudioRecording, title: title, state: .warning, detail: "Not asked yet.",
-                         fix: "macOS asks the first time you turn correction on in the menu.")
+                         fix: "macOS asks when correction first starts (after you click Continue in the menu).")
         case .unknown:
             return .init(kind: .systemAudioRecording, title: title, state: .unknown,
                          detail: "Can't be checked by this build (macOS has no public way to read it).",
@@ -377,7 +397,7 @@ public final class SetupAssistantModel {
         if micAnswer == .micWithoutCalibration {
             return .init(kind: .micCalibration, title: title, state: .warning,
                          detail: "No file: bass and mids are fine, the top octave can be off by a few dB.",
-                         fix: "Import it later in the Measure window, or calibrate the mic against a reference (More → Microphones).")
+                         fix: "Import it later in the Measure window, or calibrate the mic against a reference (Measure window → No file? Calibrate a mic…).")
         }
         return .init(kind: .micCalibration, title: title, state: .warning, detail: "Not loaded for \(input.name) yet.",
                      fix: "Import the file in the Measure window's mic calibration row; it's remembered for this input.")

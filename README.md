@@ -1,3 +1,5 @@
+<p align="center"><img src="Resources/AppIcon-1024.png" width="160" alt="MonitorPower app icon: a meter dial whose scale is a frequency response, rough before the needle and smooth after it"></p>
+
 # MonitorPower
 
 MonitorPower is a macOS menu-bar tool for calibrating home audio. It measures your speakers with a microphone, fits a
@@ -6,6 +8,10 @@ profile for each output device (and for imported headphone corrections).
 
 It is a personal project in development. Most of it has been built and tested offline, but the live audio path has
 not yet run on this Mac. The status table below shows what has been checked and what hasn't.
+
+> **MonitorPower can install an audio driver** (optional, for the processed microphone). To remove it and everything
+> else MonitorPower puts on your Mac, see **[Uninstalling](#uninstalling)**: in the app, Options → Settings →
+> "Uninstall MonitorPower…", or `scripts/uninstall.sh` in Terminal.
 
 ## Status
 
@@ -51,6 +57,12 @@ Source of truth: [`BACKLOG.md`](BACKLOG.md). As of 2026-11-30 the full suite has
 - The **optional driver** (`Driver/`, an AudioServerPlugIn) exists only for the processed-mic feature and as a
   possible fallback output. It needs an admin install. Details: [docs/driver.md](docs/driver.md).
 
+## Download
+
+Builds are published on the [releases page](https://github.com/floatingdino/monitorpower/releases) (the app's "Check
+for updates…" link opens it). Each release's notes say how it was signed and how to open it if macOS warns. How
+releases are made: [docs/releasing.md](docs/releasing.md).
+
 ## Requirements
 
 - macOS 14.4 or later. Developed on macOS 26.6.2, Apple Silicon.
@@ -64,6 +76,7 @@ Source of truth: [`BACKLOG.md`](BACKLOG.md). As of 2026-11-30 the full suite has
 ```sh
 swift build                                   # all targets (debug)
 swift test                                    # full suite; silent: live tests use only the virtual simulators
+scripts/test.sh                               # same suite, about 3x faster: parallel pass, then timing tests serially (what CI runs)
 swift test --filter ConformanceTests          # end-to-end calibration conformance (about 60 s)
 
 swift build --product mpcal                   # CLI → .build/debug/mpcal  (reference: docs/cli.md)
@@ -92,6 +105,87 @@ Environment switches. Each one is opt-in; leave it unset unless you mean it:
 | `MP_HW_TESTS=1` | **Audible.** Hardware tests on the default output. Always use it with `--filter`. |
 | `MP_LIVE_ENGINE_TEST=1` | **Routes all Mac audio through the engine** for a test. Run it only when you are at the speakers. |
 | `MP_NETWORK_TESTS=1` | Live AutoEq download test. |
+
+## Uninstalling
+
+### What MonitorPower puts on your Mac
+
+| What | Where | Removed by |
+|---|---|---|
+| **Audio driver** (only if you installed it with `Driver/install.sh`): adds the "MonitorPower Mic" and "MonitorPower Output" devices plus two hidden helper devices | `/Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver` (system-wide, needs an administrator password to remove) | in-app uninstall, `scripts/uninstall.sh`, `Driver/uninstall.sh` |
+| Settings | `~/Library/Application Support/MonitorPower/app-settings.json` (incl. hotkeys and the remembered default input), `input-strips.json` | in-app uninstall, `scripts/uninstall.sh` |
+| Caches | `~/Library/Caches/MonitorPower/` (AutoEq catalogue, plug-in list) | in-app uninstall, `scripts/uninstall.sh` |
+| Preferences | `~/Library/Preferences/com.monitorpower.app.plist` (window positions) | in-app uninstall, `scripts/uninstall.sh` |
+| **Your calibration work** | `~/Library/Application Support/MonitorPower/`: `Profiles/`, `assignments.json`, `History/` (measurements), `Targets/`, `MicCalibrations/` | only if you ask: in-app checkbox (off by default), `scripts/uninstall.sh` without `--keep-data` |
+| Login item (only if you turned on "Open MonitorPower at login" in an installed build) | System Settings → General → Login Items | in-app uninstall; otherwise by hand |
+| Permissions | Microphone, System Audio Recording (System Settings → Privacy & Security) | by hand, see below |
+| The app | wherever you put `MonitorPower.app` | by hand: drag it to the Trash |
+
+Nothing else is left behind. The process tap and the private aggregate devices exist only while MonitorPower runs
+(they are private to the app and gone when it quits). Global hotkeys and Shortcuts actions are registered by the
+running app and disappear with it. MonitorPower only changes a system default device when you click "Use for all apps"
+for the processed microphone, and it puts the previous input back when you turn that off or quit.
+
+Everything is moved to the **Trash**, never deleted, so you can still get it back until you empty the Trash.
+
+### In the app (recommended)
+
+Options → Settings → **Uninstall MonitorPower…**. The sheet lists what it found (driver installed or not, size of
+settings and of your profiles/measurements) with three checkboxes: remove the audio driver (on if installed), remove
+settings and caches (on), move profiles and measurements to the Trash (off). Click **Uninstall**:
+
+1. correction, input effects and the processed mic stop;
+2. if "MonitorPower Mic" or "MonitorPower Output" is the system default, it is switched back to your previous device
+   (or the built-in one);
+3. macOS asks for your administrator password (its own dialog; MonitorPower never sees the password) to move the
+   driver to your Trash and restart Core Audio. **All sound stops for a few seconds.** If you cancel the prompt,
+   nothing after this step is changed;
+4. settings, caches and (if ticked) profiles and measurements go to the Trash.
+
+Then quit MonitorPower and drag it to the Trash. The sheet shows each step's result and the commands below.
+
+### In Terminal (also when the app is already gone)
+
+From a checkout of this repository:
+
+```sh
+scripts/uninstall.sh --dry-run      # shows what it would do; changes nothing
+scripts/uninstall.sh                # driver (admin password) + settings, caches, prefs, profiles → Trash
+scripts/uninstall.sh --keep-data    # same, but keeps profiles, measurements, targets and mic calibrations
+Driver/uninstall.sh                 # only the driver
+```
+
+Without the repository, the driver comes out with two commands (the second restarts Core Audio; all sound stops for a
+few seconds):
+
+```sh
+sudo mv /Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver ~/.Trash/
+sudo killall coreaudiod
+```
+
+and the rest by moving `~/Library/Application Support/MonitorPower`, `~/Library/Caches/MonitorPower` and
+`~/Library/Preferences/com.monitorpower.app.plist` to the Trash in Finder (Go → Go to Folder…).
+
+### Check that the driver is gone
+
+```sh
+system_profiler SPAudioDataType | grep -i 'MonitorPower'    # no output = gone
+ls /Library/Audio/Plug-Ins/HAL/                              # no MonitorPowerDevice.driver
+```
+
+Audio MIDI Setup (and System Settings → Sound) no longer lists "MonitorPower Mic" or "MonitorPower Output". If they
+are still listed, restart the Mac.
+
+### Reset permissions (optional)
+
+```sh
+tccutil reset All com.monitorpower.app             # Microphone and System Audio Recording together
+tccutil reset Microphone com.monitorpower.app      # or one at a time
+tccutil reset AudioCapture com.monitorpower.app
+```
+
+Or remove MonitorPower in System Settings → Privacy & Security → Microphone, and → Screen & System Audio Recording.
+Grants given to Terminal or another app you ran `swift test`/`mpcal` from belong to that app and are not affected.
 
 ## Permissions
 
@@ -127,8 +221,8 @@ That is your decision ([first-run checklist, step 9](docs/first-run-checklist.md
 | `Sources/mpcal` | The CLI |
 | `Sources/mpprobe` | Hardware probe used during development (plays an audible sweep; don't run it casually) |
 | `Tests/*` | One test target per module, plus `ConformanceTests` (end-to-end) |
-| `Driver/` | Optional AudioServerPlugIn (C++17 on vendored libASPL), build/install/uninstall scripts |
-| `scripts/` | `bundle.sh`, `verify-bundle.sh` |
+| `Driver/` | Optional AudioServerPlugIn (C++17 on vendored libASPL), build/install/uninstall scripts ([Uninstalling](#uninstalling)) |
+| `scripts/` | `bundle.sh`, `verify-bundle.sh`, `uninstall.sh` ([Uninstalling](#uninstalling)) |
 | `docs/` | Design notes and user docs (below) |
 
 ## Documentation

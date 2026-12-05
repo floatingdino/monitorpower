@@ -30,9 +30,10 @@ public struct ActivePairInfo: Equatable, Sendable, Identifiable {
 /// AutoEq catalog and the correction engine with its attached `ProfileResolver` (T13: the engine
 /// follows the default output and the resolver picks the profile for each device/data source).
 ///
-/// Launch behaviour: the engine stays off until the user enables it once (after a first-run
-/// explanation of the System Audio Recording prompt); afterwards the last on/off choice is restored.
-/// Quitting stops the engine, which removes the tap: with `.mutedWhenTapped` the system is back to
+/// Launch behaviour (T53): there is no master on/off. While the app runs the correction is active: the engine
+/// starts on every launch once the first-run explanation of the System Audio Recording prompt was acknowledged
+/// (never in safe mode). The menu's switch is the bypass (on = corrected, off = bypassed); bypass or quit to turn
+/// the correction off. A failed start shows its error with a retry. Quitting stops the engine, which removes the tap: with `.mutedWhenTapped` the system is back to
 /// normal playback immediately (a crash has the same effect — taps and private aggregates die with
 /// the process). Nothing here ever changes default devices, volumes or sample rates.
 @MainActor
@@ -47,10 +48,13 @@ public final class AppModel {
     public let catalog: AutoEqCatalog
 
     public private(set) var engineStatus: EngineStatus = .stopped
-    /// The user's on/off intent (persisted).
-    public private(set) var engineEnabled: Bool
+    /// The engine is wanted running (set by a successful start, cleared by a failed start or a stop). Not persisted
+    /// any more (T53): every launch starts the engine; `AppSettings.engineEnabled` is ignored.
+    public private(set) var engineEnabled = false
     /// Bypass plays at the correction's loudness (T31, persisted; default on). Off = bit-transparent bypass.
     public private(set) var levelMatchedBypass: Bool
+    /// What the user should know about the optional audio driver (T64), or nil.
+    public private(set) var driverNotice: String?
     /// A start/stop is in progress.
     public private(set) var engineBusy = false
     /// Show the first-run explanation (before the System Audio Recording prompt).
@@ -69,7 +73,7 @@ public final class AppModel {
 
     /// Problems reported when the active profile's effects were loaded (missing plug-ins, rejected settings).
     public private(set) var effectsProblems: [String] = []
-    /// Sidetone ("hear yourself").
+    /// The menu's "Hear yourself" switch (T68: over the inputs' "My headphones" sends).
     @ObservationIgnored public private(set) lazy var sidetone = SidetoneModel(app: self)
     /// Processed microphone for other apps (driver installed only).
     @ObservationIgnored public private(set) lazy var processedMic = ProcessedMicModel(app: self)
@@ -83,6 +87,9 @@ public final class AppModel {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var storeToken: UUID?
     @ObservationIgnored private var launched = false
+    /// A start was refused because the default output was MonitorPower's own virtual device: start as soon as a
+    /// real output is the default (T53 — there is no switch to turn correction back on).
+    @ObservationIgnored private var startWhenRealOutputAppears = false
 
     public init(environment: AppEnvironment) {
         self.environment = environment
@@ -96,7 +103,6 @@ public final class AppModel {
         settings = SettingsStore(url: paths.settingsFile)
         catalog = AutoEqCatalog(configuration: AutoEqConfiguration(cacheDirectory: paths.autoEqCache),
                                 transport: environment.autoEqTransport, now: environment.now)
-        engineEnabled = settings.settings.engineEnabled
         levelMatchedBypass = settings.settings.levelMatchedBypass
         environment.engine.setLevelMatchedBypass(levelMatchedBypass)
         environment.engine.attach(resolver: resolver)
@@ -106,8 +112,9 @@ public final class AppModel {
 
     // MARK: Launch / shutdown
 
-    /// Loads state, subscribes to engine/device/store changes and restores the engine choice.
-    /// Returns once restoration (including a possible engine start) has finished.
+    /// Loads state, subscribes to engine/device/store changes and starts the engine (T53: always, once the first-run
+    /// explanation was acknowledged; before that the menu shows the explanation). Never in safe mode.
+    /// Returns once the start has finished.
     public func launch() async {
         guard !launched else { return }
         launched = true
@@ -120,9 +127,10 @@ public final class AppModel {
                 self.apply(status: s)
             }
         })
-        let devices = environment.devices
+        // Subscribe now (not when the task first runs), so a change right after launch isn't missed.
+        let deviceChanges = environment.devices.changes()
         tasks.append(Task { [weak self] in
-            for await _ in devices.changes() {
+            for await _ in deviceChanges {
                 guard let self else { return }
                 self.refreshDevices()
             }
@@ -131,19 +139,24 @@ public final class AppModel {
             Task { @MainActor in self?.reloadStoreState() }
         }
         if let p = settings.loadProblem { profileIssues.append(p) }
+        await announceToDriver()   // T64: before anything looks for the driver's devices
         processedMic.launchCheck()
-        if settings.settings.engineEnabled && !safeMode {
+        guard !safeMode else { return }
+        if settings.settings.introAcknowledged {
             await startEngine()
+        } else {
+            showFirstRunIntro = true
         }
     }
 
     /// Stops the engine synchronously (normal playback resumes) and cancels subscriptions.
     /// Called from `applicationWillTerminate` and the SIGTERM/SIGINT handler.
     public func shutdown() {
-        sidetone.stop()
+        // T68: "Hear yourself" is an input route now; the inputs stop below without changing their settings.
         processedMic.shutdown()
         environment.host.inputFX.stopAll()
         environment.engine.stop()
+        environment.virtualDevices?.withdrawImmediately()   // T64: the driver's devices go away with the app
         for t in tasks { t.cancel() }
         tasks = []
         if let t = storeToken { store.removeObserver(t); storeToken = nil }
@@ -151,8 +164,9 @@ public final class AppModel {
 
     // MARK: Engine
 
-    /// The menu's on/off switch. Turning on for the first time shows the first-run explanation
-    /// instead of starting (the System Audio Recording prompt appears on the first start).
+    /// Starts or stops the engine. Starting before the first-run explanation was acknowledged shows the explanation
+    /// instead (the System Audio Recording prompt appears on the first start). The menu no longer has an on/off
+    /// switch (T53): it uses `setCorrected(_:)`; stopping is for tests and quitting.
     public func setEngineEnabled(_ on: Bool) async {
         if on {
             if !settings.settings.introAcknowledged {
@@ -184,11 +198,12 @@ public final class AppModel {
         // T23: never try to correct "into" the driver's own virtual output (its fallback consumer isn't built).
         if let d = environment.devices.defaultOutput(), Self.isUncorrectableVirtualOutput(uid: d.uid) {
             engineEnabled = false
-            settings.update { $0.engineEnabled = false }
+            startWhenRealOutputAppears = true
             error = ErrorMapper.virtualOutputSelected(name: d.name)
             refreshCurrentOutput()
             return
         }
+        startWhenRealOutputAppears = false
         engineBusy = true
         engineStatus.phase = .starting
         let engine = environment.engine
@@ -199,13 +214,11 @@ public final class AppModel {
         switch result {
         case .success:
             engineEnabled = true
-            settings.update { $0.engineEnabled = true }
             error = nil
             syncEffects(force: true)
         case .failure(let e):
             engineEnabled = false
-            // Don't auto-start next launch into the same failure; the user turns it on again.
-            settings.update { $0.engineEnabled = false }
+            // The banner offers the fix (retry / settings); the menu switch retries too.
             error = ErrorMapper.map(e, context: "Correction couldn't start")
         }
         apply(status: engine.status)
@@ -218,8 +231,30 @@ public final class AppModel {
         await Task.detached(priority: .userInitiated) { engine.stop() }.value
         engineBusy = false
         engineEnabled = false
-        settings.update { $0.engineEnabled = false }
         apply(status: engine.status)
+    }
+
+    /// The menu's switch (T53): true while the correction is audible — the engine is wanted on (running, starting or
+    /// waiting for a device) and not bypassed. A failed engine reads as off (the switch then retries).
+    public var isCorrecting: Bool { (engineBusy || (engineEnabled && engineStatus.isActive)) && !engineStatus.bypassed }
+
+    /// The menu's switch (T53). On: start the engine if it isn't running (first time: the first-run explanation
+    /// instead; after a failure: a retry) and clear the bypass. Off: bypass. There is no master off.
+    public func setCorrected(_ on: Bool) async {
+        if on {
+            if !engineEnabled || !engineStatus.isActive {
+                await setEngineEnabled(true)
+            }
+            if engineEnabled { bypass = false }
+        } else if engineEnabled {
+            bypass = true
+        }
+    }
+
+    /// Empty state of the menu (T54): the current output has no profile (and nothing else needs saying first), so the
+    /// menu offers the setup assistant instead of the profile details.
+    public var showsEmptyState: Bool {
+        !showFirstRunIntro && error == nil && currentOutput != nil && activeProfile?.profile == nil
     }
 
     /// A/B bypass of the running correction.
@@ -274,7 +309,27 @@ public final class AppModel {
     }
 
     /// A warning while the current output is "MonitorPower Output" (nil otherwise).
-    public var virtualOutputNotice: String? {
+/// T64: tells the driver the app is running so it publishes "MonitorPower Mic" / "MonitorPower Output", and
+    /// records what the user should know about the driver (out of date, not loaded, devices missing).
+    private func announceToDriver() async {
+        guard let presence = environment.virtualDevices else { return }
+        do {
+            let info = try await presence.announce()
+            if info.needsUpdate {
+                driverNotice = "The MonitorPower audio driver is out of date: its devices stay visible when MonitorPower is closed. Rerun Driver/install.sh to update it."
+            } else if info.needsCoreAudioRestart {
+                driverNotice = "The MonitorPower audio driver is installed but not loaded yet. Restart your Mac, or rerun Driver/install.sh."
+            } else {
+                driverNotice = nil
+            }
+        } catch VirtualDevicePresenceError.driverNotInstalled {
+            driverNotice = nil
+        } catch {
+            driverNotice = "The MonitorPower audio devices didn't appear (\(error)). The processed microphone may be unavailable until you relaunch."
+        }
+    }
+
+        public var virtualOutputNotice: String? {
         guard let out = currentOutput, Self.isUncorrectableVirtualOutput(uid: out.uid) else { return nil }
         return "The output is “\(out.name)”, MonitorPower's own virtual device. Nothing processes audio sent to it yet (the fallback path is not built), so you may hear nothing. Pick your real output in System Settings → Sound."
     }
@@ -282,6 +337,12 @@ public final class AppModel {
     public func refreshDevices() {
         outputs = environment.devices.devices().filter { $0.outputChannels > 0 }
         refreshCurrentOutput()
+        if startWhenRealOutputAppears, !engineBusy, !safeMode,
+           let d = environment.devices.defaultOutput(), !Self.isUncorrectableVirtualOutput(uid: d.uid) {
+            startWhenRealOutputAppears = false
+            error = nil
+            Task { await startEngine() }
+        }
     }
 
     func refreshCurrentOutput() {

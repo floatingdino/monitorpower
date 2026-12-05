@@ -11,7 +11,11 @@
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <dlfcn.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
 
 #include <chrono>
 #include <cmath>
@@ -53,12 +57,24 @@ struct PendingChange
 std::mutex g_hostMutex;
 std::vector<PendingChange> g_pending;
 int g_propertiesChanged = 0;
+int g_deviceListChanged = 0; // kAudioPlugInPropertyDeviceList notifications on the plug-in
 
-OSStatus HostPropertiesChanged(AudioServerPlugInHostRef, AudioObjectID, UInt32, const AudioObjectPropertyAddress*)
+OSStatus HostPropertiesChanged(AudioServerPlugInHostRef, AudioObjectID obj, UInt32 n, const AudioObjectPropertyAddress* addrs)
 {
     std::lock_guard<std::mutex> l(g_hostMutex);
     g_propertiesChanged++;
+    for (UInt32 i = 0; i < n; i++) {
+        if (obj == kAudioObjectPlugInObject && addrs[i].mSelector == kAudioPlugInPropertyDeviceList) {
+            g_deviceListChanged++;
+        }
+    }
     return 0;
+}
+
+int DeviceListNotifications()
+{
+    std::lock_guard<std::mutex> l(g_hostMutex);
+    return g_deviceListChanged;
 }
 OSStatus HostCopyFromStorage(AudioServerPlugInHostRef, CFStringRef, CFPropertyListRef* out)
 {
@@ -277,14 +293,16 @@ AudioObjectID FindControl(const DevInfo& d, AudioClassID cls)
 // ---------------------------------------------------------------------------------------
 // Tests
 
-static void TestDeviceTree()
+static std::vector<AudioObjectID> DeviceIDs()
 {
-    // Plug-in object.
-    CHECK(GetString(kAudioObjectPlugInObject, kAudioObjectPropertyManufacturer) == kManufacturer);
-    const auto ids = GetArray<AudioObjectID>(kAudioObjectPlugInObject, Addr(kAudioPlugInPropertyDeviceList));
-    CHECK(ids.size() == 4);
+    return GetArray<AudioObjectID>(kAudioObjectPlugInObject, Addr(kAudioPlugInPropertyDeviceList));
+}
 
-    for (AudioObjectID id : ids) {
+// Re-read the published devices into g_devs (object IDs change on every publish).
+static void RefreshDevices()
+{
+    g_devs.clear();
+    for (AudioObjectID id : DeviceIDs()) {
         DevInfo d;
         d.id = id;
         d.uid = GetString(id, kAudioDevicePropertyDeviceUID);
@@ -292,6 +310,26 @@ static void TestDeviceTree()
         d.outStreams = GetArray<AudioObjectID>(id, Addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput));
         g_devs[d.uid] = d;
     }
+}
+
+static AudioObjectID TranslateUID(const char* uidString)
+{
+    CFStringRef uid = CFStringCreateWithCString(nullptr, uidString, kCFStringEncodingUTF8);
+    AudioObjectPropertyAddress a = Addr(kAudioPlugInPropertyTranslateUIDToDevice);
+    AudioObjectID out = 0;
+    UInt32 size = sizeof out;
+    const OSStatus st = g_if->GetPropertyData(g_drv, kAudioObjectPlugInObject, 0, &a,
+        sizeof(CFStringRef), &uid, sizeof out, &size, &out);
+    CFRelease(uid);
+    return st == 0 ? out : kAudioObjectUnknown;
+}
+
+static void TestDeviceTree()
+{
+    // Plug-in object.
+    CHECK(GetString(kAudioObjectPlugInObject, kAudioObjectPropertyManufacturer) == kManufacturer);
+    CHECK(DeviceIDs().size() == 4);
+    RefreshDevices();
 
     struct Expect
     {
@@ -365,14 +403,7 @@ static void TestDeviceTree()
     // The plug-in's UID translation (what the HAL uses for TranslateUIDToDevice) finds
     // hidden devices too.
     for (const auto& e : expects) {
-        CFStringRef uid = CFStringCreateWithCString(nullptr, e.uid, kCFStringEncodingUTF8);
-        AudioObjectPropertyAddress a = Addr(kAudioPlugInPropertyTranslateUIDToDevice);
-        AudioObjectID out = 0;
-        UInt32 size = sizeof out;
-        const OSStatus st = g_if->GetPropertyData(g_drv, kAudioObjectPlugInObject, 0, &a,
-            sizeof(CFStringRef), &uid, sizeof out, &size, &out);
-        CHECK(st == 0 && out == g_devs[e.uid].id);
-        CFRelease(uid);
+        CHECK(TranslateUID(e.uid) == g_devs[e.uid].id);
     }
 }
 
@@ -602,6 +633,402 @@ static void TestSampleRateSwitching()
     CHECK(WaitForRate(out.id, kDefaultRate) && WaitForRate(ret.id, kDefaultRate));
 }
 
+
+// ---------------------------------------------------------------------------------------
+// On-demand devices (T64): presence protocol on the plug-in object.
+
+namespace {
+
+CFStringRef Str(const char* s) { return CFStringCreateWithCString(nullptr, s, kCFStringEncodingUTF8); }
+
+// Build {action, pid, ttl} and set it on kPropertyPresence as the HAL would (clientPID as
+// given; 0 = "HAL did not say", so the dictionary's pid is used).
+OSStatus SetPresence(const char* action, std::int32_t pid, double ttl, pid_t clientPID = 0)
+{
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(nullptr, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFStringRef k = Str(kKeyAction), v = Str(action);
+    CFDictionarySetValue(d, k, v);
+    CFRelease(k);
+    CFRelease(v);
+    CFNumberRef n = CFNumberCreate(nullptr, kCFNumberSInt32Type, &pid);
+    k = Str(kKeyPID);
+    CFDictionarySetValue(d, k, n);
+    CFRelease(k);
+    CFRelease(n);
+    if (ttl > 0) {
+        n = CFNumberCreate(nullptr, kCFNumberFloat64Type, &ttl);
+        k = Str(kKeyTTL);
+        CFDictionarySetValue(d, k, n);
+        CFRelease(k);
+        CFRelease(n);
+    }
+    AudioObjectPropertyAddress a = Addr(kPropertyPresence);
+    CFPropertyListRef plist = d;
+    const OSStatus st = g_if->SetPropertyData(g_drv, kAudioObjectPlugInObject, clientPID, &a, 0, nullptr,
+        sizeof(CFPropertyListRef), &plist);
+    CFRelease(d);
+    return st;
+}
+
+OSStatus Announce(std::int32_t pid, double ttl = 0, pid_t clientPID = 0) { return SetPresence(kActionAnnounce, pid, ttl, clientPID); }
+OSStatus Withdraw(std::int32_t pid, pid_t clientPID = 0) { return SetPresence(kActionWithdraw, pid, 0, clientPID); }
+
+struct Info
+{
+    bool ok = false;
+    std::string version;
+    std::int32_t protocol = -1;
+    bool published = false;
+    std::int32_t announcers = -1;
+    double defaultTTL = 0, minTTL = 0, maxTTL = 0;
+};
+
+Info ReadInfo(AudioObjectPropertySelector sel = kPropertyDriverInfo)
+{
+    Info info;
+    CFPropertyListRef plist = nullptr;
+    if (!Get(kAudioObjectPlugInObject, Addr(sel), plist) || !plist) {
+        return info;
+    }
+    if (CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
+        auto d = static_cast<CFDictionaryRef>(plist);
+        auto val = [&](const char* key) {
+            CFStringRef k = Str(key);
+            CFTypeRef v = CFDictionaryGetValue(d, k);
+            CFRelease(k);
+            return v;
+        };
+        info.ok = true;
+        if (auto v = val(kKeyVersion); v && CFGetTypeID(v) == CFStringGetTypeID()) {
+            char buf[64] = {};
+            CFStringGetCString(static_cast<CFStringRef>(v), buf, sizeof buf, kCFStringEncodingUTF8);
+            info.version = buf;
+        }
+        if (auto v = val(kKeyProtocol)) {
+            CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberSInt32Type, &info.protocol);
+        }
+        if (auto v = val(kKeyPublished)) {
+            info.published = CFBooleanGetValue(static_cast<CFBooleanRef>(v));
+        }
+        if (auto v = val(kKeyAnnouncers)) {
+            CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberSInt32Type, &info.announcers);
+        }
+        if (auto v = val(kKeyDefaultTTL)) {
+            CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberFloat64Type, &info.defaultTTL);
+        }
+        if (auto v = val(kKeyMinTTL)) {
+            CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberFloat64Type, &info.minTTL);
+        }
+        if (auto v = val(kKeyMaxTTL)) {
+            CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberFloat64Type, &info.maxTTL);
+        }
+    }
+    CFRelease(plist);
+    return info;
+}
+
+using Clock = std::chrono::steady_clock;
+
+// Poll (like the app's waitForDevices) until the plug-in lists `n` devices. Returns the
+// time it took, or a negative value on timeout.
+double WaitForDeviceCount(size_t n, double timeoutSeconds = 3.0)
+{
+    const auto start = Clock::now();
+    while (std::chrono::duration<double>(Clock::now() - start).count() < timeoutSeconds) {
+        if (DeviceIDs().size() == n) {
+            return std::chrono::duration<double>(Clock::now() - start).count();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return -1;
+}
+
+bool AllUIDsResolve(bool expectPresent)
+{
+    for (const char* uid : {kMicUID, kMicFeedUID, kOutputUID, kOutputReturnUID}) {
+        if ((TranslateUID(uid) != kAudioObjectUnknown) != expectPresent) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Wait until the driver reports the given final state and lists the matching devices.
+bool WaitSettled(bool published, std::int32_t announcers, double timeoutSeconds = 5.0)
+{
+    const auto start = Clock::now();
+    while (std::chrono::duration<double>(Clock::now() - start).count() < timeoutSeconds) {
+        const Info i = ReadInfo();
+        if (i.published == published && i.announcers == announcers &&
+            DeviceIDs().size() == (published ? 4u : 0u)) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+pid_t DeadPID()
+{
+    const pid_t child = fork();
+    if (child == 0) {
+        _exit(0);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    return child;
+}
+
+} // namespace
+
+static void TestAbsentAtLoad()
+{
+    // Nothing published until someone announces.
+    CHECK(DeviceIDs().empty());
+    CHECK(AllUIDsResolve(false));
+    CHECK(GetArray<AudioObjectID>(kAudioObjectPlugInObject, Addr(kAudioObjectPropertyOwnedObjects)).empty());
+
+    // The two custom properties are advertised (the HAL forwards only advertised ones).
+    const auto custom = GetArray<AudioServerPlugInCustomPropertyInfo>(kAudioObjectPlugInObject,
+        Addr(kAudioObjectPropertyCustomPropertyInfoList));
+    CHECK(custom.size() == 2);
+    bool haveInfo = false, havePresence = false;
+    for (const auto& c : custom) {
+        CHECK(c.mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList);
+        CHECK(c.mQualifierDataType == kAudioServerPlugInCustomPropertyDataTypeNone);
+        haveInfo = haveInfo || c.mSelector == kPropertyDriverInfo;
+        havePresence = havePresence || c.mSelector == kPropertyPresence;
+    }
+    CHECK(haveInfo && havePresence);
+    Boolean settable = true;
+    AudioObjectPropertyAddress a = Addr(kPropertyDriverInfo);
+    CHECK(g_if->IsPropertySettable(g_drv, kAudioObjectPlugInObject, 0, &a, &settable) == 0 && !settable);
+    a = Addr(kPropertyPresence);
+    CHECK(g_if->IsPropertySettable(g_drv, kAudioObjectPlugInObject, 0, &a, &settable) == 0 && settable);
+
+    const Info info = ReadInfo();
+    CHECK(info.ok);
+    CHECK(info.version == MPDEV_VERSION_STRING && info.version == kDriverVersion);
+    CHECK(info.protocol == kPresenceProtocol);
+    CHECK(!info.published);
+    CHECK(info.announcers == 0);
+    CHECK(info.defaultTTL == kPresenceDefaultTTL && info.minTTL == kPresenceMinTTL && info.maxTTL == kPresenceMaxTTL);
+    CHECK(ReadInfo(kPropertyPresence).ok); // reading the settable one gives the same info
+
+    // Malformed values are ignored: not a dictionary, unknown action.
+    CFStringRef junk = Str("hello");
+    CFPropertyListRef plist = junk;
+    a = Addr(kPropertyPresence);
+    CHECK(g_if->SetPropertyData(g_drv, kAudioObjectPlugInObject, 0, &a, 0, nullptr, sizeof plist, &plist) == 0);
+    CFRelease(junk);
+    CHECK(SetPresence("bogus", getpid(), 0) == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(DeviceIDs().empty());
+    CHECK(!ReadInfo().published);
+}
+
+static void TestAnnouncePublishes()
+{
+    const int notesBefore = DeviceListNotifications();
+    CHECK(Announce(getpid(), 30) == 0);
+    const double took = WaitForDeviceCount(4);
+    CHECK(took >= 0 && took < 1.0);
+    CHECK(AllUIDsResolve(true));
+    CHECK(DeviceListNotifications() >= notesBefore + 1); // the HAL is told
+    const Info info = ReadInfo();
+    CHECK(info.published && info.announcers == 1);
+    std::printf("  announce -> 4 devices in %.1f ms\n", took * 1000);
+}
+
+static void TestRepeatedAnnounceIdempotent()
+{
+    const auto before = DeviceIDs();
+    const int notes = DeviceListNotifications();
+    for (int i = 0; i < 20; i++) {
+        CHECK(Announce(getpid(), 30) == 0);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(DeviceIDs() == before);              // same objects, nothing republished
+    CHECK(DeviceListNotifications() == notes); // and the HAL is not bothered
+    CHECK(ReadInfo().announcers == 1);
+}
+
+// Heartbeats hammering the control path while IO runs: loopback stays bit-exact (the IO path
+// does not touch presence state at all).
+static void TestIOUnaffectedByHeartbeats()
+{
+    RefreshDevices();
+    const DevInfo& mic = g_devs[kMicUID];
+    const DevInfo& feed = g_devs[kMicFeedUID];
+    std::atomic<bool> stop{false};
+    std::atomic<int> beats{0};
+    std::thread hammer([&] {
+        while (!stop.load()) {
+            Announce(getpid(), 30);
+            beats++;
+        }
+    });
+    StartPair(feed, mic, 41, 42);
+    CHECK(LoopbackBitExact(feed, mic, 41, 42, 512, 512, 16384, 11));
+    CHECK(LoopbackBitExact(feed, mic, 41, 42, 128, 480, 65536, 12));
+    StopPair(feed, mic, 41, 42);
+    stop = true;
+    hammer.join();
+    CHECK(beats.load() > 0);
+    CHECK(DeviceIDs().size() == 4);
+}
+
+static void TestWithdrawRemoves()
+{
+    RefreshDevices();
+    // Withdraw while a client is running IO on the Mic pair (a call in progress): the
+    // devices go away anyway, and late HAL calls on the old objects do not crash.
+    const DevInfo mic = g_devs[kMicUID];
+    const DevInfo feed = g_devs[kMicFeedUID];
+    StartPair(feed, mic, 51, 52);
+    const int notes = DeviceListNotifications();
+    CHECK(Withdraw(getpid()) == 0);
+    CHECK(WaitForDeviceCount(0) >= 0);
+    CHECK(AllUIDsResolve(false));
+    CHECK(DeviceListNotifications() >= notes + 1);
+    CHECK(GetArray<AudioObjectID>(kAudioObjectPlugInObject, Addr(kAudioObjectPropertyOwnedObjects)).empty());
+    const Info info = ReadInfo();
+    CHECK(!info.published && info.announcers == 0);
+    // The HAL tearing down IO on the withdrawn devices afterwards.
+    g_if->StopIO(g_drv, feed.id, 51);
+    g_if->StopIO(g_drv, mic.id, 52);
+    // Withdrawing again is harmless.
+    CHECK(Withdraw(getpid()) == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(DeviceIDs().empty());
+}
+
+static void TestRepublishIsFresh()
+{
+    CHECK(Announce(getpid(), 30) == 0);
+    CHECK(WaitForDeviceCount(4) >= 0);
+    const auto first = DeviceIDs();
+    CHECK(Withdraw(getpid()) == 0);
+    CHECK(WaitForDeviceCount(0) >= 0);
+    CHECK(Announce(getpid(), 30) == 0);
+    CHECK(WaitForDeviceCount(4) >= 0);
+    const auto second = DeviceIDs();
+    // New objects (no IO/client state carried over) with the same UIDs and properties.
+    for (AudioObjectID id : second) {
+        CHECK(std::find(first.begin(), first.end(), id) == first.end());
+    }
+    TestDeviceTree();
+    // Fresh devices start idle at the default rate with a fresh, empty ring.
+    for (const auto& [uid, d] : g_devs) {
+        CHECK(GetU32(d.id, kAudioDevicePropertyDeviceIsRunning) == 0);
+        CHECK(GetRate(d.id) == kDefaultRate);
+    }
+    CHECK(Withdraw(getpid()) == 0);
+    CHECK(WaitForDeviceCount(0) >= 0);
+}
+
+static void TestHeartbeatTimeout()
+{
+    // Crash: the app stops heartbeating. With the minimum TTL (1 s) the devices go within
+    // TTL + one check interval; the app's default is kPresenceDefaultTTL.
+    const auto start = Clock::now();
+    CHECK(Announce(getpid(), kPresenceMinTTL) == 0);
+    CHECK(WaitForDeviceCount(4) >= 0);
+    CHECK(WaitForDeviceCount(0, kPresenceMinTTL + 2.0) >= 0);
+    const double gone = std::chrono::duration<double>(Clock::now() - start).count();
+    CHECK(gone >= kPresenceMinTTL - 0.05);
+    CHECK(gone <= kPresenceMinTTL + kPresenceCheckSeconds + 0.5);
+    CHECK(!ReadInfo().published);
+    std::printf("  heartbeat stopped -> devices gone after %.2f s (ttl %.1f s)\n", gone, kPresenceMinTTL);
+
+    // While heartbeats continue (every 0.3 s) the same TTL keeps them up for 2.5 s.
+    CHECK(Announce(getpid(), kPresenceMinTTL) == 0);
+    CHECK(WaitForDeviceCount(4) >= 0);
+    bool stayed = true;
+    const auto hbStart = Clock::now();
+    while (std::chrono::duration<double>(Clock::now() - hbStart).count() < 2.5) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        stayed = stayed && DeviceIDs().size() == 4;
+        Announce(getpid(), kPresenceMinTTL);
+    }
+    CHECK(stayed);
+    CHECK(WaitForDeviceCount(0, kPresenceMinTTL + 2.0) >= 0);
+}
+
+static void TestAnnouncerProcessGone()
+{
+    // Announced by a process that has exited (killed app): gone at the next check, long
+    // before its 30 s TTL (when the driver host may probe processes; else after the TTL).
+    const pid_t dead = DeadPID();
+    const auto start = Clock::now();
+    CHECK(Announce(dead, 30) == 0);
+    CHECK(WaitForDeviceCount(4) >= 0 || DeviceIDs().empty()); // may already be gone
+    CHECK(WaitForDeviceCount(0, 2.0) >= 0);
+    const double gone = std::chrono::duration<double>(Clock::now() - start).count();
+    CHECK(gone < 1.0);
+    std::printf("  announcer process gone -> devices gone after %.2f s\n", gone);
+
+    // The HAL's client PID wins over the dictionary: alive client, dead pid in payload.
+    CHECK(Announce(dead, 30, getpid()) == 0);
+    CHECK(WaitForDeviceCount(4) >= 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    CHECK(DeviceIDs().size() == 4);
+    CHECK(Withdraw(dead, getpid()) == 0);
+    CHECK(WaitForDeviceCount(0) >= 0);
+}
+
+static void TestTwoAnnouncers()
+{
+    CHECK(Announce(1001 + getpid(), 30) == 0); // a pid that is (very likely) not alive is fine
+    CHECK(Announce(getpid(), 30) == 0);
+    // pid probing may drop the first; the second keeps the devices either way.
+    CHECK(WaitForDeviceCount(4) >= 0);
+    CHECK(Withdraw(1001 + getpid()) == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(DeviceIDs().size() == 4);
+    CHECK(ReadInfo().announcers == 1);
+    CHECK(Withdraw(getpid()) == 0);
+    CHECK(WaitForDeviceCount(0) >= 0);
+}
+
+static void TestQuickCycles()
+{
+    // Two quick announce/withdraw cycles without waiting: ends absent, nothing stale.
+    for (int i = 0; i < 2; i++) {
+        CHECK(Announce(getpid(), 30) == 0);
+        CHECK(Withdraw(getpid()) == 0);
+    }
+    CHECK(WaitSettled(false, 0));
+    CHECK(AllUIDsResolve(false));
+
+    // ... and ending on an announce: present, exactly four, all properties right.
+    CHECK(Announce(getpid(), 30) == 0);
+    CHECK(Withdraw(getpid()) == 0);
+    CHECK(Announce(getpid(), 30) == 0);
+    CHECK(WaitSettled(true, 1));
+    TestDeviceTree();
+
+    // Many fast cycles from two threads: still consistent afterwards.
+    std::thread t1([] {
+        for (int i = 0; i < 50; i++) {
+            Announce(getpid(), 30);
+            Withdraw(getpid());
+        }
+    });
+    std::thread t2([] {
+        for (int i = 0; i < 50; i++) {
+            Announce(getpid(), 30);
+        }
+    });
+    t1.join();
+    t2.join();
+    CHECK(Withdraw(getpid()) == 0);
+    CHECK(WaitForDeviceCount(0) >= 0);
+    // The presence queue may still be working through the backlog: wait for the final state.
+    CHECK(WaitSettled(false, 0));
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) {
@@ -641,11 +1068,26 @@ int main(int argc, char** argv)
 
     CHECK(g_if->Initialize(g_drv, &g_host) == 0);
 
+    TestAbsentAtLoad();
+    TestAnnouncePublishes();
     TestDeviceTree();
     TestLoopbackIO();
     TestSampleRateSwitching();
+    TestRepeatedAnnounceIdempotent();
+    TestIOUnaffectedByHeartbeats();
+    TestWithdrawRemoves();
+    TestRepublishIsFresh();
+    TestHeartbeatTimeout();
+    TestAnnouncerProcessGone();
+    TestTwoAnnouncers();
+    TestQuickCycles();
 
+    int changed = 0;
+    {
+        std::lock_guard<std::mutex> l(g_hostMutex);
+        changed = g_propertiesChanged;
+    }
     std::printf("bundle_tests: %d checks, %d failures (host saw %d PropertiesChanged)\n",
-        g_checks, g_failures, g_propertiesChanged);
+        g_checks, g_failures, changed);
     return g_failures == 0 ? 0 : 1;
 }

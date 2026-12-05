@@ -210,11 +210,38 @@ public final class InputFXEngine: InputFXEngineControlling, @unchecked Sendable 
         renderer = nil
     }
 
+    /// The driver's hidden Mic Feed is our own virtual device: when the input device runs at another (supported) rate,
+    /// the feed (and with it "MonitorPower Mic") is moved to the input's rate instead of refusing to start (T55; a
+    /// Scarlett at 44.1 kHz and the Mic at 48 kHz was a hard `sampleRateMismatch`). Physical devices' rates are never
+    /// changed. Returns the refreshed output device (unchanged when nothing had to move).
+    static func followInputRateIfMicFeed(input: AudioDevice?, output: AudioDevice?, timeout: TimeInterval = 2) -> AudioDevice? {
+        guard let input, let output, output.uid == MonitorPowerVirtualDevice.micFeedUID,
+              abs(input.nominalSampleRate - output.nominalSampleRate) > 0.5,
+              MonitorPowerVirtualDevice.supports(sampleRate: input.nominalSampleRate) else { return output }
+        guard setNominalSampleRate(output.id, input.nominalSampleRate) == noErr else { return output }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let d = AudioDevice.lookup(uid: output.uid), abs(d.nominalSampleRate - input.nominalSampleRate) < 0.5 { return d }
+            usleep(10_000)
+        }
+        return AudioDevice.lookup(uid: output.uid) ?? output
+    }
+
+    /// `kAudioDevicePropertyNominalSampleRate` (used only for the driver's own virtual devices).
+    @discardableResult
+    static func setNominalSampleRate(_ id: AudioObjectID, _ rate: Double) -> OSStatus {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var r = Float64(rate)
+        return AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<Float64>.size), &r)
+    }
+
     private func buildLocked() throws {
         teardownLocked()
         let cfg = configuration
-        let (inDev, outDev) = try Self.validate(cfg, strips: processors, input: AudioDevice.lookup(uid: cfg.inputDeviceUID),
-                                                output: AudioDevice.lookup(uid: cfg.outputDeviceUID))
+        let input = AudioDevice.lookup(uid: cfg.inputDeviceUID)
+        let output = Self.followInputRateIfMicFeed(input: input, output: AudioDevice.lookup(uid: cfg.outputDeviceUID))
+        let (inDev, outDev) = try Self.validate(cfg, strips: processors, input: input, output: output)
         let d: DuplexIOSession
         do {
             d = try DuplexIOSession(input: inDev, output: outDev, ioBufferFrames: cfg.ioBufferFrames, name: "MonitorPower Input FX")
@@ -255,7 +282,9 @@ public final class InputFXEngine: InputFXEngineControlling, @unchecked Sendable 
             } else if duplex == nil {
                 scheduleRestart()
             }
-        case let .sampleRateChanged(uid, _) where uid == cfg.inputDeviceUID || uid == cfg.outputDeviceUID:
+        case let .sampleRateChanged(uid, rate) where uid == cfg.inputDeviceUID || uid == cfg.outputDeviceUID:
+            // Already running at that rate (e.g. the Mic Feed moved to the input's rate just before this build).
+            if let d = duplex, abs(d.sampleRate - rate) < 0.5 { return }
             teardownLocked()
             scheduleRestart()
         case let .dataSourceChanged(uid, false, _) where uid == cfg.outputDeviceUID:
@@ -457,7 +486,7 @@ public final class InputFXSession: @unchecked Sendable {
             }
             if let e = engines[dev] {
                 do { try e.setStrips(list) } catch {
-                    issues.append(Issue(deviceUID: dev, kind: .failed, message: "\(error)"))
+                    issues.append(Issue(deviceUID: dev, kind: .failed, message: plainMessage(error, outputUID: dev)))
                 }
                 continue
             }
@@ -472,12 +501,49 @@ public final class InputFXSession: @unchecked Sendable {
                 try e.start()
                 engines[dev] = e
             } catch PassthroughError.deviceNotFound(let uid) {
-                issues.append(Issue(deviceUID: dev, kind: .missingDevice, message: "Device \(uid) is not connected"))
+                issues.append(Issue(deviceUID: dev, kind: .missingDevice, message: plainMessage(PassthroughError.deviceNotFound(uid: uid), outputUID: dev)))
             } catch {
-                issues.append(Issue(deviceUID: dev, kind: .failed, message: "\(error)"))
+                issues.append(Issue(deviceUID: dev, kind: .failed, message: plainMessage(error, outputUID: dev)))
             }
         }
         return issues
+    }
+
+    private func name(_ uid: String) -> String {
+        if uid == MonitorPowerVirtualDevice.micFeedUID { return "MonitorPower Mic" }
+        return env.traits(uid)?.name ?? uid
+    }
+
+    /// What went wrong, in words a user can act on (T55: these used to be raw `PassthroughError` dumps).
+    func plainMessage(_ error: Error, outputUID: String) -> String {
+        let inName = name(inputDeviceUID), outName = name(outputUID)
+        guard let e = error as? PassthroughError else { return "\(outName) could not start: \(error)" }
+        func khz(_ r: Double) -> String { String(format: r.truncatingRemainder(dividingBy: 1000) == 0 ? "%.0f kHz" : "%.1f kHz", r / 1000) }
+        switch e {
+        case let .deviceNotFound(uid):
+            if uid == MonitorPowerVirtualDevice.micFeedUID {
+                return "The MonitorPower audio driver is not installed (needed to send to other apps)."
+            }
+            return uid == inputDeviceUID ? "\(inName) is not connected." : "\(name(uid)) is not connected."
+        case let .sampleRateMismatch(i, o):
+            if outputUID == MonitorPowerVirtualDevice.micFeedUID, MonitorPowerVirtualDevice.supports(sampleRate: i) {
+                return "MonitorPower Mic could not switch to \(khz(i)) to match \(inName) (it stays at \(khz(o))). Another app may be holding it; close that app, or set \(inName) to \(khz(o)) in Audio MIDI Setup."
+            }
+            if outputUID == MonitorPowerVirtualDevice.micFeedUID {
+                return "\(inName) runs at \(khz(i)); MonitorPower Mic only supports 44.1, 48, 88.2 or 96 kHz. Change \(inName)'s rate in Audio MIDI Setup."
+            }
+            return "\(inName) runs at \(khz(i)) and \(outName) at \(khz(o)). Set both to the same rate in Audio MIDI Setup (MonitorPower never changes your interfaces' rates)."
+        case let .invalidChannel(uid, c, n):
+            return "\(name(uid)) has no channel \(c + 1) (it has \(n)). Pick another channel."
+        case let .outputRefused(_, r):
+            return "\(outName) refused: \(r)."
+        case .noAudioCycles:
+            return "\(inName) started but delivered no audio. Check that MonitorPower may use the microphone (System Settings → Privacy & Security → Microphone) and that no other app has the interface exclusively."
+        case let .unsupportedFormat(s):
+            return "\(outName) uses an audio format MonitorPower can't process (\(s))."
+        case let .coreAudio(s), let .invalidConfiguration(s):
+            return "\(outName) could not start (\(s)). Try unplugging and reconnecting the interface."
+        }
     }
 
     static func vetoClosure(_ policy: LoudspeakerPolicy) -> @Sendable (OutputDeviceTraits) -> String? {
@@ -492,7 +558,7 @@ public final class InputFXSession: @unchecked Sendable {
         guard let t = env.traits(uid) else {
             return Issue(deviceUID: uid, kind: .missingDevice,
                          message: uid == MonitorPowerVirtualDevice.micFeedUID
-                            ? "The MonitorPower driver is not installed (processed microphone)" : "Output \(uid) is not connected")
+                            ? "The MonitorPower audio driver is not installed (needed to send to other apps)." : "Output \(uid) is not connected.")
         }
         if case let .refused(r) = PhysicalOutputGuard(allowPhysicalOutput: options.allowPhysicalOutput).evaluate(t) {
             return Issue(deviceUID: uid, kind: .refused, message: r)
@@ -574,6 +640,11 @@ public final class InputFXSession: @unchecked Sendable {
     /// Strip meter (post-chain, pre-mute), from the strip's first instance. Resets peak-hold.
     public func meters(stripID: UUID) -> [LevelMeters.Level]? {
         readInstances(stripID).first?.processor.meters.read()
+    }
+
+    /// Raw input level of a strip (before trim and plug-ins), from its first instance. Resets peak-hold.
+    public func inputMeters(stripID: UUID) -> [LevelMeters.Level]? {
+        readInstances(stripID).first?.processor.inputMeters.read()
     }
 
     /// Latency of a strip on each destination device (chain + IO + device latencies).

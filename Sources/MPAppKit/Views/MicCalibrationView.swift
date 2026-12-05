@@ -425,7 +425,7 @@ private struct MicCalSaveStep: View {
             }
             .formStyle(.grouped)
             if let e = model.savedEntry {
-                Label("Saved “\(e.displayName)” to the calibration library (More → Microphones).", systemImage: "checkmark.circle.fill")
+                Label("Saved “\(e.displayName)” to the calibration library; the Measure window lists it.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 if model.assignedToInput {
                     Label("\(model.inputDevice?.name ?? "The input") now uses this calibration: the Measure wizard selects it for that input.",

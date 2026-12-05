@@ -202,7 +202,7 @@ final class T28RetargetAppTests: XCTestCase {
         let dir = keep.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("MPPreviewsT28-\(UUID().uuidString)", isDirectory: true)
         defer { if keep == nil { try? FileManager.default.removeItem(at: dir) } }
-        let out = await PreviewRenderer.renderAll(to: dir)
+        let out = await SharedPreviews.renderAll(to: dir)
         XCTAssertTrue(out.problems.isEmpty, "\(out.problems)")
         XCTAssertTrue(out.files.map(\.lastPathComponent).contains("more-profiles-retarget.png"))
     }

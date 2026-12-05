@@ -134,7 +134,7 @@ final class HotkeyModelTests: XCTestCase {
         let r = m.assign(cmdOptB, to: .toggleBypass)
         XCTAssertEqual(r, .conflict(.toggleCorrection))
         XCTAssertNil(m.combo(for: .toggleBypass))
-        XCTAssertEqual(HotkeyModel.message(for: r), "Already used for “Correction on/off”. Clear it there first.")
+        XCTAssertEqual(HotkeyModel.message(for: r), "Already used for “Correction on/off (bypass)”. Clear it there first.")
         XCTAssertEqual(m.assign(cmdOptB, to: .toggleCorrection), .assigned, "same action, same combo is not a conflict")
         XCTAssertEqual(m.conflict(for: cmdOptB, excluding: .nextProfile), .toggleCorrection)
     }
@@ -239,8 +239,16 @@ final class HotkeyModelTests: XCTestCase {
         reg.fire(ctrlOptN)
         await waitUntil { app.activeProfile?.profile?.id == order[0] }
 
+        // T53: "correction on/off" is the bypass — it never stops the engine.
+        XCTAssertTrue(app.bypass)
         reg.fire(ctrlOptC)
-        await waitUntil { !app.engineEnabled }
+        await waitUntil { !app.bypass }
+        XCTAssertTrue(app.isCorrecting)
+        reg.fire(ctrlOptC)
+        await waitUntil { app.bypass }
+        XCTAssertTrue(app.engineEnabled)
+        XCTAssertEqual(h.engine.stopCount, 0)
+        XCTAssertEqual(h.engine.startCount, 1)
     }
 
     func testCorrectionShortcutBeforeFirstRunQueuesTheIntro() async throws {
@@ -307,10 +315,28 @@ final class AppIntentTests: XCTestCase {
         XCTAssertEqual(h.engine.startCount, 1)
         _ = try await SetCorrectionIntent(enabled: true).perform()
         XCTAssertEqual(h.engine.startCount, 1, "already on: no restart")
+        // T53: off = bypassed; the engine keeps running (identifiers unchanged, so saved shortcuts keep working).
         _ = try await SetCorrectionIntent(enabled: false).perform()
-        XCTAssertFalse(app.engineEnabled)
-        _ = try await ToggleCorrectionIntent().perform()
         XCTAssertTrue(app.engineEnabled)
+        XCTAssertTrue(app.bypass)
+        XCTAssertFalse(app.isCorrecting)
+        XCTAssertEqual(h.engine.stopCount, 0)
+        _ = try await ToggleCorrectionIntent().perform()
+        XCTAssertFalse(app.bypass)
+        XCTAssertTrue(app.isCorrecting)
+        XCTAssertEqual(h.engine.startCount, 1)
+    }
+
+    func testCorrectionOnRestartsAFailedEngine() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        let app = await launchedApp(h)
+        h.engine.startFailure = .other("boom")
+        _ = try? await SetCorrectionIntent(enabled: true).perform()
+        XCTAssertFalse(app.engineEnabled)
+        h.engine.startFailure = nil
+        _ = try await SetCorrectionIntent(enabled: true).perform()
+        XCTAssertTrue(app.engineEnabled)
+        XCTAssertEqual(h.engine.startCount, 2)
     }
 
     func testCorrectionBeforeFirstRunFailsWithoutPrompting() async throws {
@@ -323,7 +349,7 @@ final class AppIntentTests: XCTestCase {
             XCTAssertEqual(e, .needsFirstRun)
         }
         XCTAssertEqual(h.engine.startCount, 0)
-        XCTAssertFalse(app.showFirstRunIntro)
+        XCTAssertTrue(app.showFirstRunIntro, "unchanged: launch already queued the explanation for the menu")
     }
 
     func testStartFailureIsReported() async throws {

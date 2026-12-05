@@ -141,6 +141,33 @@ engine.setInserts(pre: RenderInsert?, post: RenderInsert?)
   plug-in chain whose latency changes with bypass); `addedFrames` includes it.
 * **Output meter**: after the post insert, per written channel, lock-free word stores — peak with a 300 ms exponential
   decay and RMS averaged over ~300 ms → `Status.outputLevel` (`peakDBFS`, `rmsDBFS`, `maxPeakDBFS`, floor −120 dBFS).
+* **Loudness (T75, `Loudness.swift`)**: ITU-R BS.1770-4 / EBU R 128 loudness of the same signal (main output channels
+  after the post insert, i.e. corrected, limited, what the device gets) → `Status.outputLoudness` (`momentaryLUFS`
+  400 ms, `shortTermLUFS` 3 s, `integratedLUFS`, `integrationSeconds`; nil while not running). IO thread: the
+  two-stage K-weighting pre-filter (high shelf + RLB high-pass, coefficients from the analog prototypes by the bilinear
+  transform, so any rate; equal to the BS.1770 48 kHz table to 1e-7), Double state, all channels summed with weight
+  1.0 (the engine knows no surround roles), accumulated into 100 ms sub-blocks; each sub-block's mean square goes into a
+  4096-slot single-producer ring as one 64-bit word (sub-block index | Float32 value), so the reader detects slots that
+  are not visible yet without fences. Always on (≈ 2 biquads per sample per channel). Off the IO thread
+  (`LoudnessMeter`, drained by every `status` read, i.e. UI polls and each 1 s watchdog tick): 400 ms gating blocks
+  every 100 ms (75 % overlap), short-term window, and a histogram of block loudness (`LoudnessHistogram`: 0.01 LU bins
+  from −70 to +20 LUFS with exact per-bin energy) for the −70 LUFS absolute and −10 LU relative gates — constant memory
+  for any programme length, within 0.005 LU of exact integration. **Integration window**: LUFS-I integrates since the
+  last reset; it resets when the output was below the absolute gate for ≥ 3 s and audio resumes (the new programme
+  starts at the first block above the gate, its lead-in included), when the output device, the active profile or the
+  bypass state changes (`LoudnessMeter.ProgrammeKey`, compared on each `status` read), and on
+  `CorrectionEngine.resetOutputLoudness()`. An engine restart on the same output keeps the integration (the 400 ms / 3 s
+  windows restart). `integratedLUFS` is nil until a block has passed the gates. Verified (`T75LoudnessTests`): 1 kHz
+  stereo −23 dBFS → −22.99 / −22.99 / −23.01 LUFS at 44.1 / 48 / 96 kHz (also through the IOProc body); EBU Tech
+  3341-style cases 2–5 synthesized (−33 → −32.99; −36/−23/−36 → −23.01; −72/−36/−23/−36/−72 → −23.01;
+  −26/−20/−26 → −22.98); silence gives no LUFS-I; reset rules; histogram vs exact; IOProc body ×3000 with a thread
+  draining and resetting concurrently: 0 allocations (debug: the usual 2 balanced closure retain/releases per cycle).
+* **True peak (T76, `TruePeak.swift`)**: ITU-R BS.1770-4 Annex 2 per main output channel — the Annex's 48-tap polyphase
+  interpolator (4 × 12 taps) on a sliding window of 12 locals, maximum of the original and interpolated samples, same
+  300 ms hold/decay as the sample peak → `OutputLevel.truePeakDBTP` / `maxTruePeakDBTP` (≥ the sample peak). 4× below
+  88.2 kHz, 2× (half-sample phase only) up to 176.4 kHz, sample peak above, as the Annex allows. fs/4 sine sampled
+  45° off its crests (samples −9.03 dBFS) reads −5.94 dBTP (waveform −6.02; Annex tolerance 0.5 dB). Drives the
+  menu-bar needle.
 * `Status`, `OutputInfo` and `LatencyEstimate` have public memberwise initialisers (fakes, app tests).
 
 Verified (`InsertHookTests`): ordering pre → EQ → post on strided device channels with slicing (1000 frames in

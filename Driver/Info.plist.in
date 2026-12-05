@@ -44,7 +44,7 @@
 			<string>@MPDEV_FACTORY_UUID@</string>
 		</array>
 	</dict>
-	<!-- No IPC: the app talks to the driver only through Core Audio IO. -->
+	<!-- No IPC: the app talks to the driver only through Core Audio (IO and HAL properties). -->
 	<key>AudioServerPlugIn_MachServices</key>
 	<array/>
 	<!-- May be hosted in a sandboxed Core Audio driver process. -->

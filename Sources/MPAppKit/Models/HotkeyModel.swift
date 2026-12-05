@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// User-configurable global shortcuts (T36): correction on/off, bypass (A/B), next profile.
+/// User-configurable global shortcuts (T36): correction on/off (= corrected/bypassed since T53), bypass (A/B), next profile.
 ///
 /// - No defaults: every action starts unset until the user records a shortcut.
 /// - Persisted in `AppSettings.hotkeys` (keyed by `HotkeyAction.rawValue`).

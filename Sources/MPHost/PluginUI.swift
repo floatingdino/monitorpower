@@ -17,9 +17,11 @@ extension PluginSlot {
         case unavailable(String)
     }
 
-    /// Ask the unit for its editor. Falls back to a generic parameter model when it has none.
-    /// The completion runs on the main queue.
-    public func requestUserInterface(completion: @escaping @MainActor (UserInterface) -> Void) {
+    /// Ask the unit for its editor. Falls back to the generic parameter editor when it has none (e.g. Airwindows),
+    /// when `preferGeneric` is set (the user asked for generic controls), or when the unit does not answer within
+    /// `timeout` seconds (a view that fails to load). The completion runs once, on the main queue.
+    public func requestUserInterface(preferGeneric: Bool = false, timeout: TimeInterval = 5,
+                                     completion: @escaping @MainActor (UserInterface) -> Void) {
         guard let au = audioUnit else {
             let reason: String
             if case let .unavailable(r) = availability { reason = r } else { reason = "unavailable" }
@@ -27,13 +29,38 @@ extension PluginSlot {
             return
         }
         let model = GenericParameterViewModel(slot: self)
+        // T59: ask before requesting a view — once a view was requested out of process, the remote container
+        // claims to provide one. Units without a view (e.g. Airwindows) report false here.
+        if preferGeneric || !Self.offersCustomView(au) {
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion(.generic(model)) } }
+            return
+        }
+        let once = OnceFlag()
         au.requestViewController { vc in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if let vc { completion(.custom(vc)) } else { completion(.generic(model)) }
+                    guard once.claim() else { return }
+                    if let vc, !Self.isEmptyRemoteView(vc) { completion(.custom(vc)) } else { completion(.generic(model)) }
                 }
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+            MainActor.assumeIsolated { if once.claim() { completion(.generic(model)) } }
+        }
+    }
+
+    /// Whether the unit says it has its own editor (checked before any view is requested).
+    static func offersCustomView(_ au: AUAudioUnit) -> Bool { au.providesUserInterface }
+
+    /// Out of process, a unit without a Cocoa view still yields a `RemoteAUv2ContainerViewController` with a 1×1
+    /// preferred size (measured with Airwindows BassDrive; AUNBandEQ's is 550×453): an empty window. Treated as no view.
+    static func isEmptyRemoteView(_ vc: NSViewController) -> Bool {
+        String(describing: type(of: vc)).contains("Remote") && vc.preferredContentSize.width <= 1 && vc.preferredContentSize.height <= 1
+    }
+
+    /// True when the unit offers a usable custom editor (asks for one; generic fallback = false). Main-queue completion.
+    public func hasCustomView(completion: @escaping @MainActor (Bool) -> Void) {
+        requestUserInterface { ui in if case .custom = ui { completion(true) } else { completion(false) } }
     }
 
     /// Convenience: always returns a view controller (custom editor, or ``GenericParameterViewController``).

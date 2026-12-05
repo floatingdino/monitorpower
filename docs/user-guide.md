@@ -10,7 +10,7 @@ to be checked with you present, start with [first-run-checklist.md](first-run-ch
 Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
 `menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
 `wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
-`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
+`more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-levels.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`, the setup assistant `setup-1-subject.png` …
 `setup-4-headphones-dark.png`). That directory is git-ignored. Regenerate it with
 `MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
@@ -20,22 +20,42 @@ Offscreen renders show controls in their inactive-window (grey) look.
 
 ## The menu
 
+The menu-bar icon is a small peak meter while the correction runs. The scale runs from −40 dB at the left stop to
+0 dB at the right stop, with more room at the top (−20 at about a third, −10 past the middle, −3 near the end) and a
+heavy segment from −1 dB. The needle shows the corrected output's true peak in dBTP (the highest point of the
+waveform, including peaks between samples): it jumps up at once and falls back at 20 dB per second. The short tick just
+outside the scale marks the integrated loudness (LUFS-I, the same figure as in the output monitor) on the same numbers,
+so −14 LUFS sits where −14 dB would; it appears once there is something to integrate. The dot top right lights when
+the true peak reaches −1 dBTP or the safety limiter acts. The needle rests at the left stop when nothing plays and
+starts moving within about a tenth of a second when audio begins. While
+bypassed the dial is dimmed and struck through; while the correction starts (or restarts after a device change for
+longer than a few seconds) it shows the dial without a needle; a warning triangle means it failed. With Reduce Motion on,
+the needle stays still at mid-scale.
+
 Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`):
 
-- **On/off switch** for the system-wide correction. It is off until you enable it once. After that it remembers your
-  choice across launches. The first time, an explanation card appears, then macOS asks for System Audio Recording.
-- **Status line**, plus the **current output** and its data source (e.g. "MacBook Pro Speakers — Headphones").
+- **Correction switch.** There is no separate on/off: while MonitorPower is open, the correction is active. The switch
+  is the bypass: **on** = corrected, **off** = bypassed (a ramped, click-free A/B against the uncorrected sound; by
+  default at the correction's loudness, see Options → Settings → **Match loudness when bypassed**). To stop
+  MonitorPower completely, quit it. The very first time, the menu shows an explanation card; **Continue** starts the
+  correction and macOS asks for System Audio Recording. After that the correction starts by itself at every launch.
+  If it can't start, the menu shows why with a fix (e.g. **Try Again**); turning the switch on retries too.
+- **Current output**, next to the switch: a headphones or speaker icon (green while correcting, orange while bypassed,
+  yellow while starting or waiting, red after a failure) and, under the "MonitorPower" title, the output device and
+  its data source (e.g. "MacBook Pro Speakers · Headphones"). When it isn't simply correcting, a short state follows:
+  "· Bypassed", "· No profile", "· Starting…", "· Not running", "· Stopped — see message", "· Safe mode", or "Waiting
+  for an output device".
 - **Profile picker for this output.** Choosing a profile *assigns* it to this output. When the device has data
-  sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one.
-- **Target: …** for the active profile: switch its target curve without measuring again
-  ([Switching targets](#switching-targets-without-measuring-again)).
-- **Tone: Bass / Treble** for the active profile: turn the bass (±6 dB below ~105 Hz) or treble (±3 dB, the top
-  octaves from ~2.5 kHz) up or down to taste on top of the correction. Changes play at once, are saved with the
-  profile, and stay when you switch targets. **Reset** goes back to the correction alone
-  ([Tone trims](#tone-trims-bass-and-treble)).
-- **Bypass (compare)**: a ramped, click-free A/B against the uncorrected sound.
-- A small plot (measured / target / predicted, or the EQ curve), the output level meter, a limiter indicator, DSP
-  load, added latency, and "Effects" when plug-ins are in the path.
+  sources (the built-in jack's "Headphones" vs "Internal Speakers"), the assignment is scoped to the current one. A
+  problem with the profile shows as a warning line under it.
+- **No profile yet?** When the current output has no profile, the menu shows one line and **Set up correction…**,
+  which opens the [setup assistant](#setup-assistant-first-launch): **Measure speakers** or **Find headphones**. An
+  existing profile can still be picked right there.
+- A small plot (measured / target / predicted, or the EQ curve, with the live spectrum behind it) and, right under it
+  and lined up with the plot area, the output level meter ("OUT", with the held peak in dB on the right): the solid
+  bar is the momentary loudness (LUFS), the lighter part the peak, the thin tick the integrated loudness (LUFS-I).
+  Hover it to read LUFS-I; click it to start measuring LUFS-I afresh. The
+  limiter, DSP load, latency and effects are on the menu-bar icon and in Options.
 - **Coverage line** (only while correction is on): "All audio corrected", or e.g. "2 apps not corrected". Click it
   for a list of each app that bypasses the correction, why, and how to fix it (usually: turn off exclusive/hog mode
   in that app, or pick a real device instead of a Multi-Output device). Apps you set to play to a *different* output
@@ -49,23 +69,30 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   couldn't capture this output's own audio stream and fell back to a stereo mixdown of every app. Correction still
   works, but it can sound a few dB quieter than with correction off, and apps playing to other outputs are moved to
   this one. Click it for the reason in plain words (e.g. the output's left and right channels are on separate
-  streams) and the technical detail. Turning correction off and on again retries the normal capture.
-- **Hear yourself (sidetone)** toggle ([Sidetone](#sidetone)).
-- **Measure…**, **Headphones…**, **More…**, **Setup assistant…**, **Quit**.
+  streams) and the technical detail. Quitting and reopening MonitorPower retries the normal capture.
+- **Hear yourself** switch (on the right edge, like the Correction switch): your inputs, after their effects, in your headphones ([Hear yourself](#hear-yourself-sidetone)).
+- **Options…** (the Options window: profiles with their target and tone controls, devices, targets, microphones,
+  effects, monitoring, settings) and **Quit MonitorPower**.
+
+The target and tone (bass/treble) controls of the profile that is playing are in **Options → Profiles**: the window
+opens on that profile, and the bar at the top says which profile the current output uses (**Edit** jumps back to it).
+The same bar has **New calibration…** (the Measure window), **Headphone library…** and **Setup assistant…**.
 
 What happens when correction is on: every app's audio going to the current default output is captured by a process
 tap on that output's own stream, at the same level. The originals are muted only while MonitorPower is reading the
 tap. The audio is run through the assigned profile's EQ and played on the same output. Outputs of that device that the
 correction doesn't use (e.g. outputs 3–4 of an interface whose main outputs are 1–2) pass the apps' audio through
-unchanged. Apps you set to play to a different output are left alone: they play there, uncorrected. Quitting, switching off, or a crash all return you to normal, uncorrected playback. MonitorPower never
+unchanged. Apps you set to play to a different output are left alone: they play there, uncorrected. Quitting or a crash returns you to normal, uncorrected playback; bypass keeps MonitorPower running with the uncorrected sound. MonitorPower never
 changes your default devices, volumes or sample rates.
 
 ---
 
 ## Setup assistant (first launch)
 
-On the first launch a **Setup Assistant** window opens by itself, once. Reopen it any time from the menu
-(**Setup assistant…**). **Skip setup** on every step closes it. It asks three questions:
+On the first launch a **Setup Assistant** window opens by itself, once. Reopen it from the menu's **Set up
+correction…** (shown while the current output has no profile) or Options → Profiles → **Setup assistant…**. **Skip
+setup** on every step closes it. The first page has two direct buttons, **Measure speakers…** (the Measure window)
+and **Find headphones…** (the headphone library). Or click **Next** and it asks three questions:
 
 1. **What do you want to correct?** Speakers or headphones.
 2. **Do you have a measurement microphone?** Yes with its calibration file, yes without one, or not yet. With a mic,
@@ -74,8 +101,8 @@ On the first launch a **Setup Assistant** window opens by itself, once. Reopen i
 
 Then it shows the next step:
 
-- Speakers with a mic: **Open Measure** opens the Measure wizard with that output and input already chosen.
-- Headphones: **Open Headphones** opens the AutoEq library. Headphones never need a mic.
+- Speakers with a mic: **Measure speakers** opens the Measure wizard with that output and input already chosen.
+- Headphones: **Find headphones** opens the AutoEq library. Headphones never need a mic.
 - Speakers without a mic: a short note on what mic to get. Correction stays off (changes nothing you can hear) until
   you have measured.
 
@@ -194,7 +221,12 @@ The plot shades the trusted range (in left/right mode it shows both speakers; me
 top of each other stay visible. The **Smoothing** menu under a plot (None, 1/6 octave, 1/3 octave, Psychoacoustic)
 changes how the measured curves are drawn everywhere in the app; it is display only and never changes the fit or what
 is saved. With VoiceOver, a plot reads as a summary ("Measured: peaks +6 dB at 50 Hz, dips −7 dB at 120 Hz; …") and
-supports Audio Graphs (VoiceOver rotor → Audio Graph).
+supports Audio Graphs (VoiceOver rotor → Audio Graph). The frequency axis is a standard audio log scale: faint lines
+every 10 Hz up to 100 Hz, every 100 Hz up to 1 kHz and every 1 kHz up to 10 kHz (100 Hz, 1 kHz and 10 kHz a little
+stronger), labelled 20, 50, 100, 200, 500, 1k, 2k, 5k, 10k, 20k as far as space allows (small plots keep fewer labels).
+Hover over any frequency plot — including the one in the menu-bar popover — to get a crosshair with the frequency and
+level under the pointer and, where the plot has them, the corrected curve's value (a dot on the curve) and the
+target's; in the **vs Target** view the values are differences from the target.
 The messages, and what to do about them:
 
 | Message | Meaning |
@@ -269,7 +301,7 @@ In left/right mode with a loopback cable the wizard knows when each speaker's so
 is nearer, the Fit step offers **Align arrival times: delay left by 0.42 ms (14 cm nearer)**: the nearer speaker is
 delayed so both arrive together at the listening position (centre spot). It is on by default only when the estimate
 is reliable (both sweeps passed their checks, plausible times, within 10 ms); otherwise it says why and stays off. The
-delay is saved as the profile's channel delay (More → Profiles → Channels). The left/right level match stays part of
+delay is saved as the profile's channel delay (Options → Profiles → Channels). The left/right level match stays part of
 the fit, as before.
 
 ### 7. Verify (`wizard-7-verify.png`, optional)
@@ -292,7 +324,7 @@ alone at the same mic positions; it has not been run on real speakers.
 
 Headphones can't be measured with a room mic. Their profiles come from **AutoEq**'s published corrections.
 
-Menu → **Headphones…** (`headphone-library.png`):
+Setup assistant → **Find headphones…**, or Options → Profiles → **Headphone library…** (`headphone-library.png`):
 
 1. Search by model. The first use downloads AutoEq's index from GitHub (a pinned commit, so results are reproducible)
    and caches it in `~/Library/Caches/MonitorPower/AutoEq`. Offline, it shows the cached list and its date.
@@ -318,7 +350,7 @@ a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> -
 
 ## Targets
 
-Built-in targets (More → Targets; `mpcal targets list`):
+Built-in targets (Options → Targets; `mpcal targets list`):
 
 | Id | Name | What it is |
 |---|---|---|
@@ -337,7 +369,7 @@ Changed your mind about the target? You don't need to measure again. A measured 
 speaker for left/right calibrations, the average for several positions) and the fit settings, so MonitorPower can fit
 it to another target in a moment (`more-profiles-retarget.png`):
 
-- More → Profiles → **Target**, or the menu's **Target: …** submenu for the profile that is playing.
+- Options → Profiles → **Target** (the window opens on the profile that is playing).
 - Targets under **Instant** were fitted before: switching is immediate, so you can flip between two targets to compare
   them. Edits you made to the filters are kept with the target they were made for ("(edited)").
 - Other targets are fitted from the stored measurement — the same fit as measuring and fitting to that target would
@@ -347,10 +379,10 @@ it to another target in a moment (`more-profiles-retarget.png`):
 - Profiles made before this version use the preset defaults for the refit (the note under the picker says so). AutoEq
   imports are refitted from AutoEq's raw measurement with the headphone fitter, and "AutoEq's own filters" stay one
   click away. Imported EQ files and hand-made profiles have no measurement, so they can't be refitted (the picker says
-  why): measure them, or import AutoEq's measurement in Headphones….
+  why): measure them, or import AutoEq's measurement in the headphone library.
 - Command line: `mpcal profile retarget "<profile>" --target <id>` (see `docs/cli.md`).
 
-### Measurement history (More → History)
+### Measurement history (Options → History)
 
 Every measurement you save is kept for the output it was measured on (`more-history.png`), so you can compare "last
 month vs today" or "before vs after moving the speaker":
@@ -369,8 +401,8 @@ month vs today" or "before vs after moving the speaker":
 
 ### Tone trims (bass and treble)
 
-Want a bit more bass or a little less treble than the target gives? Use the **Bass** and **Treble** sliders (menu, or
-More → Profiles) instead of a new target: no refit, no measuring.
+Want a bit more bass or a little less treble than the target gives? Use the **Bass** and **Treble** sliders (Options →
+Profiles, on the profile that is playing) instead of a new target: no refit, no measuring.
 
 - Bass is a low shelf at 105 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
 - Each profile keeps its own trims. They are a layer on top of the fitted filters, so switching targets keeps them.
@@ -383,7 +415,7 @@ More → Profiles) instead of a new target: no refit, no measuring.
 
 ### Channels: level, delay and polarity
 
-More → Profiles → **Channels** has, per speaker: **Level** (±6 dB, 0.5 dB steps), **Delay** in ms (0–10 ms, with the
+Options → Profiles → **Channels** has, per speaker: **Level** (±6 dB, 0.5 dB steps), **Delay** in ms (0–10 ms, with the
 same delay as a distance in cm: sound travels 34.3 cm per ms) and **Invert** (polarity). Changes apply at once, crossfaded,
 and are saved with the profile.
 
@@ -399,7 +431,7 @@ and are saved with the profile.
 
 ### Making your own target
 
-**Edit target…** (More → Profiles, next to Target), **New custom target…** (there and in More → Targets) or **Edit…** in
+**Edit target…** (Options → Profiles, next to Target), **New custom target…** (there and in Options → Targets) or **Edit…** in
 the wizard opens the target editor:
 
 - Drag a point (a *node*) to move it; press on the curve to add one; select one and press Delete to remove it. The
@@ -411,13 +443,13 @@ the wizard opens the target editor:
   **Save and use for this profile** refits the stored measurement to your curve — no new sweep; your bass/treble trims
   stay as they are.
 - Starting from a built-in target copies it to a new custom target (the built-in stays). Custom targets can be renamed,
-  duplicated and exported as CSV from More → Targets (⋯). A target that a profile is using can't be deleted until that
+  duplicated and exported as CSV from Options → Targets (⋯). A target that a profile is using can't be deleted until that
   profile is switched to another target.
 
-**Importing a target**: More → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
+**Importing a target**: Options → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
 2- or 3-column CSV/TSV/whitespace tables (frequency, dB[, phase]), REW text exports (`*` comment header), and AutoEq
 CSVs (`frequency,raw,…`). Imported targets are saved as JSON in `~/Library/Application Support/MonitorPower/Targets/`
-and can be removed from More → Targets.
+and can be removed from Options → Targets.
 
 ---
 
@@ -448,14 +480,13 @@ source (or a second, trusted mic) look flatter in the treble, not worse. This Ma
 +2.7 dB around 8 kHz) has the response shape, so it most plausibly needs Invert **off** (a judgement from the curve's
 shape, not verified against a reference). The parsers have been tested on hand-written fixtures plus that file.
 
-Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`. Manage them in
-More → Microphones.
+Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`; the Measure
+wizard's mic-calibration row lists them. To remove one, move its file from that folder to the Trash.
 
 ## Calibrating a mic from a reference
 
 No cal file for a mic (a second measurement mic, a lavalier, an interface input)? Derive one by comparing it with
-something already known. In the app: **More → Microphones → Calibrate a microphone…**, or **No file? Calibrate a
-mic…** under the Measure wizard's mic-calibration row. On the command line: `mpcal miccal` (see the
+something already known. In the app: **No file? Calibrate a mic…** under the Measure wizard's mic-calibration row. On the command line: `mpcal miccal` (see the
 [CLI reference](cli.md#miccal)).
 
 **In the app** (`miccal-1-method.png` … `miccal-6-save.png`):
@@ -479,7 +510,7 @@ mic…** under the Measure wizard's mic-calibration row. On the command line: `m
    coverage), and a chart of the curve with the untrusted ends shaded grey. Changing the reference file, its Invert
    option or the known response re-derives from the same sweeps without playing again.
 6. *Save*: name (the file name), optional serial number, REW/Dayton or miniDSP layout. **Save to calibration library**
-   adds it to More → Microphones; **Save a copy…** writes it anywhere. Then **Use this calibration for <input> now**
+   adds it to the list the Measure wizard offers; **Save a copy…** writes it anywhere. Then **Use this calibration for <input> now**
    makes it the input's calibration: the Measure wizard selects it for that input (with Invert off).
 
 **Methods**
@@ -529,12 +560,16 @@ A **profile** is a set of PEQ filters plus a preamp, with optional snapshots of 
 settings and the fits made for other targets, notes, attribution, and effects chains. Profiles live in `~/Library/Application Support/MonitorPower/Profiles/` and are shared
 with `mpcal`.
 
-More → **Profiles** (`more-profiles.png`): list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
+Options → **Profiles** (`more-profiles.png`): at the top, the current output's profile and the **output monitor**
+(level meter with peak hold, true peak in dBTP, **LUFS-I** — integrated loudness per EBU R 128 of what is sent to
+the speakers; it starts afresh after 3 s of silence, on another output, profile or bypass, and when you click it;
+"—" until something was measured — added latency, DSP load, effects and limiter; the live spectrum is drawn
+behind the plot when the profile you are looking at is the one playing). Below it: list, rename, duplicate, move to Trash, and a manual PEQ table with preamp,
 a live plot and a headroom warning. **Target** switches the profile's target curve without measuring again
 ([details](#switching-targets-without-measuring-again)). **Live audition** plays your edits through the running
 engine. Use Save or Revert. Import and export are below.
 
-More → **Devices** (`more-devices.png`) holds the **assignment rules**:
+Options → **Devices** (`more-devices.png`) holds the **assignment rules**:
 
 - A rule matches an output by UID (stable for a given device), or by name as a fallback, optionally qualified by a data
   source.
@@ -579,7 +614,7 @@ MonitorPower's own parsers. **None has been opened in Equalizer APO, REW or Cami
 
 ## Effects (Audio Units)
 
-More → **Effects** (`more-effects.png`): per profile, two rows of effects, **before** and **after** the correction EQ.
+Options → **Effects** (`more-effects.png`): per profile, two rows of effects, **before** and **after** the correction EQ.
 Each effect has on/off, a mix control, move up/down, move before/after EQ, **Edit…** (the plug-in's own window or a
 generic parameter list, opened only when you click), and remove. **Add effect** lists the installed effect Audio Units
 grouped by manufacturer, Apple first. Third-party units are marked "runs isolated": they load out of process, so a
@@ -595,60 +630,71 @@ have never been loaded**, AUv3 effects are untested, and commercial plug-ins may
 
 ---
 
-## Sidetone
+## Hear yourself (sidetone)
 
-"Hear yourself": plays your mic into your headphones, with gain (default −20 dB), a low cut, a limiter (−6 dBFS
-ceiling) and mute. Menu toggle; settings in More → **Monitoring** (`more-monitoring.png`).
+"Hear yourself" plays your microphone into your headphones **after its input effects** (T68): it is the **My
+headphones** destination of the inputs in Options → **Microphones** (see [Input effects](#input-effects-a-separate-effect-path-per-input)),
+switched from the menu. There is no separate, effect-less sidetone any more.
+
+- **Menu switch on**: every input's "My headphones" send plays. If no input goes to your headphones yet, input 1 of
+  the selected input device (or the channel your old sidetone used) gets one, at the old sidetone level (−20 dB unless
+  you had changed it) and on your old sidetone output when it still exists; the inputs then start (microphone access
+  and the headphone confirmation first).
+- **Menu switch off**: the headphone sends are turned off; inputs going to other apps ("MonitorPower Mic") keep
+  running. Turning it on again brings back exactly those sends. The menu switch and the "My headphones" ticks in the
+  Microphones tab always show the same state.
+- Level, pan, effects and the headphone output/channels are set per input in the Microphones tab. Nothing starts by
+  itself at launch.
 
 Safety rules:
 
 - **Refused outright** for built-in speakers, outputs named like speakers (HomePod, soundbar, Sonos, "TV", …) and
   MonitorPower Output.
 - **Any physical output needs your one-time confirmation** "I'm listening on headphones on …" per device and data
-  source (`sidetone-confirm.png`).
-- If the output changes to something not allowed (unplugging from the jack, a switch to speakers), sidetone
-  **auto-mutes immediately** ("Muted: …") and refuses to unmute until an allowed output is back. It never unmutes by
-  itself.
-- Latency guidance: under 10 ms none, 10–20 ms slightly hollow, 20–30 ms noticeable, over 30 ms distracting.
-  Bluetooth always gets "use wired headphones" (100–250 ms).
+  source (`sidetone-confirm.png`, `menu-sidetone-confirm.png`). **Cancel** turns the switch back off.
+- If the output changes to something not allowed (unplugging from the jack, a switch to speakers), the headphone send
+  is **muted immediately** ("Muted: …" in the menu) and stays muted until you turn the inputs off and on again on
+  headphones.
+- Bluetooth headphones add 100–250 ms: hearing yourself over Bluetooth sounds like an echo. Use wired headphones.
 
-> **Interfaces whose headphone jack mirrors the monitor outputs (the Scarlett 2i4: outputs 1–2) will play sidetone
-> through the speakers too.** MonitorPower can't detect this. Turn the monitors off before confirming.
+Not carried over from the old sidetone: its fixed low cut (add a high-pass effect such as Apple's AUHipass to the
+input instead) and its −6 dBFS safety limiter (add AUPeakLimiter if you want one).
 
-Unverified on real headphones. Tested on virtual devices and with fakes only. Ducking (lowering sidetone when system
-audio is loud) is not implemented.
+> **Interfaces whose headphone jack mirrors the monitor outputs (the Scarlett 2i4: outputs 1–2) will play your
+> microphone through the speakers too.** MonitorPower can't detect this. Turn the monitors off before confirming.
+
+Unverified on real headphones. Tested on virtual devices and with fakes only.
 
 ---
 
 ## Input effects (a separate effect path per input)
 
-More → Monitoring → **Input effects** (`more-monitoring-inputs.png`) gives every input of an interface its own
+Options → Microphones (`more-monitoring-levels.png`, `more-monitoring-inputs.png`) shows the selected input device's
+channels with **live level meters** as soon as the tab is open — before you set anything up. This only measures:
+nothing is played, and the meters stop when you leave the tab. Without microphone access the tab says so and offers
+**Allow Microphone Access…** (or **Open Microphone Settings** when it was turned off); with no input device connected it
+says that too. The device menu marks your default input. Each input can then get its own
 plug-ins, independent of the speaker correction. Typical uses: EQ and a compressor on a vocal mic you monitor in
 headphones, a stereo keyboard on inputs 1–2 with its own reverb, a cleaned-up mic sent to other apps.
 
-1. Pick the **input device**.
-2. Group its inputs into **strips**: **All mono** (one strip per input), **Stereo pairs** (1–2, 3–4, …), or add a
-   **Mono strip** / **Stereo strip** on free inputs. A strip's channel menu (e.g. "In 3 · mono") offers only inputs no
-   other strip uses; an input can be in one strip only. Inputs in no strip are listed as "Not processed".
-3. Per strip: a name, **Add effect** (Audio Units, same editor as the Effects tab; each strip has its own), **FX** on/off
-   (bypass the whole chain), **Mute**, **Trim** (input level before the effects), **Pan** for a mono strip or
-   **Balance** for a stereo one, and a live meter (after the effects, before mute — a muted strip still shows its input).
-4. **Add route** — where the strip is heard:
-   - **Monitor output**: an output device and a pair (or one channel), e.g. your interface's headphone outputs 3–4.
-     Mono strips are panned (centre = −3 dB per side), stereo strips balanced.
-   - **Sidetone**: like Monitor but without pan (a mono mic goes to both ears at full level).
-   - **Processed microphone** (only with the driver installed): sends the strip to "MonitorPower Mic" for other apps.
-     If the "Processed microphone" section below also runs, both are mixed into MonitorPower Mic.
-   Each route has its own level and on/off switch.
-5. Turn on **Run input effects**. The latency per destination appears under each strip ("6.0 ms → Headphones").
+1. Pick the **input device** (its channels' levels show at once).
+2. **Use inputs as**: **All mono** (one input per channel), **Stereo pairs** (1–2, 3–4, …), or **Add input** (mono or
+   stereo) on free channels. An input's channel menu (e.g. "In 3 · mono") offers only channels no other input uses.
+3. Per input: a name, In/Out meters, **Mute**, **Level** (before the effects), **Pan** (mono) or **Balance** (stereo,
+   headphones only), and **Effects** (Audio Units, same editor as the Effects tab; an **On** switch bypasses them all).
+4. **Goes to**: **Other apps (MonitorPower Mic)** (only with the driver installed) and/or **My headphones** (an output
+   device and channels, e.g. your interface's outputs 3–4, with its own level). The menu's **Hear yourself** switch
+   turns all "My headphones" sends on or off ([Hear yourself](#hear-yourself-sidetone)).
+5. Turn the device's inputs **On**. The status line says where they play; the latency per destination appears under
+   each input ("6.0 ms → Headphones").
 
 Mono plug-ins on mono strips: a mono strip runs its plug-ins in mono when they all support it; if one doesn't, the
 strip runs them in "dual mono" (the mic feeds both sides, the left result is used) — you don't need to do anything.
 A plug-in that only works in mono can't run on a stereo strip; it passes audio through unchanged.
 
-Safety is the same as for the sidetone: built-in speakers and speaker-named outputs are **refused**, any other
-physical output is used only after you confirm "I'm using headphones on this output" once (shared with the
-sidetone), and a switch to speakers while running **mutes** the input effects. On the Scarlett 2i4 the headphone jack
+Safety: built-in speakers and speaker-named outputs are **refused**, any other physical output is used only after you
+confirm "I'm using headphones on this output" once (shared with Hear yourself), and a switch to speakers while running
+**mutes** that destination. On the Scarlett 2i4 the headphone jack
 mirrors the monitors (outputs 1–2): turn the monitors off before confirming. Input effects never start by themselves;
 quitting stops them. Changes are saved immediately in `input-strips.json` (separate from your profiles) and applied
 live while running.
@@ -660,7 +706,7 @@ Unverified on real interfaces and headphones; tested offline and on virtual devi
 ## Processed microphone (optional, needs the driver)
 
 After installing the driver (`Driver/install.sh`, [first-run checklist step 6](first-run-checklist.md#6-optional-install-the-virtual-driver)),
-More → Monitoring shows **Processed microphone**: pick the mic and channel, **Send to MonitorPower Mic**, and add input
+Options → Microphones shows **Processed microphone**: pick the mic and channel, **Send to MonitorPower Mic**, and add input
 effects. Other apps then record "MonitorPower Mic" with your processing applied.
 
 - **Use for all apps** makes MonitorPower Mic the system default input. Turning it off or quitting restores your
@@ -681,15 +727,16 @@ unverified.
 
 ## Keyboard shortcuts and the Shortcuts app
 
-**Keyboard shortcuts** work in any app: More → Settings → **Keyboard shortcuts**. There are three: **Correction
-on/off**, **Bypass (A/B)** (hear the uncorrected sound while correction runs) and **Next profile** (steps the current
+**Keyboard shortcuts** work in any app: Options → Settings → **Keyboard shortcuts**. There are three: **Correction
+on/off (bypass)** (corrected ↔ bypassed; "on" also restarts the correction if it stopped), **Bypass (A/B)** (the same
+switch, but only while correction runs) and **Next profile** (steps the current
 output through your profiles). None is set until you choose one. Click a field and press the keys: use ⌘, ⌥ or ⌃ with
 a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the three, or by another
 app, is refused with a note. No special permission is needed.
 
-**Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on/off), *Toggle Bypass*, *Set Profile* (for the
+**Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on = corrected, off = bypassed; MonitorPower keeps running — quit it to stop it), *Toggle Bypass*, *Set Profile* (for the
 current output) and *Get Current Profile*. Use them in shortcuts, Focus automations or from Spotlight. If MonitorPower
-isn't running, macOS starts it in the background first. The first time, turn correction on from the menu yourself
+isn't running, macOS starts it in the background first. The first time, open the menu and click **Continue** yourself
 (macOS asks for System Audio Recording); until then the actions say so instead of starting it.
 
 Both are new and not yet tried in the real app: if the actions don't show up in Shortcuts, rebuild the app with
@@ -703,12 +750,12 @@ Xcode installed (the bundle script needs Xcode's App Intents tool) and log out a
 |---|---|
 | Card "Allow System Audio Recording" | Permission missing or denied. Click "Open Privacy Settings", switch MonitorPower on under Screen & System Audio Recording → System Audio Recording Only, then "Try Again". Audio plays uncorrected meanwhile. |
 | Permission was granted, now asked again after a rebuild | Ad-hoc signature changed. Allow again, or sign with a stable identity (README). |
-| Correction on but sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check More → Devices or `mpcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
-| Doubled, phasey or comb-filtered sound | The original isn't muted. Switch off and report it: unexpected. |
+| Switch on but it sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check Options → Devices or `mpcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
+| Doubled, phasey or comb-filtered sound | The original isn't muted. Quit MonitorPower and report it: unexpected. |
 | "Output device hogged" | Another app has exclusive access (Audirvana, Roon exclusive, some DAWs). Its audio can't be corrected. |
 | Menu says "N apps not corrected" | Click the line: each app is listed with the reason and a fix (hog mode, a Multi-Output default). Apps playing to another output are listed separately ("Playing to other outputs") and aren't counted: switch the app to the corrected output, or make its output the Mac's output to correct it. |
 | An app isn't corrected although correction is on | It probably plays to a different output (set in the app's own audio settings). Only the Mac's current output is corrected; the coverage list shows the app under "Playing to other outputs". |
-| Menu says "Level may be reduced (compatibility tap)" | MonitorPower fell back to its compatibility capture for this output (click the line for why). Correction works but may be a few dB quieter; turn the volume up, or switch correction off and on to retry. |
+| Menu says "Level may be reduced (compatibility tap)" | MonitorPower fell back to its compatibility capture for this output (click the line for why). Correction works but may be a few dB quieter; turn the volume up, or quit and reopen MonitorPower to retry. |
 | Unsupported output device | A Multi-Output or aggregate device is the default. Taps can't nest aggregates. Pick a real device. |
 | Wizard: sample rates differ | Set both devices to the same rate in Audio MIDI Setup. |
 | Wizard: "No signal" | Wrong input channel (the app numbers from 1), no phantom power, mic cable. Use "Show live input level" and clap. |
@@ -716,10 +763,18 @@ Xcode installed (the bundle script needs Xcode's App Intents tool) and log out a
 | Fit leaves the bass below target | By design on small speakers: no boosting into the roll-off, boost caps of +3/+6 dB. |
 | Fit ignores a deep dip | A null, deliberately not filled. Move the speaker or listening position, or average more positions. |
 | Treble only roughly matches the target | By design: gentle cuts only above 300 Hz. Use `mpcal fit --transition none` if you really want full-band correction. |
-| No sound at all | Switch off or Quit (see [If something goes wrong](first-run-checklist.md#if-something-goes-wrong)). |
+| No sound at all | Quit MonitorPower (see [If something goes wrong](first-run-checklist.md#if-something-goes-wrong)). |
 | Headphone search "Offline" | No network. The cached list is shown. Retry later. |
 | Mic missing after using the processed mic | Relaunch MonitorPower, or choose your mic in System Settings → Sound → Input. |
 
-**Diagnostics:** More → Settings → **Export diagnostics…** writes a JSON summary (devices, engine status, load
+**Updates and bug reports:** Options → Settings → **About** shows the version and links to **Check for updates…** (the
+GitHub releases page), **Report an issue…** and **MonitorPower on GitHub**. They open in your browser; MonitorPower
+never checks for updates or contacts GitHub by itself.
+
+**Diagnostics:** Options → Settings → **Export diagnostics…** writes a JSON summary (devices, engine status, load
 problems) you can attach to a bug report. **Data locations and full reset:** see the checklist's
 [If something goes wrong](first-run-checklist.md#if-something-goes-wrong).
+
+**Uninstalling:** Options → Settings → **Uninstall MonitorPower…** removes the audio driver (administrator password),
+settings and caches, and optionally moves your profiles and measurements to the Trash. Terminal route and the full
+list of what MonitorPower puts on your Mac: [README → Uninstalling](../README.md#uninstalling).

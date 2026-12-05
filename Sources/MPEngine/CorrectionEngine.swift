@@ -326,11 +326,23 @@ public final class CorrectionEngine: @unchecked Sendable {
         public static let floorDB = -120.0
         public var peakDBFS: [Double]
         public var rmsDBFS: [Double]
+        /// RMS averaged over ~50 ms (T72): for displays that apply their own ballistics (the menu-bar VU needle), so
+        /// they are not smoothed twice. Empty when not measured.
+        public var fastRMSDBFS: [Double]
+        /// T76: true peak (ITU-R BS.1770-4 Annex 2, 4× oversampled below 88.2 kHz) per channel, dBTP, with the same
+        /// 300 ms decay as `peakDBFS`. Empty when not measured.
+        public var truePeakDBTP: [Double] = []
+        /// Loudest channel's true peak (nil when not measured).
+        public var maxTruePeakDBTP: Double? { truePeakDBTP.max() }
         /// Loudest channel's peak.
         public var maxPeakDBFS: Double { peakDBFS.max() ?? Self.floorDB }
         /// Loudest channel's RMS.
         public var maxRMSDBFS: Double { rmsDBFS.max() ?? Self.floorDB }
-        public init(peakDBFS: [Double], rmsDBFS: [Double]) { self.peakDBFS = peakDBFS; self.rmsDBFS = rmsDBFS }
+        /// Loudest channel's fast RMS (the slow RMS when no fast reading exists).
+        public var maxFastRMSDBFS: Double { fastRMSDBFS.max() ?? maxRMSDBFS }
+        public init(peakDBFS: [Double], rmsDBFS: [Double], fastRMSDBFS: [Double] = []) {
+            self.peakDBFS = peakDBFS; self.rmsDBFS = rmsDBFS; self.fastRMSDBFS = fastRMSDBFS
+        }
     }
 
     /// Observable engine state.
@@ -364,6 +376,9 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var lastRebuildReason: String?
         /// Output meter (nil while not running).
         public var outputLevel: OutputLevel?
+        /// T75: loudness of the corrected output (BS.1770-4 / R 128; see `Loudness.swift` for the integration window);
+        /// nil while not running.
+        public var outputLoudness: OutputLoudness?
         /// Pre-/post-EQ inserts currently in the signal path.
         public var hasPreInsert: Bool
         public var hasPostInsert: Bool
@@ -417,6 +432,10 @@ public final class CorrectionEngine: @unchecked Sendable {
     public let configuration: Configuration
     /// The DSP core (exposed for inspection; prefer the engine's apply/bypass API).
     public let renderer: EQRenderer
+    /// T56: analyses the output spectrum ring of the running stream for `outputSpectrum(bandsPerOctave:)`.
+    private let spectrumAnalyzer = SpectrumAnalyzer()
+    /// T75: integrates the running stream's loudness sub-blocks (drained on every `status` read).
+    private let loudnessMeter = LoudnessMeter()
 
     private let queue = DispatchQueue(label: "MPEngine.CorrectionEngine")
     private let notifyQueue = DispatchQueue(label: "MPEngine.CorrectionEngine.notify")
@@ -661,7 +680,21 @@ public final class CorrectionEngine: @unchecked Sendable {
         s.bypassMode = renderer.bypassMode
         s.bypassGainDB = renderer.bypassGainDB(channel: 0)
         s.activeProfileID = renderer.activeProfileID
+        if let r = statusLock.withLock({ liveRender }) {
+            // T75: drained here (UI polls and every watchdog tick); a new output, profile or bypass state restarts
+            // the integration.
+            s.outputLoudness = loudnessMeter.update(
+                from: r.loudness,
+                key: LoudnessMeter.ProgrammeKey(outputUID: s.output?.uid, profileID: s.activeProfileID, bypassed: s.bypassed))
+        }
         return s
+    }
+
+    /// T75: restarts the integrated loudness (LUFS-I) of the output (the monitor's "Reset"). Momentary and short-term
+    /// keep running.
+    public func resetOutputLoudness() {
+        loudnessMeter.reset()
+        publish()
     }
 
     /// Register a status callback (runs on a private serial queue). Returns a token for ``removeStatusHandler(_:)``.
@@ -1190,6 +1223,8 @@ final class RenderState: @unchecked Sendable {
     static let defaultMaxFrames = 4096
     /// Meter time constant (peak decay and RMS averaging).
     static let meterSeconds = 0.3
+    /// Time constant of the fast RMS (T72: the menu-bar needle's own VU ballistics do the integrating).
+    static let fastMeterSeconds = 0.05
     /// Strong owner; the IO path goes through `rendererRef._withUnsafeGuaranteedRef`, which costs no retain/release.
     let renderer: EQRenderer
     private let rendererRef: Unmanaged<EQRenderer>
@@ -1206,6 +1241,18 @@ final class RenderState: @unchecked Sendable {
     let maxFrames: Int
     let meterPeak: UnsafeMutablePointer<Float>
     let meterMS: UnsafeMutablePointer<Float>
+    let meterFastMS: UnsafeMutablePointer<Float>
+    /// T76: true-peak meter (held, 300 ms decay) and the per-slice scratch it is computed into.
+    let meterTruePeak: UnsafeMutablePointer<Float>
+    private let truePeakSlice: UnsafeMutablePointer<Float>
+    private let truePeak: TruePeakState
+    private let truePeakRT: TruePeakRT
+    /// T56: mono sum of the main output after the post insert, for the live spectrum (written only while polled).
+    let spectrum = SpectrumRing()
+    private let spectrumRT: SpectrumRingRT
+    /// T75: K-weighting and 100 ms loudness sub-blocks of the main output (always on; see `Loudness.swift`).
+    let loudness: LoudnessRing
+    private let loudnessRT: LoudnessRingRT
     let stats: UnsafeMutablePointer<Stats>
     let rate: UnsafeMutablePointer<Double>
     let mailbox: InsertMailbox
@@ -1394,6 +1441,14 @@ final class RenderState: @unchecked Sendable {
         }
         meterPeak = .allocate(capacity: max(1, outCount)); meterPeak.initialize(repeating: 0, count: max(1, outCount))
         meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
+        meterFastMS = .allocate(capacity: max(1, outCount)); meterFastMS.initialize(repeating: 0, count: max(1, outCount))
+        meterTruePeak = .allocate(capacity: max(1, outCount)); meterTruePeak.initialize(repeating: 0, count: max(1, outCount))
+        truePeakSlice = .allocate(capacity: max(1, outCount)); truePeakSlice.initialize(repeating: 0, count: max(1, outCount))
+        truePeak = TruePeakState(channels: max(1, outCount), maxFrames: self.maxFrames, sampleRate: sampleRate)
+        truePeakRT = truePeak.rt
+        spectrumRT = spectrum.rt
+        loudness = LoudnessRing(channels: max(1, outCount), sampleRate: sampleRate)
+        loudnessRT = loudness.rt
         stats = .allocate(capacity: 1)
         stats.initialize(to: Stats())
         rate = .allocate(capacity: 1)
@@ -1416,6 +1471,8 @@ final class RenderState: @unchecked Sendable {
         scratchPtrs.deallocate()
         meterPeak.deallocate()
         meterMS.deallocate()
+        meterFastMS.deallocate()
+        meterTruePeak.deallocate(); truePeakSlice.deallocate()
         stats.deallocate()
         rate.deallocate()
         laneRefs.deallocate(); laneChannels.deallocate(); laneTarget.deallocate(); laneGain.deallocate()
@@ -1425,7 +1482,8 @@ final class RenderState: @unchecked Sendable {
         passOutPtr.deallocate(); passValid.deallocate()
     }
 
-    func setSampleRate(_ r: Double) { rate.pointee = r }
+    /// Call with the stream stopped (the loudness filter state is cleared).
+    func setSampleRate(_ r: Double) { rate.pointee = r; loudness.setSampleRate(r); truePeak.setSampleRate(r) }
 
     @inline(__always)
     static func channel(_ abl: UnsafeMutableAudioBufferListPointer, _ index: Int) -> EQChannelPointer? {
@@ -1496,6 +1554,7 @@ final class RenderState: @unchecked Sendable {
             }
         }
         let frames = io.frameCount
+        let spectrumWanted = spectrumRT.wanted(now: t0)
         if nIn > 0, nOut > 0, frames > 0 {
             var done = 0
             while done < frames {
@@ -1538,6 +1597,8 @@ final class RenderState: @unchecked Sendable {
                     postFn(postCtx, UnsafeRawPointer(outSlice), nOut, n)
                 }
                 meter(nOut, frames: n)
+                loudnessRT.process(outSlice, count: nOut, frames: n)
+                if spectrumWanted { spectrumRT.write(outSlice, count: nOut, frames: n) }
                 done += n
             }
         }
@@ -1635,13 +1696,22 @@ final class RenderState: @unchecked Sendable {
     @inline(__always)
     private func meter(_ nOut: Int, frames n: Int) {
         let decay = Float(exp(-Double(n) / max(1, rate.pointee * Self.meterSeconds)))
+        let fastDecay = Float(exp(-Double(n) / max(1, rate.pointee * Self.fastMeterSeconds)))
         for c in 0..<nOut {
             let p = outSlice[c]
             var pk: Float = 0, sum: Float = 0
             for i in 0..<n { let v = p.base[i * p.stride]; let a = abs(v); if a > pk { pk = a }; sum += v * v }
             let held = meterPeak[c] * decay
             meterPeak[c] = pk > held ? pk : held
-            meterMS[c] = meterMS[c] * decay + (sum / Float(max(1, n))) * (1 - decay)
+            let ms = sum / Float(max(1, n))
+            meterMS[c] = meterMS[c] * decay + ms * (1 - decay)
+            meterFastMS[c] = meterFastMS[c] * fastDecay + ms * (1 - fastDecay)
+        }
+        // T76: true peak (BS.1770-4 Annex 2), same hold/decay as the sample peak.
+        truePeakRT.process(outSlice, count: nOut, frames: n, into: truePeakSlice)
+        for c in 0..<min(nOut, truePeakRT.channels) {
+            let held = meterTruePeak[c] * decay, tp = truePeakSlice[c]
+            meterTruePeak[c] = tp > held ? tp : held
         }
     }
 
@@ -1660,10 +1730,41 @@ final class RenderState: @unchecked Sendable {
             rendererFrames: renderer.latencyFrames, outputDeviceFrames: outputDeviceFrames, insertFrames: insertFrames)
         s.outputLevel = CorrectionEngine.OutputLevel(
             peakDBFS: (0..<outCount).map { Self.dbfs(meterPeak[$0]) },
-            rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) })
+            rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) },
+            fastRMSDBFS: (0..<outCount).map { Self.dbfs(meterFastMS[$0].squareRoot()) })
+        s.outputLevel?.truePeakDBTP = (0..<outCount).map { Self.dbfs(max(meterTruePeak[$0], meterPeak[$0])) }
         for (pair, peak) in laneLevels() {
             if let i = s.pairs.firstIndex(where: { $0.channels == pair.channels }) { s.pairs[i].peakDBFS = peak }
         }
+    }
+}
+
+// MARK: - Live spectrum (T56)
+
+extension CorrectionEngine {
+    /// Spectrum of what the main output pair is playing (mono sum after the EQ and post insert, i.e. the corrected
+    /// output), in fractional-octave bands; nil while no stream runs. Each call keeps the IO thread copying samples
+    /// for another `SpectrumRing.armSeconds`, so polling at UI rate (10–60 Hz) streams and stopping costs nothing.
+    /// The first poll after an idle period reads silence for the ring's stale part. Call from any thread except the
+    /// IO thread (FFT + banding run on the caller: ≈ 0.1 ms at 48 kHz).
+    public func outputSpectrum(bandsPerOctave: Int = 6) -> SpectrumSnapshot? {
+        guard let rs = statusLock.withLock({ liveRender }) else { return nil }
+        return spectrumAnalyzer.analyze(ring: rs.spectrum, sampleRate: rs.sampleRate, bandsPerOctave: bandsPerOctave)
+    }
+}
+
+extension CorrectionEngine {
+    /// Output spectrum of a ``makeIOCycleBody`` body (arms its ring like ``outputSpectrum(bandsPerOctave:)``).
+    @_spi(Testing)
+    public static func ioCycleSpectrum(_ keepAlive: AnyObject, analyzer: SpectrumAnalyzer, bandsPerOctave: Int = 6) -> SpectrumSnapshot? {
+        guard let rs = keepAlive as? RenderState else { return nil }
+        return analyzer.analyze(ring: rs.spectrum, sampleRate: rs.sampleRate, bandsPerOctave: bandsPerOctave)
+    }
+
+    /// Arms the spectrum ring of a ``makeIOCycleBody`` body without analysing.
+    @_spi(Testing)
+    public static func armIOCycleSpectrum(_ keepAlive: AnyObject) {
+        (keepAlive as? RenderState)?.spectrum.arm()
     }
 }
 
@@ -1774,6 +1875,15 @@ extension CorrectionEngine {
     @_spi(Testing)
     public static func adoptedIOCycleInsertGeneration(_ keepAlive: AnyObject) -> Int {
         (keepAlive as? RenderState)?.mailbox.adoptedGeneration.pointee ?? 0
+    }
+
+    /// T75: loudness of a ``makeIOCycleBody`` body's output, integrated by `meter` (drains the body's ring; pass the
+    /// same meter every time).
+    @_spi(Testing)
+    public static func ioCycleLoudness(_ keepAlive: AnyObject, meter: LoudnessMeter,
+                                       key: LoudnessMeter.ProgrammeKey? = nil) -> OutputLoudness? {
+        guard let rs = keepAlive as? RenderState else { return nil }
+        return meter.update(from: rs.loudness, key: key)
     }
 
     /// Counters, latency and meter of a ``makeIOCycleBody(renderer:outputChannels:sampleRate:tapFirstChannel:tapChannelCount:pre:post:)`` body.

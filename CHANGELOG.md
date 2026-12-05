@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to MonitorPower are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). The version being built lives in the `VERSION` file;
+`scripts/release.sh` refuses to build a release whose version has no section below.
+
+## [Unreleased]
+
+## [0.1.0] - TBD
+
+First public build. MonitorPower is a personal project in development: much of it has been tested offline and on
+virtual devices only (see the status table in the README).
+
+### Added
+
+- Menu-bar app that applies a parametric EQ to all Mac audio through a Core Audio process tap, with a separate
+  profile for each output device. No driver is needed for playback correction.
+- Speaker calibration wizard: test sweeps with a measurement mic and its calibration file, a quality report,
+  guided multi-position and moving-mic measurement, separate left/right calibration, and a fit to a target curve.
+- Target curves: flat, Harman-style room, B&K 1974, X-curve (approximations), Harman headphone targets, imported
+  targets, and a drag-a-node target editor.
+- Headphone profiles imported from AutoEq (downloaded on demand) or from ParametricEQ.txt / measurement files,
+  refit to your chosen target.
+- Level-matched bypass, tone trims (bass/treble), per-channel level, delay and polarity, measurement history with a
+  drift warning, and a coverage indicator for apps that are not being corrected.
+- Profile import/export: Equalizer APO / AutoEq ParametricEQ.txt, REW filter text, CamillaDSP YAML, FIR WAV.
+- Global hotkeys and Shortcuts actions; first-run setup assistant; VoiceOver descriptions and Audio Graphs for charts.
+- Audio Unit effects before and after the EQ, input effects and sidetone for headphones.
+- Optional virtual audio device ("MonitorPower Mic") for a processed microphone, installed separately with an
+  admin password.
+- `mpcal` command-line tool covering measurement, fitting, verification and profile import/export (build from source).
+
+### Known issues
+
+- Apple silicon only. The app is not notarised unless the release notes say so; see "Opening the app" in the release
+  notes.
+- The live correction engine and many app screens have only had limited testing on real hardware.
+
+[Unreleased]: https://github.com/floatingdino/monitorpower/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/floatingdino/monitorpower/releases/tag/v0.1.0

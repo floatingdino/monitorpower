@@ -459,6 +459,8 @@ private struct FitStep: View {
                     Text("Cuts only").tag(0.0); Text("Up to +3 dB").tag(3.0); Text("Up to +6 dB").tag(6.0)
                     if wizard.preset == .headphone { Text("Up to +12 dB").tag(12.0) }
                 }
+                Toggle("Allow a tilt filter", isOn: $wizard.allowTilt)
+                    .help("One broad slope that brightens or darkens the whole band around a pivot frequency")
                 Toggle("Only correct the trustworthy range", isOn: $wizard.limitToUsableRange)
                 if let c = wizard.fitConfig { Text("Correction band \(Fmt.range(c.fmin...c.fmax))").font(.caption).foregroundStyle(.secondary) }
                 if !wizard.limitToUsableRange {

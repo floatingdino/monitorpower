@@ -17,6 +17,8 @@ public struct ChangeSummary: Codable, Equatable, Sendable {
             case leftAlone = "left-alone"
             /// Nothing needed changing.
             case unchanged
+            /// T77: the overall balance tilted by a fitted tilt filter (`changeDB` = its total gain).
+            case tilted
         }
         public var kind: Kind
         /// Frequency the clause is about (Hz).
@@ -47,7 +49,14 @@ public struct ChangeSummary: Codable, Equatable, Sendable {
     /// Pure and deterministic.
     public static func make(for fit: FitResult, maxChanges: Int = 3, maxLeftAlone: Int = 3) -> ChangeSummary {
         var changes = [Item]()
-        let filters = fit.filters.filter { $0.enabled && abs($0.gainDB) > 1e-6 }.sorted { $0.frequency < $1.frequency }
+        let enabled = fit.filters.filter { $0.enabled && abs($0.gainDB) > 1e-6 }
+        // T77: a tilt changes the whole band's balance, not one peak or dip: its own clause.
+        for t in enabled where t.kind == .tilt && abs(t.gainDB) >= minimumChangeDB {
+            let amount = String(format: "%.0f dB", abs(t.gainDB).rounded())
+            changes.append(Item(kind: .tilted, frequencyHz: t.frequency, changeDB: t.gainDB, reason: nil,
+                                text: "balance tilted \(t.gainDB > 0 ? "brighter" : "darker") by \(amount) about \(FitRegion.hz(t.frequency))"))
+        }
+        let filters = enabled.filter { $0.kind != .tilt }.sorted { $0.frequency < $1.frequency }
         var groups = [[PEQFilter]]()
         for f in filters {
             if var last = groups.last, let prev = last.last, (prev.gainDB > 0) == (f.gainDB > 0),

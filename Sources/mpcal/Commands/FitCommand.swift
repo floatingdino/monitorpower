@@ -77,6 +77,8 @@ struct FitCommand: CalCommand {
     @Option(help: "Upper edge of the correction band, Hz.") var fmax: Double?
     @Option(help: "Minimum Q.") var minQ: Double?
     @Option(help: "Maximum Q.") var maxQ: Double?
+    @Flag(inversion: .prefixedNo, help: "Let the fit use one broad tilt filter (pivot + total dB; off in every preset).")
+    var tilt: Bool?
     @Option(help: "Measurement smoothing before fitting: N (1/N octave), variable, none.") var smoothing: SmoothingArgument?
     @Option(help: "Transition (Schroeder) frequency in Hz for the room preset, or 'none' to disable its limits.")
     var transition: String?
@@ -143,6 +145,10 @@ struct FitCommand: CalCommand {
         if let v = fmax { c.fmax = v }
         if let v = minQ { c.minQ = v }
         if let v = maxQ { c.maxQ = v }
+        if let t = tilt {
+            c.allowedKinds.removeAll { $0 == .tilt }
+            if t { c.allowedKinds.append(.tilt) }
+        }
         if let v = smoothing { c.smoothing = v.value }
         if let t = transition {
             if t.lowercased() == "none" { c.transition = nil } else if let f = Double(t) {

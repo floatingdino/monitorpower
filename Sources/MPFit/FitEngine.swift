@@ -148,7 +148,12 @@ final class FitEngine {
         return bandHi
     }
 
+    /// T77: Q range of a fitted tilt (RBJ shelf Q of its transition). Fixed, not in `FitConfig`: below 0.3 the slope
+    /// spreads past the audio band, above 0.6 it is a shelf with an offset rather than a tilt.
+    static let tiltQRange = 0.3...0.6
+
     func limits(kind: PEQFilter.Kind, frequency: Double) -> Limits {
+        if kind == .tilt { return tiltLimits(pivot: frequency) }
         var boost = max(config.maxBoostDB, 0), cut = max(config.maxCutDB, 0)
         let isShelf = kind == .lowShelf || kind == .highShelf
         var qLo = isShelf ? config.shelfMinQ : config.minQ
@@ -160,6 +165,21 @@ final class FitEngine {
         }
         qLo = min(qLo, qHi)
         return Limits(gainLo: -cut, gainHi: boost, qLo: qLo, qHi: qHi)
+    }
+
+    /// T77: a tilt of total gain G boosts one side of the pivot by |G|/2 and cuts the other by |G|/2, so both
+    /// per-filter limits bind on half its gain: rising (G > 0) needs the high side's boost and the low side's cut,
+    /// falling the other way round. The high side reaches the top of the band, so a transition's limits apply to it
+    /// whenever the band extends above the transition frequency.
+    func tiltLimits(pivot: Double) -> Limits {
+        let boost = max(config.maxBoostDB, 0), cut = max(config.maxCutDB, 0)
+        var highBoost = boost, highCut = cut
+        if let tr = config.transition, bandHi > tr.frequency {
+            highBoost = min(highBoost, max(tr.maxBoostDB, 0))
+            highCut = min(highCut, max(tr.maxCutDB, 0))
+        }
+        return Limits(gainLo: -2 * min(highCut, boost), gainHi: 2 * min(highBoost, cut),
+                      qLo: FitEngine.tiltQRange.lowerBound, qHi: FitEngine.tiltQRange.upperBound)
     }
 
     func project(_ b: BandParams) -> BandParams {
@@ -391,9 +411,42 @@ final class FitEngine {
 
     /// Candidate new filters for the largest error regions of `residual` (desired − current),
     /// ordered deterministically by region area.
-    func candidates(residual res: [Double], maxRuns: Int = 3) -> [BandParams] {
+    /// T77: with `.tilt` allowed and no tilt in the set yet (`allowTilt`), a tilt from the residual's weighted
+    /// least-squares slope comes first (so the list's prefix is the same for every `maxRuns`).
+    func candidates(residual res: [Double], maxRuns: Int = 3, allowTilt: Bool = false) -> [BandParams] {
         let M = res.count
         guard M > 1 else { return [] }
+        var tilts = [BandParams]()
+        if allowTilt, config.allowedKinds.contains(.tilt), let t = tiltCandidate(residual: res) { tilts.append(t) }
+        return tilts + runCandidates(residual: res, maxRuns: maxRuns)
+    }
+
+    /// T77: a broad tilt matching the residual's overall slope: weighted least-squares line in log2 f (protected,
+    /// low-weight points ignored), pivot at the weighted mean log frequency, total gain = slope × the band's width in
+    /// octaves, Q 0.4. nil when the slope is negligible (< 0.5 dB over the band) or the limits allow no tilt that way.
+    func tiltCandidate(residual res: [Double]) -> BandParams? {
+        var sw = 0.0, sx = 0.0, sy = 0.0
+        for i in 0..<M where sqrtW[i] * sqrtW[i] >= 0.5 {
+            sw += 1; sx += grid.log2f[i]; sy += res[i]
+        }
+        guard sw > 2 else { return nil }
+        let mx = sx / sw, my = sy / sw
+        var sxx = 0.0, sxy = 0.0
+        for i in 0..<M where sqrtW[i] * sqrtW[i] >= 0.5 {
+            let dx = grid.log2f[i] - mx
+            sxx += dx * dx; sxy += dx * (res[i] - my)
+        }
+        guard sxx > 1e-9 else { return nil }
+        let octaves = grid.log2f[M - 1] - grid.log2f[0]
+        let gain = sxy / sxx * octaves
+        guard abs(gain) >= 0.5 else { return nil }
+        let t = project(BandParams(kind: .tilt, logF: mx * log(2.0), gain: gain, logQ: log(0.4)))
+        return abs(t.gain) >= 0.05 ? t : nil
+    }
+
+    /// Peaking/shelf candidates for the largest error regions (see `candidates`).
+    private func runCandidates(residual res: [Double], maxRuns: Int) -> [BandParams] {
+        let M = res.count
         let spacing = (grid.log2f[M - 1] - grid.log2f[0]) / Double(M - 1)
         struct Run { var start: Int; var end: Int; var area: Double }
         // Low-weight points (one-sided regions: protected roll-offs, nulls) are neutral: they
@@ -528,7 +581,7 @@ final class FitEngine {
             // existing filters (e.g. more cut wanted where a filter is already pinned at its
             // limit), look further down the list instead of stacking.
             for maxRuns in [3, 8] {
-                let cands = candidates(residual: res, maxRuns: maxRuns)
+                let cands = candidates(residual: res, maxRuns: maxRuns, allowTilt: !bands.contains { $0.kind == .tilt })
                 for cand in cands.dropFirst(tried) {
                     var trial = bands + [cand]
                     refine(&trial, active: [trial.count - 1], maxIterations: 15)

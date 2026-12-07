@@ -607,6 +607,10 @@ stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp
 | **MonitorPower `.mpprofile`** (JSON) | yes (gets a fresh id) | yes | Lossless: includes snapshots, effects chains and attribution. |
 | **FIR WAV** | no | yes | Minimum-phase impulse response, float WAV, 32768 taps by default (stereo if the channels differ). For convolution engines. |
 
+Tilt filters (T77) have no equivalent in Equalizer APO, REW or CamillaDSP: those exports write each one as the
+equivalent shelf (a boost of the tilt's full gain) with half the gain taken off the preamp, which sounds identical and
+imports back as that shelf. `.mpprofile` and FIR WAV keep the tilt as it is.
+
 All codecs are checked against each format's published documentation and source and round-tripped through
 MonitorPower's own parsers. **None has been opened in Equalizer APO, REW or CamillaDSP themselves.**
 

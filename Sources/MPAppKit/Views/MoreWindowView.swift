@@ -210,7 +210,7 @@ private struct ProfilesTab: View {
                         Picker("", selection: Binding(get: { f.kind }, set: { var g = f; g.kind = $0; manager.setFilter(i, g) })) {
                             Text("Peak").tag(PEQFilter.Kind.peaking); Text("Low shelf").tag(PEQFilter.Kind.lowShelf)
                             Text("High shelf").tag(PEQFilter.Kind.highShelf); Text("Low pass").tag(PEQFilter.Kind.lowPass)
-                            Text("High pass").tag(PEQFilter.Kind.highPass)
+                            Text("High pass").tag(PEQFilter.Kind.highPass); Text("Tilt").tag(PEQFilter.Kind.tilt)
                         }
                         .labelsHidden().frame(width: 110).accessibilityLabel("Filter \(i + 1) type")
                         TextField("", value: Binding(get: { f.frequency }, set: { var g = f; g.frequency = $0; manager.setFilter(i, g) }),

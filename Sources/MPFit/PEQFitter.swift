@@ -12,7 +12,8 @@ import MPCore
 ///    clamped so they are never boosted. Roll-offs are detected from the measurement's own shape
 ///    (`RolloffProtection`), and inside them the *realised* cascade gain is constrained as well.
 /// 3. Filters are placed greedily at the largest weighted error region (initial gain/Q from the
-///    region's height and half-height width; shelves are tried at band edges when allowed), each
+///    region's height and half-height width; shelves are tried at band edges when allowed, and one broad
+///    tilt from the residual's overall slope when `.tilt` is allowed (T77)), each
 ///    addition followed by joint bounded Levenberg–Marquardt refinement of all filters over
 ///    (log f, gain, log Q) minimising RMS dB error. Negligible or redundant filters are pruned
 ///    and near-duplicates (same kind, nearly the same centre and Q) merged — and never generated.
@@ -163,7 +164,8 @@ public enum PEQFitter {
                 if g <= limit + 0.01 { break }
                 limited = true
                 let s = limit > 0 ? max(0, min(0.99, limit / g)) : 0
-                for k in filters.indices where filters[k].gainDB > 0 { filters[k].gainDB *= s }
+                // A tilt boosts one side whichever its sign (T77): scale it as well.
+                for k in filters.indices where filters[k].gainDB > 0 || filters[k].kind == .tilt { filters[k].gainDB *= s }
             }
             filters.removeAll { abs($0.gainDB) < config.minFilterGainDB * 0.5 }
             if limited { warnings.append("boost reduced to respect the \(fmt1(limit)) dB total-boost limit") }
@@ -417,11 +419,11 @@ public enum PEQFitter {
             }
             guard worstOver > toleranceDB else { break }
             var best = -1, bestC = 0.0
-            for (k, f) in filters.enumerated() where f.gainDB > 0 && resp[k][worst] > bestC {
+            for (k, f) in filters.enumerated() where (f.gainDB > 0 || f.kind == .tilt) && resp[k][worst] > bestC {
                 best = k; bestC = resp[k][worst]
             }
             guard best >= 0 else { break }
-            // dB contribution of a peaking/shelf filter is close to proportional to its gain;
+            // dB contribution of a peaking/shelf/tilt filter is close to proportional to its gain;
             // small steps so several overlapping boosts share the reduction.
             let scale = max(0, 1 - min(0.25, (worstOver - toleranceDB + 0.01) / bestC))
             filters[best].gainDB *= scale

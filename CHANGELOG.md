@@ -7,6 +7,12 @@ All notable changes to MonitorPower are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Tilt filter: a broad slope that brightens or darkens the whole band around a pivot frequency. Fits can use one
+  when you turn on "Allow a tilt filter" in the wizard or pass `mpcal fit --tilt`; exports to Equalizer APO, REW and
+  CamillaDSP write it as an equivalent shelf and preamp.
+
 ## [0.1.0] - TBD
 
 First public build. MonitorPower is a personal project in development: much of it has been tested offline and on

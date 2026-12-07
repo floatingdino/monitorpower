@@ -295,6 +295,11 @@ final class WizardTests: XCTestCase {
         let off = WizardAnalysis.fitConfig(preset: .room, maxFilters: 8, maxBoostDB: 3, sampleRate: 48_000,
                                            usableRange: usable, clampToUsable: false)
         XCTAssertEqual(off.fmin, FitConfig.room.fmin); XCTAssertEqual(off.fmax, FitConfig.room.fmax)
+        // T77: the wizard's tilt switch adds the tilt kind to the preset.
+        XCTAssertFalse(off.allowedKinds.contains(.tilt))
+        let tilt = WizardAnalysis.fitConfig(preset: .room, maxFilters: 8, maxBoostDB: 3, sampleRate: 48_000,
+                                            usableRange: usable, clampToUsable: false, allowTilt: true)
+        XCTAssertEqual(tilt.allowedKinds, [.peaking, .tilt])
         // Empty overlap leaves the config alone.
         let c = WizardAnalysis.clampBand(FitConfig.headphone, to: 17_000...20_000)
         XCTAssertEqual(c.fmax, FitConfig.headphone.fmax)

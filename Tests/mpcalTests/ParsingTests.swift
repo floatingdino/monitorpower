@@ -1,4 +1,5 @@
 import ArgumentParser
+import MPFit
 import XCTest
 @testable import mpcal
 
@@ -85,6 +86,12 @@ final class ParsingTests: XCTestCase {
         XCTAssertNil(noTransition.fitConfig(preset: .room).transition)
         let t = try parse(["fit", "--measurement", "m", "--target", "flat", "--transition", "250"], as: FitCommand.self)
         XCTAssertEqual(t.fitConfig(preset: .room).transition?.frequency, 250)
+        // T77: --tilt adds the tilt kind to any preset, --no-tilt removes it, neither leaves the preset alone.
+        let tilt = try parse(["fit", "--measurement", "m", "--target", "flat", "--tilt"], as: FitCommand.self)
+        XCTAssertEqual(tilt.fitConfig(preset: .headphone).allowedKinds, [.peaking, .lowShelf, .highShelf, .tilt])
+        let noTilt = try parse(["fit", "--measurement", "m", "--target", "flat", "--no-tilt"], as: FitCommand.self)
+        XCTAssertFalse(noTilt.fitConfig(preset: .room).allowedKinds.contains(.tilt))
+        XCTAssertEqual(t.fitConfig(preset: .room).allowedKinds, FitConfig.room.allowedKinds)
         for bad in [["--max-filters", "0"], ["--export", "pdf:x"], ["--export", "eqapo:"], ["--fmin", "100", "--fmax", "50"],
                     ["--smoothing", "abc"], ["--transition", "-3"], ["--kind", "car"], ["--max-cut", "-1"]] {
             assertRejected(["fit", "--measurement", "m", "--target", "flat"] + bad)

@@ -138,6 +138,8 @@ public final class MeasurementWizardModel {
     public var maxFilters: Int = 10
     public var maxBoostDB: Double = 3
     public var limitToUsableRange = true
+    /// T77: let the fit use one broad tilt filter.
+    public var allowTilt = false
     /// The fit (the left channel's in left/right mode).
     public private(set) var fit: FitResult?
     public private(set) var fitTarget: TargetCurve?
@@ -935,7 +937,7 @@ public final class MeasurementWizardModel {
         guard let o = outcome else { return nil }
         return WizardAnalysis.fitConfig(preset: preset, maxFilters: maxFilters, maxBoostDB: maxBoostDB,
                                         sampleRate: o.sampleRate, usableRange: usableRangeForFit,
-                                        clampToUsable: limitToUsableRange)
+                                        clampToUsable: limitToUsableRange, allowTilt: allowTilt)
     }
 
     public func runFit() async {

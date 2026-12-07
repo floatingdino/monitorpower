@@ -431,9 +431,11 @@ public enum WizardAnalysis {
 
     /// The fit configuration for the user's options. With `clampToUsable` the band is limited to the
     /// measurement's trustworthy range (docs/conformance.md D3).
+    /// `allowTilt` (T77) lets the fitter use one broad tilt filter besides the preset's kinds.
     public static func fitConfig(preset: FitPreset, maxFilters: Int, maxBoostDB: Double, sampleRate: Double,
-                                 usableRange: ClosedRange<Double>?, clampToUsable: Bool) -> FitConfig {
+                                 usableRange: ClosedRange<Double>?, clampToUsable: Bool, allowTilt: Bool = false) -> FitConfig {
         var c = preset.base
+        if allowTilt, !c.allowedKinds.contains(.tilt) { c.allowedKinds.append(.tilt) }
         c.maxFilters = maxFilters
         c.maxBoostDB = maxBoostDB
         if let t = c.maxTotalBoostDB { c.maxTotalBoostDB = min(t, max(maxBoostDB * 2, 0)) }

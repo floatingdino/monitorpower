@@ -277,6 +277,7 @@ mpcal fit [<options>] --measurement-left <file> --measurement-right <file> [--li
 | `--max-cut <dB>` | preset | Maximum cut per filter (positive number). |
 | `--fmin <Hz>`, `--fmax <Hz>` | preset | Correction band. |
 | `--min-q`, `--max-q` | preset | Q range. |
+| `--tilt`, `--no-tilt` | preset (off) | Let the fit use one broad tilt filter (T77: pivot frequency, total gain low to high, Q 0.3–0.6). |
 | `--smoothing N\|variable\|none` | preset | Measurement smoothing before fitting (`N` = 1/N octave). |
 | `--transition <Hz>\|none` | preset (300 for room) | Transition (Schroeder) frequency for the room preset; `none` disables the above-transition limits. |
 | `--sample-rate <Hz>` | 48000 | Sample rate the filters are designed for. |

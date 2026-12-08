@@ -50,6 +50,9 @@ public struct Biquad: Equatable, Sendable {
     /// - Low/high shelf: gain `gainDB`, transition steepness set by `q` (Q form of the cookbook,
     ///   not the slope form); `q = 1/√2` is the classic maximally steep shelf without overshoot.
     /// - Low/high pass: 12 dB/oct, `q` sets resonance (`1/√2` = Butterworth); `gainDB` ignored.
+    /// - Tilt (T77): the high shelf of `gainDB` scaled by 10^(−gainDB/40), i.e. −gainDB/2 at DC, 0 dB at the pivot
+    ///   `frequency`, +gainDB/2 towards Nyquist, transition breadth set by `q` like a shelf. One section, so it is
+    ///   also exactly the low shelf of −gainDB scaled by 10^(+gainDB/40) (`PEQFilter.tiltAsShelf`).
     ///
     /// A disabled filter yields `.identity`. `frequency` is clamped to (0, 0.4999·fs) and `q` to ≥ 1e-6.
     public init(filter: PEQFilter, sampleRate: Double) {
@@ -74,11 +77,13 @@ public struct Biquad: Equatable, Sendable {
             a0 = (A + 1) + (A - 1) * cw + s
             a1 = -2 * ((A - 1) + (A + 1) * cw)
             a2 = (A + 1) + (A - 1) * cw - s
-        case .highShelf:
+        case .highShelf, .tilt:
             let s = 2 * A.squareRoot() * alpha
-            b0 = A * ((A + 1) + (A - 1) * cw + s)
-            b1 = -2 * A * ((A - 1) + (A + 1) * cw)
-            b2 = A * ((A + 1) + (A - 1) * cw - s)
+            // Tilt: the high shelf without its leading A (a broadband −gainDB/2), centring the slope on 0 dB.
+            let k = filter.kind == .tilt ? 1 : A
+            b0 = k * ((A + 1) + (A - 1) * cw + s)
+            b1 = -2 * k * ((A - 1) + (A + 1) * cw)
+            b2 = k * ((A + 1) + (A - 1) * cw - s)
             a0 = (A + 1) - (A - 1) * cw + s
             a1 = 2 * ((A - 1) - (A + 1) * cw)
             a2 = (A + 1) - (A - 1) * cw - s

@@ -146,5 +146,25 @@ func splitLines(_ text: String) -> [String] {
 }
 
 extension PEQFilter.Kind {
-    var hasGain: Bool { self == .peaking || self == .lowShelf || self == .highShelf }
+    var hasGain: Bool { self == .peaking || self == .lowShelf || self == .highShelf || self == .tilt }
+}
+
+public extension EQSettings {
+    /// T77: this EQ with every tilt replaced by its equivalent shelf and the tilts' broadband offsets added to the
+    /// preamp (`PEQFilter.tiltAsShelf`): what the filter-text exports write, since Equalizer APO, REW and CamillaDSP
+    /// have no tilt type. Same response; `self` when there is no tilt.
+    var tiltsAsShelves: EQSettings {
+        guard filters.contains(where: { $0.kind == .tilt }) else { return self }
+        var out = EQSettings(preampDB: preampDB, filters: [])
+        for f in filters {
+            if let d = f.tiltAsShelf { out.filters.append(d.shelf); out.preampDB += d.gainOffsetDB }
+            else { out.filters.append(f) }
+        }
+        return out
+    }
+}
+
+public extension StereoEQ {
+    /// T77: both channels with tilts as shelves (`EQSettings.tiltsAsShelves`).
+    var tiltsAsShelves: StereoEQ { StereoEQ(left: left.tiltsAsShelves, right: right.tiltsAsShelves) }
 }

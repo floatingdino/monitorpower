@@ -117,7 +117,8 @@ extension PEQFitter {
             guard let t = alignedTarget.magnitude(at: f), let p = predicted.magnitude(at: f), t.isFinite, p.isFinite else { return 0 }
             return t - p
         }
-        let boosts = filters.filter { $0.enabled && $0.gainDB > 0 }
+        // A tilt (T77) is not a boost centred on its frequency: its pinned-ness is not judged here.
+        let boosts = filters.filter { $0.enabled && $0.gainDB > 0 && $0.kind != .tilt }
         let active = filters.filter(\.enabled)
         let cascade = active.isEmpty ? [Double](repeating: 0, count: n)
                                      : FilterCascade.response(filters: active, frequencies: g, sampleRate: fs).magnitudeDB

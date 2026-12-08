@@ -35,7 +35,8 @@ import MPCore
 ///   REW text has neither (a `Delay:`/`Copy:` line there is read the same way).
 ///
 /// Export writes `LSC`/`HSC` with Q and `LPQ`/`HPQ` with Q so every filter is unambiguous, and
-/// `OFF` for disabled filters. Precision: Fc and gain 2 decimals, Q 3 decimals (trailing zeros
+/// `OFF` for disabled filters. A tilt (T77) is written as its equivalent shelf with the broadband part in
+/// `Preamp:` (`EQSettings.tiltsAsShelves`); it imports back as that shelf, with the same response. Precision: Fc and gain 2 decimals, Q 3 decimals (trailing zeros
 /// trimmed). Per-channel profiles are written as `Channel: L` / `Channel: R` sections followed
 /// by `Channel: all`. A profile's channel alignment (T43) is written as: level trims folded into the per-channel
 /// `Preamp:` lines, then `Channel: L` / `Channel: R` sections with `Delay: x ms`, then `Channel: all` and one
@@ -50,6 +51,7 @@ public enum EqualizerAPOCodec {
     /// Text for a stereo EQ. `header` lines are written as `#` comments (omit for strict
     /// AutoEq-style output).
     public static func export(_ eq: StereoEQ, header: String? = nil) -> String {
+        let eq = eq.tiltsAsShelves   // T77: no tilt type in Equalizer APO
         var out: [String] = []
         if let header { out += header.components(separatedBy: "\n").map { "# \($0)" } }
         if eq.isLinked {
@@ -112,6 +114,9 @@ public enum EqualizerAPOCodec {
         case .peaking: return "\(state) PK Fc \(fc) Hz Gain \(g) dB Q \(q)"
         case .lowShelf: return "\(state) LSC Fc \(fc) Hz Gain \(g) dB Q \(q)"
         case .highShelf: return "\(state) HSC Fc \(fc) Hz Gain \(g) dB Q \(q)"
+        case .tilt:   // only reached by a direct call: `export` decomposes tilts first
+            let d = f.tiltAsShelf!
+            return filterBody(d.shelf)
         case .lowPass: return "\(state) LPQ Fc \(fc) Hz Q \(q)"
         case .highPass: return "\(state) HPQ Fc \(fc) Hz Q \(q)"
         }
@@ -159,6 +164,7 @@ public enum REWFilterCodec {
     ///     fixed-size equaliser.
     public static func export(_ eq: EQSettings, title: String = "MonitorPower", notes: String = "",
                               date: Date? = nil, includePreamp: Bool = true, slotCount: Int? = nil) -> String {
+        let eq = eq.tiltsAsShelves   // T77: no tilt type in REW's Generic equaliser
         var out = ["Filter Settings file", "", "MonitorPower export"]
         if let date {
             let f = DateFormatter()
@@ -250,6 +256,7 @@ public enum REWFilterCodec {
         case .peaking: type = "PK"
         case .lowShelf: type = "LSC"
         case .highShelf: type = "HSC"
+        case .tilt: return line(n, f.tiltAsShelf!.shelf)   // only by a direct call: `export` decomposes tilts first
         case .lowPass: type = "LPQ"
         case .highPass: type = "HPQ"
         }
@@ -507,6 +514,8 @@ struct EQTextParser {
             } else {
                 finalQ = q ?? 1 / 2.0.squareRoot()
             }
+        case .tilt:   // never parsed: Equalizer APO and REW text have no tilt type
+            finalQ = q ?? 1 / 2.0.squareRoot()
         case .lowShelf, .highShelf:
             let isCornerType = !type.hasSuffix("C")
             let low = kind == .lowShelf

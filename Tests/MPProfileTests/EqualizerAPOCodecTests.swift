@@ -222,8 +222,10 @@ final class EqualizerAPOCodecTests: XCTestCase {
             }
             let eq = EQSettings(preampDB: Double.random(in: -12...0, using: &rng), filters: filters)
             let back = try EqualizerAPOCodec.parse(EqualizerAPOCodec.export(eq)).eq.left
-            assertFiltersEqual(back.filters, eq.filters)
-            XCTAssertEqual(back.preampDB, eq.preampDB, accuracy: 0.005)
+            // T77: tilts are written (and so read back) as their equivalent shelf + preamp.
+            let written = eq.tiltsAsShelves
+            assertFiltersEqual(back.filters, written.filters)
+            XCTAssertEqual(back.preampDB, written.preampDB, accuracy: 0.005)
         }
     }
 }

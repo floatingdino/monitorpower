@@ -10,6 +10,7 @@ import MPCore
 ///   centre "middle of the slope" frequency — identical to `PEQFilter`; the alternative `slope` in
 ///   dB/oct is S·12 and is converted to Q on import);
 /// - passes → `Lowpass`/`Highpass` with `q`;
+/// - tilt (T77) → its equivalent shelf, the broadband part folded into the preamp `Gain` (`EQSettings.tiltsAsShelves`);
 /// - preamp → a `Gain` filter (`scale: dB`) placed first in the pipeline step;
 /// - channel alignment (T43) → the level folded into that `Gain`, polarity as its `inverted: true`, delay as a `Delay`
 ///   filter (`unit: ms`, `subsample: false`) after it. Channels with different alignment get their own steps.
@@ -49,6 +50,7 @@ public enum CamillaDSPCodec {
     ///   - alignment: per-channel delay and polarity (T43; levels must already be in the preamps).
     public static func export(_ eq: StereoEQ, title: String? = nil, description: String? = nil,
                               devices: Devices? = nil, alignment: ChannelAlignment = .none) -> String {
+        let eq = eq.tiltsAsShelves   // T77: CamillaDSP has no tilt biquad
         var y: [String] = []
         if let title { y.append("title: \(quote(title))") }
         if let description { y.append("description: \(quote(description))") }
@@ -308,6 +310,7 @@ public enum CamillaDSPCodec {
         case .peaking: return "Peaking"
         case .lowShelf: return "Lowshelf"
         case .highShelf: return "Highshelf"
+        case .tilt: return "Highshelf"   // unreachable from `export`, which decomposes tilts first
         case .lowPass: return "Lowpass"
         case .highPass: return "Highpass"
         }

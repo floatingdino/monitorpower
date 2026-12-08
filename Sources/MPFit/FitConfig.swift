@@ -192,7 +192,9 @@ public struct FitConfig: Codable, Equatable, Sendable {
     public var shelfMinQ: Double
     /// Maximum Q for shelving filters.
     public var shelfMaxQ: Double
-    /// Filter kinds the fitter may use. Supported: `.peaking`, `.lowShelf`, `.highShelf`.
+    /// Filter kinds the fitter may use. Supported: `.peaking`, `.lowShelf`, `.highShelf`, `.tilt` (T77: at most one
+    /// broad tilt, Q 0.3–0.6, half its gain held to the per-filter boost and cut limits on either side of the pivot;
+    /// off in every preset — add it to turn it on).
     public var allowedKinds: [PEQFilter.Kind]
     /// Smoothing applied to the measurement before fitting.
     public var smoothing: FitSmoothing

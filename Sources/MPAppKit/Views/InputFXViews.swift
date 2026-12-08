@@ -156,14 +156,16 @@ struct InputLevelsOverview: View {
     }
 
     private var levels: some View {
-        let n = model.channelLevels.count
+        // Snapshot: rows carry their own reading. Indexing `model.channelLevels[c]` inside the ForEach traps when
+        // the meter stops (array emptied) and SwiftUI re-evaluates a stale row before its parent.
+        let readings = Array(model.channelLevels.enumerated())
+        let n = readings.count
         let cols = n > 4 ? 2 : 1
         return VStack(alignment: .leading, spacing: 4) {
             Text("Input levels" + (model.channelCount > n ? " (first \(n) of \(model.channelCount))" : "") + " — live, nothing is played")
                 .font(.caption.weight(.semibold))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: cols), alignment: .leading, spacing: 3) {
-                ForEach(0..<n, id: \.self) { c in
-                    let r = model.channelLevels[c]
+                ForEach(readings, id: \.offset) { c, r in
                     HStack(spacing: 6) {
                         Text("In \(c + 1)").font(.caption2.monospacedDigit()).frame(width: 34, alignment: .leading)
                         DBMeterBar(peakDBFS: r.peakDB > -119 ? r.peakDB : nil, rmsDBFS: r.rmsDB > -119 ? r.rmsDB : nil, height: 6)

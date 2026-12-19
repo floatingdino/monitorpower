@@ -4,19 +4,17 @@ import MPCurves
 import MPProfile
 import Observation
 
-/// State of the "More" window: profiles (list, rename, duplicate, delete, manual PEQ editing with
-/// live audition), assignments, import/export, targets, mic calibrations, settings and diagnostics.
+/// State of the "More" window: profiles (list, rename, duplicate, delete, manual PEQ editing, "Use now"),
+/// assignments, import/export, targets, mic calibrations, settings and diagnostics.
 @MainActor
 @Observable
 public final class ProfileManagerModel {
     @ObservationIgnored public let app: AppModel
-    @ObservationIgnored private var auditionTask: Task<Void, Never>?
 
     public var selectedProfileID: UUID? { didSet { if selectedProfileID != oldValue { loadDraft() } } }
     /// Editable copy of the selected profile.
     public private(set) var draft: Profile?
     public private(set) var isDirty = false
-    public private(set) var auditioning = false
     public var error: UserFacingError?
     /// A confirmation; clears itself after a few seconds (`NoticeTimer`).
     public private(set) var notice: String? {
@@ -34,7 +32,6 @@ public final class ProfileManagerModel {
     // MARK: Profiles
 
     private func loadDraft() {
-        endAudition()
         draft = app.profile(id: selectedProfileID)
         isDirty = false
     }
@@ -84,7 +81,6 @@ public final class ProfileManagerModel {
         guard d != draft else { return }
         draft = d
         isDirty = true
-        scheduleAudition()
     }
 
     public func setFilter(_ index: Int, _ filter: PEQFilter) {
@@ -124,7 +120,6 @@ public final class ProfileManagerModel {
         perform("Couldn't save") {
             draft = try app.save(d)
             isDirty = false
-            endAudition()
         }
     }
 
@@ -161,7 +156,6 @@ public final class ProfileManagerModel {
     func applyTrims(_ trims: ToneTrims) {
         guard let id = selectedProfileID, draft != nil, let saved = app.setTrims(trims, forProfile: id) else { return }
         draft?.trims = saved.trims
-        scheduleAudition()
     }
 
     // MARK: Channel alignment (T43)
@@ -171,7 +165,6 @@ public final class ProfileManagerModel {
     func applyAlignment(_ alignment: ChannelAlignment) {
         guard let id = selectedProfileID, draft != nil, let saved = app.setAlignment(alignment, forProfile: id) else { return }
         draft?.alignment = saved.alignment
-        scheduleAudition()
     }
 
     // MARK: Target (T28)
@@ -220,45 +213,30 @@ public final class ProfileManagerModel {
         }
     }
 
-    // MARK: Audition
+    // MARK: Use now
 
-    public var canAudition: Bool { app.engineStatus.isRunning }
-
-    public func setAudition(_ on: Bool) {
-        if on {
-            guard canAudition else {
-                error = UserFacingError(title: "Correction is not running", message: "Live audition plays your edits through the running correction. Switch it on in the menu (it restarts by itself) and try again.")
-                return
-            }
-            auditioning = true
-            pushAudition()
-        } else {
-            endAudition()
-        }
+    /// The selected profile is the one the current output plays, with no unsaved edits on top.
+    public var isInUse: Bool {
+        guard let id = selectedProfileID else { return false }
+        return !isDirty && app.activeProfile?.profile?.id == id
     }
 
-    private func scheduleAudition() {
-        guard auditioning else { return }
-        auditionTask?.cancel()
-        auditionTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            guard !Task.isCancelled else { return }
-            self?.pushAudition()
-        }
-    }
+    /// "Use now" needs an output to assign to.
+    public var canUseNow: Bool { draft != nil && app.currentOutput != nil }
 
-    private func pushAudition() {
-        guard auditioning, let d = draft else { return }
-        do { try app.environment.engine.audition(ToneTrimming.effective(d).stereoEQ, alignment: d.alignment, profileID: d.id) } catch {
-            self.error = ErrorMapper.map(error, context: "Audition")
+    /// Saves any unsaved edits, then makes the selected profile the current output's profile (the menu's
+    /// profile picker path). A running engine switches at once.
+    public func useNow() {
+        guard let id = selectedProfileID, draft != nil else { return }
+        if isDirty {
+            saveDraft()
+            guard !isDirty else { return }   // the save failed; its error is shown
         }
-    }
-
-    private func endAudition() {
-        auditionTask?.cancel()
-        if auditioning {
-            auditioning = false
-            app.environment.engine.endAudition()
+        do {
+            let p = try app.selectProfileForCurrentOutput(id: id)
+            notice = "\(p.name) is now used for \(app.currentOutput?.displayName ?? "this output")."
+        } catch {
+            self.error = UserFacingError(title: "Couldn't use this profile", message: error.message)
         }
     }
 

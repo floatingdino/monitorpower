@@ -88,20 +88,11 @@ final class ProfileManagerTests: XCTestCase {
         XCTAssertTrue(app.assignments.assignments.isEmpty)
     }
 
-    func testManualPEQEditingAndAudition() async throws {
+    func testManualPEQEditing() async throws {
         let h = try Harness(); defer { h.cleanup() }
         let app = await h.makeApp()
         let p = try app.save(richProfile())
         let m = app.makeProfileManager()
-        m.setAudition(true)
-        XCTAssertFalse(m.auditioning, "needs the engine running")
-        XCTAssertNotNil(m.error)
-
-        await app.acknowledgeIntroAndStart()
-        await waitUntil { app.engineStatus.isRunning }
-        m.setAudition(true)
-        XCTAssertTrue(m.auditioning)
-        XCTAssertEqual(h.engine.auditions.count, 1)
 
         m.addFilter()
         m.setFilter(4, PEQFilter(kind: .peaking, frequency: 1e9, gainDB: 99, q: 0))
@@ -109,19 +100,38 @@ final class ProfileManagerTests: XCTestCase {
         m.removeFilter(4)
         m.setPreamp(-6)
         XCTAssertTrue(m.isDirty)
-        await waitUntil { h.engine.auditions.count >= 2 }
-        XCTAssertEqual(h.engine.auditions.last??.left.preampDB, -6)
         XCTAssertNotNil(m.draftPlot)
 
         m.saveDraft()
         XCTAssertFalse(m.isDirty)
-        XCTAssertFalse(m.auditioning)
-        XCTAssertGreaterThanOrEqual(h.engine.endAuditionCount, 1)
         XCTAssertEqual(try app.store.load(id: p.id).preampDB, -6)
 
         m.setPreamp(-1)
         m.revertDraft()
         XCTAssertEqual(m.draft?.preampDB, -6)
+    }
+
+    func testUseNowSavesEditsThenAssignsToCurrentOutput() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        let app = await h.makeApp()
+        let other = try app.save(Profile(name: "Other", kind: .speakers, source: .manual), assignTo: Devices.speakers.outputIdentity)
+        let p = try app.save(richProfile())
+        let m = app.makeProfileManager()
+        XCTAssertEqual(m.selectedProfileID, other.id)
+        XCTAssertTrue(m.isInUse)
+        m.selectedProfileID = p.id
+        XCTAssertFalse(m.isInUse)
+        XCTAssertTrue(m.canUseNow)
+
+        m.setPreamp(-6)
+        XCTAssertTrue(m.isDirty)
+        m.useNow()
+        XCTAssertNil(m.error)
+        XCTAssertFalse(m.isDirty, "unsaved edits are saved first")
+        XCTAssertEqual(try app.store.load(id: p.id).preampDB, -6)
+        XCTAssertEqual(app.activeProfile?.profile?.id, p.id, "assigned to the current output, as the menu's picker does")
+        XCTAssertTrue(m.isInUse)
+        XCTAssertNotNil(m.notice)
     }
 
     func testAssignmentEditing() async throws {

@@ -121,9 +121,16 @@ public final class DuplexIOSession {
         aggregate?.destroy()
     }
 
-    /// Reported HAL latency of the input side (device + stream) and output side, in frames.
+    /// Reported HAL latency of the input side (device + stream) and output side, in frames, to add to the IOProc's
+    /// output − input sample time for the full path.
+    ///
+    /// Read from the device the IOProc runs on. A private aggregate folds its sub-devices' latencies into its own
+    /// safety offsets (which the IOProc timestamps already include) and reports its own device latency; adding the
+    /// sub-devices' figures on top double-counted them (measured: Scarlett 2i4 → Mic Feed at 64 frames is 304 frames
+    /// end to end, the same as Scarlett → its own outputs, but read 378).
     public var deviceLatencies: (input: Int, output: Int) {
-        let i = input.latency(input: true), o = output.latency(input: false)
+        let io = aggregate == nil ? nil : try? AudioDevice.device(id: deviceID)
+        let i = (io ?? input).latency(input: true), o = (io ?? output).latency(input: false)
         return (i.device + i.stream, o.device + o.stream)
     }
 }

@@ -342,9 +342,13 @@ any buffer); eight mono strips 0.6 µs (was 0.6 / 1.0 / 1.1 µs before clearing 
 | buffer | 32 | 64 | 128 | 256 |
 |---|---|---|---|---|
 | Scarlett → own outputs | 5.00 ms | **6.33 ms** | 9.00 ms | 14.33 ms |
-| Scarlett → MonitorPower Mic (aggregate) | 6.54 ms | 7.88 ms | 10.54 ms | 15.88 ms |
+| Scarlett → MonitorPower Mic (aggregate) | 5.00 ms | 6.33 ms | 9.00 ms | 14.33 ms |
 
-The buffer, not the DSP, sets listen-back latency, so the default is 64 frames (was 128).
+The buffer, not the DSP, sets listen-back latency, so the default is 64 frames (was 128). Through a private aggregate
+the input device's latency is already inside the aggregate's safety offset (so inside `ioDelta`):
+`DuplexIOSession.deviceLatencies` reads the aggregate's own latency, not the sub-devices' (the readout used to add the
+Scarlett's 74 frames twice, 1.5 ms too high). The aggregate's clock main and drift-compensation quality made no
+difference to the path (tried output/input as main, quality min/low/default).
 
 **T55 additions.** Each strip also has an **input meter** (`InputStripProcessor.inputMeters`, raw input before trim and
 plug-ins; `InputFXSession.inputMeters(stripID:)`) next to the post-chain meter, so the app can show "signal arrives" vs

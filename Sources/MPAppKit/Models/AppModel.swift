@@ -46,6 +46,9 @@ public final class AppModel {
     public let micCals: MicCalLibrary
     public let settings: SettingsStore
     public let catalog: AutoEqCatalog
+    /// The listener's "My hearing" layer (HL2): settings, switch, preview. Owns the resolver's render transform
+    /// (tone trims, then the hearing layer).
+    public let hearing: HearingModel
 
     public private(set) var engineStatus: EngineStatus = .stopped
     /// The engine is wanted running (set by a successful start, cleared by a failed start or a stop). Not persisted
@@ -97,10 +100,13 @@ public final class AppModel {
         let trash = environment.trash
         store = ProfileStore(directory: paths.support, now: environment.now, trash: { try trash.trash($0) })
         resolver = ProfileResolver(store: store)
-        ToneTrimming.install(on: resolver)   // T35: engines play fitted EQ + tone trims
         targets = TargetLibrary(directory: paths.targets)
         micCals = MicCalLibrary(directory: paths.micCalibrations)
-        settings = SettingsStore(url: paths.settingsFile)
+        let settingsStore = SettingsStore(url: paths.settingsFile)
+        settings = settingsStore
+        // T35 + HL2: engines play fitted EQ + tone trims + the hearing layer (installed now, re-installed on every
+        // hearing change).
+        hearing = HearingModel(settings: settingsStore, resolver: resolver)
         catalog = AutoEqCatalog(configuration: AutoEqConfiguration(cacheDirectory: paths.autoEqCache),
                                 transport: environment.autoEqTransport, now: environment.now)
         levelMatchedBypass = settings.settings.levelMatchedBypass

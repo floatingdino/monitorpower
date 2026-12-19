@@ -334,8 +334,8 @@ is stricter still (physical outputs only after an explicit confirmation, docs/ap
 
 **Benchmark** (`Tests/MPHostTests/InputFXBenchmarkTests.swift`, opt-in; numbers from an M4 Max,
 release build, 48 kHz). Renderer DSP (`MP_BENCH=1`): one mono strip with headphones + processed-mic sends costs
-0.6 µs per 64-frame cycle without plug-ins, 1.0 µs with AUNBandEQ + AUPeakLimiter (≤ 0.11 % of the cycle budget at
-any buffer); eight mono strips 1.1 µs. The renderer adds 0 frames; a chain adds its reported AU latency (AUPeakLimiter
+0.3 µs per 64-frame cycle without plug-ins, 0.75 µs with AUNBandEQ + AUPeakLimiter (≤ 0.07 % of the cycle budget at
+any buffer); eight mono strips 0.6 µs (was 0.6 / 1.0 / 1.1 µs before clearing only used frames and vDSP meters). The renderer adds 0 frames; a chain adds its reported AU latency (AUPeakLimiter
 96 frames = 2 ms). Live HAL path (`MP_BENCH_LIVE=<device>`, silent) on a Scarlett 2i4, mic → own headphone out:
 `ioDelta` = 2 × buffer + 88 frames, plus 74 + 14 frames device latency:
 

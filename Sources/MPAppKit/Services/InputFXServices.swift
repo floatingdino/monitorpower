@@ -259,10 +259,7 @@ enum InputFXPreviewScenario {
         m.setSends(ids[0], to: .otherApps, false)
         m.setSends(ids[2], to: .otherApps, false)
         m.setSends(ids[1], to: .otherApps, true)
-        m.setGain(ids[1], 6)
-        m.setPan(ids[2], -0.3)
         m.setMuted(ids[2], true)
-        m.setGain(ids[0], -4)
         m.start()
         await m.settled()
     }

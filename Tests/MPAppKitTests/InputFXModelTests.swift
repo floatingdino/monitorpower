@@ -39,8 +39,6 @@ final class InputFXModelTests: XCTestCase {
         XCTAssertEqual(m.groupingProblems, [])
         let vocal = m.strips[2].id
         m.rename(vocal, "Vocal")
-        m.setGain(vocal, 9)
-        m.setPan(vocal, -0.4)
         m.addRoute(.monitor, to: vocal)
         XCTAssertEqual(m.strips[2].routes.first?.destination, .monitor(deviceUID: "iface8", channels: [0, 1]))
         // Its own file, next to (not inside) the profile store.
@@ -50,7 +48,15 @@ final class InputFXModelTests: XCTestCase {
         let reloaded = InputFXModel(app: app)
         XCTAssertEqual(reloaded.document, m.document)
         XCTAssertEqual(reloaded.strips[2].name, "Vocal")
-        XCTAssertEqual(reloaded.strips[2].gainDB, 9)
+        // A level/pan saved before those controls went is reset to 0 dB, centre on load (and saved).
+        var doc = m.document
+        doc.devices[0].strips[2].gainDB = 9
+        doc.devices[0].strips[2].pan = -0.4
+        try InputStripStore(url: h.paths.inputStripsFile).save(doc)
+        let reset = InputFXModel(app: app)
+        XCTAssertEqual(reset.strips[2].gainDB, 0)
+        XCTAssertEqual(reset.strips[2].pan, 0)
+        XCTAssertEqual(try InputStripStore(url: h.paths.inputStripsFile).load(), reset.document)
         // Regroup to pairs keeps nothing that no longer fits but copies the routes.
         m.applyPreset(.stereoPairs)
         XCTAssertEqual(m.strips.count, 4)
@@ -93,10 +99,10 @@ final class InputFXModelTests: XCTestCase {
                       "confirmation shared with the sidetone")
 
         // Live edit → handed over.
-        m.setGain(keys, -12)
+        m.setMuted(keys, true)
         m.setFXBypassed(keys, true)
         await m.settled()
-        XCTAssertEqual(host.applied.last?.strips[0].gainDB, -12)
+        XCTAssertEqual(host.applied.last?.strips[0].muted, true)
         XCTAssertEqual(host.applied.last?.strips[0].fxBypassed, true)
 
         // Built-in speakers: refused, the route is not handed over, others keep running.

@@ -237,9 +237,11 @@ That is your decision ([first-run checklist, step 9](docs/first-run-checklist.md
 
 ## Licence
 
-The project's own licence is **undecided**. No licence file has been added, and choosing one is the owner's call.
-Until then all rights are reserved by default.
+MonitorPower's own code is released under the **MIT licence** (see [LICENSE](LICENSE)). MIT was chosen because every
+dependency is already MIT, Apache-2.0 or similarly permissive, GPL code was deliberately kept out, and it places no
+conditions on reuse beyond keeping the notice.
 
-Third-party components and data, with their licences and caveats, are listed in [LICENSES.md](LICENSES.md). The most
-important caveat: two Harman headphone target CSVs taken from AutoEq are bundled in the app. That is fine for personal
-use but should be revisited before any distribution.
+The MIT licence covers MonitorPower's own code only. Third-party components and data, with their licences and
+caveats, are listed in [LICENSES.md](LICENSES.md). The most important caveat: two Harman headphone target CSVs taken
+from AutoEq are bundled in the app and are **not** covered by the MIT licence. That is fine for personal use but must
+be resolved before any binary release.

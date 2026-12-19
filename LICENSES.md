@@ -2,8 +2,8 @@
 
 This file covers third-party code and data **only**.
 
-**MonitorPower's own licence is undecided.** The repository has no licence file, and choosing one is the owner's
-decision. Until a licence is added, the default is all rights reserved.
+**MonitorPower's own code is MIT-licensed** (see [LICENSE](LICENSE), chosen 2026-12-19). That licence does not
+extend to the third-party code and data below, which keep their own terms.
 
 Each entry below was checked against files in this repository on 2026-11-30. Anything that could not be confirmed
 from the repository is marked **unverified**.

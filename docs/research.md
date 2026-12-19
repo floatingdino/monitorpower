@@ -1,4 +1,4 @@
-# MonitorPower research (T06)
+# Roomtone research (T06)
 
 Prior art, licences, formats and platform APIs, written to support decisions. **All sources were checked on 2026-11-29**
 unless a row gives another date. **UNVERIFIED** marks a claim not confirmed from a primary source (it comes from memory, a
@@ -8,7 +8,7 @@ secondary site or a forum). Repo licence, activity and release data come from th
 
 ## 1. Existing solutions preflight
 
-| Tool | Measure | Auto-fit PEQ | System-wide apply (macOS) | Per-device | Licence / cost | Maintained? | Gap vs MonitorPower |
+| Tool | Measure | Auto-fit PEQ | System-wide apply (macOS) | Per-device | Licence / cost | Maintained? | Gap vs Roomtone |
 |---|---|---|---|---|---|---|---|
 | **REW** ([site](https://www.roomeqwizard.com/)) | Yes (sweeps, RTA, mic cal) | Yes ("Match response to target") | No | n/a | Freeware with donation, plus a paid Pro upgrade (EULA not read: **UNVERIFIED** which features are Pro-only) | V5.31.3 (2024-07-25) stable; site lists macOS 10.15–14 | Measurement and fitting only, closed source, Java UI. You still need a separate system-wide EQ to apply the result |
 | **AutoEq** ([repo](https://github.com/jaakkopasanen/AutoEq)) | No (imports 3rd-party headphone data) | Yes (headphones) | No | n/a | Code is MIT. Data has no stated licence (see §2) | Last commit 2025-07-20 | Headphones only. A data and fitting source, not a runtime |
@@ -19,7 +19,7 @@ secondary site or a forum). Repo licence, activity and release data come from th
 | **Sonarworks SoundID Reference** | Yes (with their mic) | Yes (proprietary) | Yes ("Systemwide" app plus plugins) | Yes | About $249 for speakers + headphones (retailer listings, **UNVERIFIED** at vendor) | Active | Paid and closed. Studio-oriented |
 | **Equalizer APO / FxSound** ([EAPO](https://sourceforge.net/projects/equalizerapo/)) | No | No | **Windows only** (EAPO GPL-2; FxSound AGPL-3, JUCE) | EAPO `Device:` | Free | EAPO is stable | Not macOS. Matters only as the de facto **text format** (§3) |
 | **BlackHole / Loopback setups** ([BlackHole](https://github.com/ExistentialAudio/BlackHole)) | No | No | Routing only; you run an EQ host on BlackHole | Manual | BlackHole GPL-3.0 (commercial licence on request). Loopback paid | Active | Admin install, and the user must switch the default device. This is the plumbing the BACKLOG decided to avoid |
-| **Process-tap EQ apps** (new since 2024) | No | No (import only) | **Yes, muted global process tap → biquads → real device, no driver** | **Yes** | See below | Active | **No measurement or room fit.** Otherwise they cover the playback half of MonitorPower |
+| **Process-tap EQ apps** (new since 2024) | No | No (import only) | **Yes, muted global process tap → biquads → real device, no driver** | **Yes** | See below | Active | **No measurement or room fit.** Otherwise they cover the playback half of Roomtone |
 | ↳ [OnlyEQ](https://github.com/zollans/OnlyEQ) | | | SwiftPM, no Xcode project. About 10 ms latency at 256 frames | Per-device profiles; imports AutoEq/EAPO/REW/peqdb | **Unlicense (public domain)** | pushed 2026-11-10, 51★ | Closest prior art. Code can be reused without attribution |
 | ↳ [MacEQ](https://github.com/jatinindia/MacEQ) | | | Watchdog, BT renegotiation, sample-rate follow, exclusion of call apps | Per-device; convolution | MIT | pushed 2026-11-01 | Good reference for robustness |
 | ↳ [FineTune](https://github.com/ronitsingh10/FineTune) | | | Per-app taps, hog-mode banner | | GPL-3.0 (do not copy code) | 10k★ | Per-app volume and EQ |
@@ -98,7 +98,7 @@ GraphicEQ.txt is a single line, `GraphicEQ: 20 -0.2; 21 -0.2; 22 -0.2; …` (127
 - Recommended: download `results/INDEX.md` once and cache it (raw responses carry `cache-control: max-age=300`). Parse it into
   the searchable list (name, source, rig, path). On selection, fetch
   `https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/<path>/<Model> ParametricEQ.txt` (URL-encoded).
-  Better still, fetch the measurement CSV and fit it ourselves with MPFit against our own target.
+  Better still, fetch the measurement CSV and fit it ourselves with RTFit against our own target.
 - Pin a commit SHA in URLs for reproducibility, and set a descriptive User-Agent. GitHub publishes no ToS limit for
   raw.githubusercontent.com. The unauthenticated REST API allows 60 requests/hour, so **avoid the API for browsing** and use
   INDEX.md.
@@ -151,7 +151,7 @@ GraphicEQ: 20 0.0; 25 -1.75; 30 -3.2              # linear interpolation on log-
 ### CamillaDSP YAML (engine v4.1.3; [README](https://github.com/HEnquist/camilladsp))
 ```yaml
 title: "Living room"            # optional
-description: "MonitorPower export"
+description: "Roomtone export"
 devices:
   samplerate: 48000
   chunksize: 1024
@@ -352,7 +352,7 @@ selecting that same device receive the processed signal. A **virtual input devic
 - Stops on min std of recent loss (0.002) or a time limit.
 - Preamp = −max gain with 0.2 dB headroom.
 
-**Defaults worth encoding in MPFit (room):**
+**Defaults worth encoding in RTFit (room):**
 | Default | Value | Basis |
 |---|---|---|
 | Correction band (room) | 20 Hz to Schroeder (`f_s ≈ 2000·√(RT60/V)`, typically 150–300 Hz). Above that: only broad tilt or shelves, or nothing | REW "Match Range below ~200 Hz"; consensus (**UNVERIFIED** formula source not checked) |
@@ -376,7 +376,7 @@ selecting that same device receive the processed signal. A **virtual input devic
    (the only route, §4b) and a fallback virtual output for hog or DRM gaps.
    - It changes the "no kernel/HAL driver" decision to "optional HAL plug-in, opt-in, admin install".
    - S02/S03 (passthrough/sidetone to *other apps*) depend on it. Sidetone to headphones alone does not.
-4. **TCC:** run all tap code from the bundled `.app`. Have `mpcal` either embed an Info.plist (`-sectcreate`) or hand off to
+4. **TCC:** run all tap code from the bundled `.app`. Have `rtcal` either embed an Info.plist (`-sectcreate`) or hand off to
    the app, otherwise permission is attributed to Terminal. Treat silent buffers as "permission revoked".
 5. **T15 (headphone library):**
    - Fetch `results/INDEX.md`, cache it, and pull files on demand by pinned SHA. **Never bundle** measurements or results.

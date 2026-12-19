@@ -5,7 +5,7 @@ confirmed against a primary source.
 
 ## The core problem
 
-MonitorPower knows the digital level of the corrected output (dBFS, LUFS, true peak). The level at the ear also
+Roomtone knows the digital level of the corrected output (dBFS, LUFS, true peak). The level at the ear also
 depends on everything after the DAC: macOS volume (readable on some devices), an interface's analog monitor or
 headphone knob (invisible to software — on a Focusrite Scarlett the macOS volume is greyed out and the knob is in
 control), monitor controllers, amp gain, speaker sensitivity, listening distance, headphone sensitivity and impedance.
@@ -37,7 +37,7 @@ knob up, and the UI must say so.
 
 - H.870 dose = ∫ p_A² dt, A-weighted, L/R power-averaged, ~1 s segments, daily buckets over 7 days, captured after
   volume and all processing. If captured upstream of a volume control, the downstream system is accounted for on a
-  "best-effort" basis — MonitorPower's position.
+  "best-effort" basis — Roomtone's position.
 - H.870 on uncertainty: "an error of 3 dB constitutes a 100% dose error"; it recommends not signalling "safe" or
   "green".
 - H.870 warnings: at a predetermined level (e.g. 80 %) and at 100 %, followed by a cue for action (lower volume,

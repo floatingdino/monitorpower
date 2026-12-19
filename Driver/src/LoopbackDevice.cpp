@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: libASPL device/stream/handler subclasses.
+// Roomtone virtual audio device: libASPL device/stream/handler subclasses.
 
 #include "LoopbackDevice.hpp"
 
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace mpdev {
+namespace rtdev {
 
 namespace {
 
@@ -25,7 +25,7 @@ double HostTicksPerSecond()
 dispatch_queue_t ControlQueue()
 {
     static dispatch_queue_t queue =
-        dispatch_queue_create("com.monitorpower.driver.control", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_create("com.roomtone.driver.control", DISPATCH_QUEUE_SERIAL);
     return queue;
 }
 
@@ -358,4 +358,4 @@ void LoopbackHandler::OnWriteMixedOutput(const std::shared_ptr<aspl::Stream>& st
     ring.Write(snap.epoch, SharedClock::ToFrame(timestamp), static_cast<const float*>(bytes), frames);
 }
 
-} // namespace mpdev
+} // namespace rtdev

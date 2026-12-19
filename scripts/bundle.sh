@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds dist/MonitorPower.app from the SwiftPM executable `MonitorPowerApp`.
+# Builds dist/Roomtone.app from the SwiftPM executable `RoomtoneApp`.
 #
 #   scripts/bundle.sh [--release] [--sign <identity>] [--scratch-path <dir>] [--no-build] [--output <dir>]
 #
-# - --output <dir> writes <dir>/MonitorPower.app (and its entitlements file) instead of dist/.
+# - --output <dir> writes <dir>/Roomtone.app (and its entitlements file) instead of dist/.
 # - Default signing is ad-hoc (`codesign -s -`). Pass --sign "<identity>" to use a real identity
 #   (e.g. a Developer ID); nothing else ever picks one from the keychain.
 # - Hardened runtime is on, with only the audio-input entitlement (the app needs no others).
-# - MPCurves' SwiftPM resource bundle is copied to Contents/Resources (code signing forbids it at the
-#   .app root, where the generated accessor looks; MPCurvesResources finds it in Contents/Resources).
+# - RTCurves' SwiftPM resource bundle is copied to Contents/Resources (code signing forbids it at the
+#   .app root, where the generated accessor looks; RTCurvesResources finds it in Contents/Resources).
 # - App Intents (T36): SwiftPM has no App Intents metadata step, so the build asks the compiler for
 #   `.swiftconstvalues` and Xcode's `appintentsmetadataprocessor` writes Contents/Resources/Metadata.appintents
 #   (what makes the Shortcuts actions appear). Without Xcode the step warns and the app is built without it.
@@ -17,7 +17,7 @@
 #   Contents/Resources/uninstall-driver.sh (each only if present), for a terminal uninstall from the app bundle.
 # - Check the result with scripts/verify-bundle.sh [--launch].
 # - Version: CFBundleShortVersionString = latest git tag (or 0.1.0), CFBundleVersion = commit count,
-#   plus the short commit hash in MPGitCommit.
+#   plus the short commit hash in RTGitCommit.
 #
 # Installs nothing, needs no sudo, never launches the app.
 set -euo pipefail
@@ -40,8 +40,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-APP_NAME=MonitorPower
-BUNDLE_ID=com.monitorpower.app
+APP_NAME=Roomtone
+BUNDLE_ID=com.roomtone.app
 DIST="${DIST_OVERRIDE:-$ROOT/dist}"
 mkdir -p "$DIST"
 DIST="$(cd "$DIST" && pwd)"
@@ -57,10 +57,10 @@ if [[ -n "$INTENTS_TOOL" ]]; then
     INTENTS_FLAGS=(-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file -Xswiftc -Xfrontend -Xswiftc "$INTENTS_PROTOCOLS")
 fi
 if [[ $BUILD == 1 ]]; then
-    swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product MonitorPowerApp ${INTENTS_FLAGS[@]+"${INTENTS_FLAGS[@]}"}
+    swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product RoomtoneApp ${INTENTS_FLAGS[@]+"${INTENTS_FLAGS[@]}"}
 fi
 BIN_DIR="$(swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --show-bin-path)"
-EXE="$BIN_DIR/MonitorPowerApp"
+EXE="$BIN_DIR/RoomtoneApp"
 [[ -x "$EXE" ]] || { echo "missing executable $EXE (build first)" >&2; exit 1; }
 
 cd "$ROOT"
@@ -74,13 +74,13 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$EXE" "$APP/Contents/MacOS/$APP_NAME"
 
-# SwiftPM resource bundles (MPCurves' target CSVs + attribution).
+# SwiftPM resource bundles (RTCurves' target CSVs + attribution).
 shopt -s nullglob
 for b in "$BIN_DIR"/*.bundle; do
     cp -R "$b" "$APP/Contents/Resources/"
 done
 shopt -u nullglob
-[[ -d "$APP/Contents/Resources/MonitorPower_MPCurves.bundle" ]] || { echo "MPCurves resource bundle missing" >&2; exit 1; }
+[[ -d "$APP/Contents/Resources/Roomtone_RTCurves.bundle" ]] || { echo "RTCurves resource bundle missing" >&2; exit 1; }
 
 # App icon (T63; regenerate with scripts/make-icon.swift) and the driver uninstaller (T62).
 [[ -f "$ROOT/Resources/AppIcon.icns" ]] || { echo "missing Resources/AppIcon.icns (see scripts/make-icon.swift)" >&2; exit 1; }
@@ -95,8 +95,8 @@ if [[ -f "$ROOT/Driver/uninstall.sh" ]]; then
     chmod 755 "$APP/Contents/Resources/uninstall-driver.sh"
 fi
 
-# App Intents metadata (T36). Two passes, as Xcode does for a statically linked package: MPAppKit (where the
-# intents live) first, then the app module, which merges MPAppKit's actions via --static-metadata-file-list.
+# App Intents metadata (T36). Two passes, as Xcode does for a statically linked package: RTAppKit (where the
+# intents live) first, then the app module, which merges RTAppKit's actions via --static-metadata-file-list.
 # Never fatal: a missing tool or missing const values only means the Shortcuts actions won't show up.
 intents_metadata() {
     [[ -n "$INTENTS_TOOL" ]] || { echo "warning: appintentsmetadataprocessor not found (needs Xcode); Shortcuts actions will not appear" >&2; return 0; }
@@ -108,7 +108,7 @@ intents_metadata() {
     arch="$(uname -m)"; triple="$arch-apple-macos14.4"
     rm -rf "$work"; mkdir -p "$work/kit" "$work/app"
     local mod
-    for mod in MPAppKit MonitorPowerApp; do
+    for mod in RTAppKit RoomtoneApp; do
         find "$ROOT/Sources/$mod" -name '*.swift' | sort > "$work/$mod.sources"
         find "$BIN_DIR/$mod.build" -name '*.swiftconstvalues' 2>/dev/null | sort > "$work/$mod.constvals"
         [[ -s "$work/$mod.constvals" ]] || { echo "warning: no .swiftconstvalues for $mod (built without them? rebuild without --no-build)" >&2; return 1; }
@@ -116,12 +116,12 @@ intents_metadata() {
     local common=(--toolchain-dir "$toolchain" --sdk-root "$sdk" --xcode-version "$xcv" --platform-family macOS
                   --deployment-target 14.4 --bundle-identifier "$BUNDLE_ID" --target-triple "$triple" --binary-file "$EXE"
                   --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization --force)
-    "$INTENTS_TOOL" --output "$work/kit" --module-name MPAppKit --source-file-list "$work/MPAppKit.sources" \
-        --swift-const-vals-list "$work/MPAppKit.constvals" "${common[@]}" >"$work/kit.log" 2>&1 || { cat "$work/kit.log" >&2; return 1; }
+    "$INTENTS_TOOL" --output "$work/kit" --module-name RTAppKit --source-file-list "$work/RTAppKit.sources" \
+        --swift-const-vals-list "$work/RTAppKit.constvals" "${common[@]}" >"$work/kit.log" 2>&1 || { cat "$work/kit.log" >&2; return 1; }
     [[ -f "$work/kit/Metadata.appintents/extract.actionsdata" ]] || { cat "$work/kit.log" >&2; return 1; }
     echo "$work/kit/Metadata.appintents/extract.actionsdata" > "$work/static.list"
-    "$INTENTS_TOOL" --output "$APP/Contents/Resources" --module-name MonitorPowerApp --source-file-list "$work/MonitorPowerApp.sources" \
-        --swift-const-vals-list "$work/MonitorPowerApp.constvals" --static-metadata-file-list "$work/static.list" \
+    "$INTENTS_TOOL" --output "$APP/Contents/Resources" --module-name RoomtoneApp --source-file-list "$work/RoomtoneApp.sources" \
+        --swift-const-vals-list "$work/RoomtoneApp.constvals" --static-metadata-file-list "$work/static.list" \
         "${common[@]}" >"$work/app.log" 2>&1 || { cat "$work/app.log" >&2; return 1; }
     grep -q '"ToggleCorrectionIntent"' "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" 2>/dev/null \
         || { cat "$work/app.log" >&2; return 1; }
@@ -147,23 +147,23 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$SHORT_VERSION</string>
     <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
-    <key>MPGitCommit</key><string>$COMMIT</string>
+    <key>RTGitCommit</key><string>$COMMIT</string>
     <key>LSMinimumSystemVersion</key><string>14.4</string>
     <key>LSUIElement</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>MonitorPower records your measurement microphone while it plays test sweeps, to calibrate your speakers.</string>
+    <string>Roomtone records your measurement microphone while it plays test sweeps, to calibrate your speakers.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>MonitorPower processes the sound your Mac plays so it can apply your speaker and headphone correction. Audio never leaves your Mac and is not recorded.</string>
-    <key>NSHumanReadableCopyright</key><string>MonitorPower. AutoEq data is fetched on demand and belongs to its measurers.</string>
+    <string>Roomtone processes the sound your Mac plays so it can apply your speaker and headphone correction. Audio never leaves your Mac and is not recorded.</string>
+    <key>NSHumanReadableCopyright</key><string>Roomtone. AutoEq data is fetched on demand and belongs to its measurers.</string>
 </dict>
 </plist>
 PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-ENTITLEMENTS="$DIST/MonitorPower.entitlements"
+ENTITLEMENTS="$DIST/Roomtone.entitlements"
 cat > "$ENTITLEMENTS" <<ENT
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

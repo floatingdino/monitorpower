@@ -1,4 +1,4 @@
-# MonitorPower user guide
+# Roomtone user guide
 
 A task-oriented guide to the menu-bar app. For the command line see [cli.md](cli.md). For the things that still need
 to be checked with you present, start with [first-run-checklist.md](first-run-checklist.md).
@@ -13,7 +13,7 @@ Illustrations: `dist/previews/` contains offscreen renders of each window made w
 `more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-levels.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`, the setup assistant `setup-1-subject.png` …
 `setup-4-headphones-dark.png`). That directory is git-ignored. Regenerate it with
-`MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=$(mktemp -d) dist/MonitorPower.app/Contents/MacOS/MonitorPower --render-previews dist/previews`.
+`RT_APP_SAFE_MODE=1 RT_APP_SUPPORT_DIR=$(mktemp -d) dist/Roomtone.app/Contents/MacOS/Roomtone --render-previews dist/previews`.
 Offscreen renders show controls in their inactive-window (grey) look.
 
 ---
@@ -34,14 +34,14 @@ the needle stays still at mid-scale.
 
 Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`):
 
-- **Correction switch.** There is no separate on/off: while MonitorPower is open, the correction is active. The switch
+- **Correction switch.** There is no separate on/off: while Roomtone is open, the correction is active. The switch
   is the bypass: **on** = corrected, **off** = bypassed (a ramped, click-free A/B against the uncorrected sound; by
   default at the correction's loudness, see Options → Settings → **Match loudness when bypassed**). To stop
-  MonitorPower completely, quit it. The very first time, the menu shows an explanation card; **Continue** starts the
+  Roomtone completely, quit it. The very first time, the menu shows an explanation card; **Continue** starts the
   correction and macOS asks for System Audio Recording. After that the correction starts by itself at every launch.
   If it can't start, the menu shows why with a fix (e.g. **Try Again**); turning the switch on retries too.
 - **Current output**, next to the switch: a headphones or speaker icon (green while correcting, orange while bypassed,
-  yellow while starting or waiting, red after a failure) and, under the "MonitorPower" title, the output device and
+  yellow while starting or waiting, red after a failure) and, under the "Roomtone" title, the output device and
   its data source (e.g. "MacBook Pro Speakers · Headphones"). When it isn't simply correcting, a short state follows:
   "· Bypassed", "· No profile", "· Starting…", "· Not running", "· Stopped — see message", "· Safe mode", or "Waiting
   for an output device".
@@ -61,28 +61,28 @@ Click the menu-bar icon (there is no Dock icon). From top to bottom (`menu.png`)
   in that app, or pick a real device instead of a Multi-Output device). Apps you set to play to a *different* output
   are listed under "Playing to other outputs (not corrected)" with the fix (switch the app to the corrected output, or
   make its output the Mac's output to correct that one instead). They don't count as "not corrected" in the line,
-  because correcting only the chosen output is how MonitorPower works; the line then reads e.g. "All audio on
+  because correcting only the chosen output is how Roomtone works; the line then reads e.g. "All audio on
   Scarlett 2i4 corrected". In compatibility mode (below) such apps are moved to the corrected output instead and
   listed under "Moved to the corrected output". The list is based on what macOS reports and hasn't yet been checked
   against every kind of app.
-- **"Level may be reduced (compatibility tap)"** (only while correction is on, and only when needed): MonitorPower
+- **"Level may be reduced (compatibility tap)"** (only while correction is on, and only when needed): Roomtone
   couldn't capture this output's own audio stream and fell back to a stereo mixdown of every app. Correction still
   works, but it can sound a few dB quieter than with correction off, and apps playing to other outputs are moved to
   this one. Click it for the reason in plain words (e.g. the output's left and right channels are on separate
-  streams) and the technical detail. Quitting and reopening MonitorPower retries the normal capture.
+  streams) and the technical detail. Quitting and reopening Roomtone retries the normal capture.
 - **Hear yourself** switch (on the right edge, like the Correction switch): your inputs, after their effects, in your headphones ([Hear yourself](#hear-yourself-sidetone)).
 - **Options…** (the Options window: profiles with their target and tone controls, devices, targets, microphones,
-  effects, monitoring, settings) and **Quit MonitorPower**.
+  effects, monitoring, settings) and **Quit Roomtone**.
 
 The target and tone (bass/treble) controls of the profile that is playing are in **Options → Profiles**: the window
 opens on that profile, and the bar at the top says which profile the current output uses (**Edit** jumps back to it).
 The same bar has **New calibration…** (the Measure window), **Headphone library…** and **Setup assistant…**.
 
 What happens when correction is on: every app's audio going to the current default output is captured by a process
-tap on that output's own stream, at the same level. The originals are muted only while MonitorPower is reading the
+tap on that output's own stream, at the same level. The originals are muted only while Roomtone is reading the
 tap. The audio is run through the assigned profile's EQ and played on the same output. Outputs of that device that the
 correction doesn't use (e.g. outputs 3–4 of an interface whose main outputs are 1–2) pass the apps' audio through
-unchanged. Apps you set to play to a different output are left alone: they play there, uncorrected. Quitting or a crash returns you to normal, uncorrected playback; bypass keeps MonitorPower running with the uncorrected sound. MonitorPower never
+unchanged. Apps you set to play to a different output are left alone: they play there, uncorrected. Quitting or a crash returns you to normal, uncorrected playback; bypass keeps Roomtone running with the uncorrected sound. Roomtone never
 changes your default devices, volumes or sample rates.
 
 ---
@@ -114,7 +114,7 @@ from System Settings; **Check again** re-reads it). Each item that needs attenti
 - **Microphone** (only when measuring): **Open Microphone Settings** when it is denied. Not asked yet is fine: macOS
   asks when you click "Play test signal".
 - **Sample rates**: the output and the mic's input at the same rate (set them in Audio MIDI Setup).
-- **Output**: a problem when another app holds the default output exclusively (hog mode) or it is MonitorPower's own
+- **Output**: a problem when another app holds the default output exclusively (hog mode) or it is Roomtone's own
   virtual output; a warning when it is an aggregate or multi-output device, or not the output you chose (correction
   follows the default output).
 - **Mic calibration file** (only when measuring): whether a file is loaded for the chosen input.
@@ -154,7 +154,7 @@ The wizard has seven steps: **Setup → Level → Measure → Result → Fit →
   (positions × passes × sweep, e.g. "≈ 54 s of playback (left + right, 2 × 12 s)") is shown here and on the Level step,
   before anything plays.
 
-Both devices must already run at the same sample rate. MonitorPower won't change it. Set it in Audio MIDI Setup.
+Both devices must already run at the same sample rate. Roomtone won't change it. Set it in Audio MIDI Setup.
 
 ### 2. Level (`wizard-2-level.png`)
 
@@ -285,11 +285,11 @@ the engine and the Equalizer APO export (`Channel: L` / `Channel: R`) apply them
 - **Preamp** is set so that a full-scale sweep through the EQ doesn't clip (with a 0.5 dB margin). Arbitrary music can
   still peak higher, so the engine's limiter (−0.3 dBFS) stays as the real guarantee.
 
-**Changing these.** In the app you can change the filter count, the boost limit and the usable-range clamp. In `mpcal
+**Changing these.** In the app you can change the filter count, the boost limit and the usable-range clamp. In `rtcal
 fit` you can also set `--fmin/--fmax`, `--max-cut`, `--min-q/--max-q`, `--smoothing`, and `--transition <Hz>` or
 `--transition none` (none removes the above-transition limits entirely), plus `--ignore-usable-range`
 ([cli.md](cli.md#fit)). The per-region cut above the transition (3 dB) and the roll-off/null protection rules are code
-constants (`FitConfig.room` in `Sources/MPFit/FitConfig.swift`). They are not exposed in the app or CLI.
+constants (`FitConfig.room` in `Sources/RTFit/FitConfig.swift`). They are not exposed in the app or CLI.
 
 ### 6. Save (`wizard-6-save.png`)
 
@@ -327,11 +327,11 @@ Headphones can't be measured with a room mic. Their profiles come from **AutoEq*
 Setup assistant → **Find headphones…**, or Options → Profiles → **Headphone library…** (`headphone-library.png`):
 
 1. Search by model. The first use downloads AutoEq's index from GitHub (a pinned commit, so results are reproducible)
-   and caches it in `~/Library/Caches/MonitorPower/AutoEq`. Offline, it shows the cached list and its date.
+   and caches it in `~/Library/Caches/Roomtone/AutoEq`. Offline, it shows the cached list and its date.
 2. Filter by form factor and pick a **measurer** (oratory1990, crinacle, Rtings, …). The preview shows AutoEq's raw
    measurement, AutoEq's target and the predicted result.
 3. **Correction**: *AutoEq's own filters* (default: AutoEq's `ParametricEQ.txt`, its fit to its own target) or
-   *Refit to <target>*: MonitorPower's headphone fitter applied to AutoEq's raw measurement against one of its own
+   *Refit to <target>*: Roomtone's headphone fitter applied to AutoEq's raw measurement against one of its own
    headphone targets (needs AutoEq's result CSV; the preview then shows raw, your target and the refit's prediction).
 4. **Import** creates a headphone profile. The profile records the attribution either way. The measurement data
    belongs to the measurer and is not licensed for redistribution.
@@ -343,14 +343,14 @@ starts on the new output. The menu should update within about 0.5 s (unverified 
 jack that mirrors its main outputs (the Scarlett 2i4) look identical to the speakers, so pick the profile manually in
 the menu there.
 
-CLI equivalent of the refit: `mpcal profile autoeq import "<Model>" --refit-target headphone.harman-oe-2018`. Or fit
-a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> --target headphone.harman-oe-2018`.
+CLI equivalent of the refit: `rtcal profile autoeq import "<Model>" --refit-target headphone.harman-oe-2018`. Or fit
+a measurement CSV you downloaded yourself: `rtcal fit --measurement <file.csv> --target headphone.harman-oe-2018`.
 
 ---
 
 ## Targets
 
-Built-in targets (Options → Targets; `mpcal targets list`):
+Built-in targets (Options → Targets; `rtcal targets list`):
 
 | Id | Name | What it is |
 |---|---|---|
@@ -366,7 +366,7 @@ Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so onl
 ### Switching targets without measuring again
 
 Changed your mind about the target? You don't need to measure again. A measured profile keeps its measurement (per
-speaker for left/right calibrations, the average for several positions) and the fit settings, so MonitorPower can fit
+speaker for left/right calibrations, the average for several positions) and the fit settings, so Roomtone can fit
 it to another target in a moment (`more-profiles-retarget.png`):
 
 - Options → Profiles → **Target** (the window opens on the profile that is playing).
@@ -380,7 +380,7 @@ it to another target in a moment (`more-profiles-retarget.png`):
   imports are refitted from AutoEq's raw measurement with the headphone fitter, and "AutoEq's own filters" stay one
   click away. Imported EQ files and hand-made profiles have no measurement, so they can't be refitted (the picker says
   why): measure them, or import AutoEq's measurement in the headphone library.
-- Command line: `mpcal profile retarget "<profile>" --target <id>` (see `docs/cli.md`).
+- Command line: `rtcal profile retarget "<profile>" --target <id>` (see `docs/cli.md`).
 
 ### Measurement history (Options → History)
 
@@ -397,7 +397,7 @@ month vs today" or "before vs after moving the speaker":
   the old measurement.
 - The bin button moves a measurement to the Trash. Up to 50 measurements are kept per output; older ones are removed
   when a new one is saved. Profiles measured before this version show up here automatically.
-- Command line: `mpcal history list|show|compare|delete` (see `docs/cli.md`).
+- Command line: `rtcal history list|show|compare|delete` (see `docs/cli.md`).
 
 ### Tone trims (bass and treble)
 
@@ -406,12 +406,12 @@ Profiles, on the profile that is playing) instead of a new target: no refit, no 
 
 - Bass is a low shelf at 105 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
 - Each profile keeps its own trims. They are a layer on top of the fitted filters, so switching targets keeps them.
-- MonitorPower lowers the preamp by exactly the headroom a boost needs, so trims never clip more than the correction
+- Roomtone lowers the preamp by exactly the headroom a boost needs, so trims never clip more than the correction
   alone. Turning something down never makes the rest louder.
 - For a measured speaker, a bass boost stops above the speaker's natural bass roll-off (the same rule the fitter uses):
   the note under the sliders says from which frequency, and how much boost is left.
 - Exports (Equalizer APO, REW, CamillaDSP, FIR) include the trims as extra shelf filters with the adjusted preamp;
-  a `.mpprofile` keeps them as trims.
+  a `.rtprofile` keeps them as trims.
 
 ### Channels: level, delay and polarity
 
@@ -446,9 +446,9 @@ the wizard opens the target editor:
   duplicated and exported as CSV from Options → Targets (⋯). A target that a profile is using can't be deleted until that
   profile is switched to another target.
 
-**Importing a target**: Options → Targets → Import target…, the wizard's Import…, or `mpcal targets import`. Accepted:
+**Importing a target**: Options → Targets → Import target…, the wizard's Import…, or `rtcal targets import`. Accepted:
 2- or 3-column CSV/TSV/whitespace tables (frequency, dB[, phase]), REW text exports (`*` comment header), and AutoEq
-CSVs (`frequency,raw,…`). Imported targets are saved as JSON in `~/Library/Application Support/MonitorPower/Targets/`
+CSVs (`frequency,raw,…`). Imported targets are saved as JSON in `~/Library/Application Support/Roomtone/Targets/`
 and can be removed from Options → Targets.
 
 ---
@@ -465,11 +465,11 @@ Supported formats (auto-detected):
 
 The serial number and orientation (0° vs 90°) are picked up from the file contents or name when present.
 
-**Sign convention:** cal values are the mic's own deviation (how much it over-reads), and MonitorPower **subtracts**
+**Sign convention:** cal values are the mic's own deviation (how much it over-reads), and Roomtone **subtracts**
 them from the measurement. A +2 dB entry at 10 kHz lowers the measurement by 2 dB there. This is REW's convention.
 The sensitivity figure is read and shown but not applied. Absolute SPL is not used.
 
-**Invert** (the wizard's mic-cal row; `mpcal measure|analyze --mic-cal-invert`): for files that store the
+**Invert** (the wizard's mic-cal row; `rtcal measure|analyze --mic-cal-invert`): for files that store the
 *correction* to add instead of the mic's response. The values are then added. It is remembered per calibration file.
 
 **How to tell which convention a file uses.** A measurement mic's own response typically rolls off at the very bottom
@@ -480,13 +480,13 @@ source (or a second, trusted mic) look flatter in the treble, not worse. This Ma
 +2.7 dB around 8 kHz) has the response shape, so it most plausibly needs Invert **off** (a judgement from the curve's
 shape, not verified against a reference). The parsers have been tested on hand-written fixtures plus that file.
 
-Imported calibrations are copied to `~/Library/Application Support/MonitorPower/MicCalibrations/`; the Measure
+Imported calibrations are copied to `~/Library/Application Support/Roomtone/MicCalibrations/`; the Measure
 wizard's mic-calibration row lists them. To remove one, move its file from that folder to the Trash.
 
 ## Calibrating a mic from a reference
 
 No cal file for a mic (a second measurement mic, a lavalier, an interface input)? Derive one by comparing it with
-something already known. In the app: **No file? Calibrate a mic…** under the Measure wizard's mic-calibration row. On the command line: `mpcal miccal` (see the
+something already known. In the app: **No file? Calibrate a mic…** under the Measure wizard's mic-calibration row. On the command line: `rtcal miccal` (see the
 [CLI reference](cli.md#miccal)).
 
 **In the app** (`miccal-1-method.png` … `miccal-6-save.png`):
@@ -495,7 +495,7 @@ something already known. In the app: **No file? Calibrate a mic…** under the M
 2. *Setup*: output device and channel(s) (the speaker, or the cabled output for loopback), the input device and the
    channel of the new mic (side by side: also the reference mic's channel), the reference mic's calibration file
    (import, with the same **Invert** option as the wizard), or, for a known speaker, the saved measurement: any
-   measurement stored in a profile (the wizard saves one with every measured profile), an `mpcal` measurement JSON
+   measurement stored in a profile (the wizard saves one with every measured profile), an `rtcal` measurement JSON
    (keeps its trustworthy range) or a REW/CSV response export. Sweep length, repeats per sweep (averaged) and
    **sweeps per mic** (compared with each other: two or more enable the "sweeps disagree" warning). Placement advice
    for the method is shown underneath. A real output needs the same "sound will play" confirmation as the wizard.
@@ -516,10 +516,10 @@ something already known. In the app: **No file? Calibrate a mic…** under the M
 **Methods**
 
 - **Reference mic, substitution**: measure the speaker with your calibrated mic, then put the uncalibrated mic (the
-  "DUT") at exactly the same spot and measure again. The app guides both stages; on the command line `mpcal measure` twice, then
-  `mpcal miccal derive --method substitution --dut dut.json --reference ref.json --reference-cal ref-cal.txt`.
+  "DUT") at exactly the same spot and measure again. The app guides both stages; on the command line `rtcal measure` twice, then
+  `rtcal miccal derive --method substitution --dut dut.json --reference ref.json --reference-cal ref-cal.txt`.
 - **Reference mic, side by side**: both mics on two inputs of the same interface, recorded by one sweep:
-  `mpcal miccal measure --method side-by-side --reference-channel … --dut-channel … --reference-cal …`.
+  `rtcal miccal measure --method side-by-side --reference-channel … --dut-channel … --reference-cal …`.
 - **Loopback** (line/interface inputs): a cable from an output to the input; the source is electrically flat, so the
   result is the input chain's own response.
 - **Known source**: a speaker whose response you measured earlier with a calibrated mic (keep that measurement JSON):
@@ -531,7 +531,7 @@ written in the usual convention (the mic's own response, subtracted when used). 
 the file's `*1000Hz` header; it is the DUT's sensitivity *relative to the reference in your setup* (gain included), not
 an absolute figure, and like every sensitivity header it is not applied.
 
-**Trustworthy range.** A transfer calibration is only as good as both measurements. MonitorPower takes the range where
+**Trustworthy range.** A transfer calibration is only as good as both measurements. Roomtone takes the range where
 both measurements' usable range and combined effective SNR (≥ 20 dB) are good and the reference cal has data. Outside
 it the file just repeats the edge value (flat), and the report marks those points. Typical limits: the bottom octave
 (speaker output and room noise) and the very top (reference cal coverage, speaker roll-off). Use measurement JSON files
@@ -557,8 +557,8 @@ trustworthy range; the app flow within 0.5 dB on its simulated chain); not yet t
 ## Profiles and per-device assignment
 
 A **profile** is a set of PEQ filters plus a preamp, with optional snapshots of the measurement and target, the fit
-settings and the fits made for other targets, notes, attribution, and effects chains. Profiles live in `~/Library/Application Support/MonitorPower/Profiles/` and are shared
-with `mpcal`.
+settings and the fits made for other targets, notes, attribution, and effects chains. Profiles live in `~/Library/Application Support/Roomtone/Profiles/` and are shared
+with `rtcal`.
 
 Options → **Profiles** (`more-profiles.png`): at the top, the current output's profile and the **output monitor**
 (level meter with peak hold, true peak in dBTP, **LUFS-I** — integrated loudness per EBU R 128 of what is sent to
@@ -578,7 +578,7 @@ Options → **Devices** (`more-devices.png`) holds the **assignment rules**:
 - Each rule can be bypassed individually. "Bypass all outputs" is the global bypass.
 - Remove a rule with its trash icon. Add one with "Add output".
 
-`mpcal profile resolve --device …` explains which rule wins for a device.
+`rtcal profile resolve --device …` explains which rule wins for a device.
 
 **Channel pairs** (`more-devices-pairs.png`): for an interface with more than two outputs the Devices tab lists its
 stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp on outputs 3–4.
@@ -592,7 +592,7 @@ stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp
   that are on under "Also playing on".
 - Measuring: measure each pair separately in the wizard (pick that pair's output channels in Setup) and assign the
   saved profile to the pair here.
-- From the command line: `mpcal profile assign <profile> --device <device> --pair 2,3` (0-based channels; see
+- From the command line: `rtcal profile assign <profile> --device <device> --pair 2,3` (0-based channels; see
   `docs/cli.md`).
 
 ---
@@ -604,15 +604,15 @@ stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp
 | **Equalizer APO / AutoEq `ParametricEQ.txt`** | yes | yes | Follows Equalizer APO's parser: `PK/PEQ/Modal`, `LP/HP(Q)`, `LSC/HSC`, `LS/HS`, `Preamp` (summed), `Channel: L/R/1/2/all`, `Delay: x ms/samples`, `Copy: L=-1*L` (polarity only). `BP`, `NO`, `AP`, `IIR`, `GraphicEQ`, `Include`, `Device`, other `Copy` are skipped with a warning. Per-channel profiles export as `Channel: L` / `Channel: R` sections; channel delay/polarity as `Delay:` / `Copy:`. |
 | **REW filter settings text** | yes (Generic/EAPO-style lines) | yes | **REW itself can't import its own text export.** Use the export to read, not to round-trip into REW. Our export layout is unverified against REW. No channel delay or polarity (export warns). |
 | **CamillaDSP YAML** | yes | yes | Only `filters` + `pipeline` (Biquad peaking/shelves/passes, Gain incl. `inverted`, Delay in ms/samples/mm). `Conv`, mixers and processors are skipped with warnings. No `devices` section is written. |
-| **MonitorPower `.mpprofile`** (JSON) | yes (gets a fresh id) | yes | Lossless: includes snapshots, effects chains and attribution. |
+| **Roomtone `.rtprofile`** (JSON) | yes (gets a fresh id) | yes | Lossless: includes snapshots, effects chains and attribution. |
 | **FIR WAV** | no | yes | Minimum-phase impulse response, float WAV, 32768 taps by default (stereo if the channels differ). For convolution engines. |
 
 Tilt filters (T77) have no equivalent in Equalizer APO, REW or CamillaDSP: those exports write each one as the
 equivalent shelf (a boost of the tilt's full gain) with half the gain taken off the preamp, which sounds identical and
-imports back as that shelf. `.mpprofile` and FIR WAV keep the tilt as it is.
+imports back as that shelf. `.rtprofile` and FIR WAV keep the tilt as it is.
 
 All codecs are checked against each format's published documentation and source and round-tripped through
-MonitorPower's own parsers. **None has been opened in Equalizer APO, REW or CamillaDSP themselves.**
+Roomtone's own parsers. **None has been opened in Equalizer APO, REW or CamillaDSP themselves.**
 
 ---
 
@@ -644,7 +644,7 @@ switched from the menu. There is no separate, effect-less sidetone any more.
   the selected input device (or the channel your old sidetone used) gets one, at the old sidetone level (−20 dB unless
   you had changed it) and on your old sidetone output when it still exists; the inputs then start (microphone access
   and the headphone confirmation first).
-- **Menu switch off**: the headphone sends are turned off; inputs going to other apps ("MonitorPower Mic") keep
+- **Menu switch off**: the headphone sends are turned off; inputs going to other apps ("Roomtone Mic") keep
   running. Turning it on again brings back exactly those sends. The menu switch and the "My headphones" ticks in the
   Microphones tab always show the same state.
 - Level, pan, effects and the headphone output/channels are set per input in the Microphones tab. Nothing starts by
@@ -653,7 +653,7 @@ switched from the menu. There is no separate, effect-less sidetone any more.
 Safety rules:
 
 - **Refused outright** for built-in speakers, outputs named like speakers (HomePod, soundbar, Sonos, "TV", …) and
-  MonitorPower Output.
+  Roomtone Output.
 - **Any physical output needs your one-time confirmation** "I'm listening on headphones on …" per device and data
   source (`sidetone-confirm.png`, `menu-sidetone-confirm.png`). **Cancel** turns the switch back off.
 - If the output changes to something not allowed (unplugging from the jack, a switch to speakers), the headphone send
@@ -665,7 +665,7 @@ Not carried over from the old sidetone: its fixed low cut (add a high-pass effec
 input instead) and its −6 dBFS safety limiter (add AUPeakLimiter if you want one).
 
 > **Interfaces whose headphone jack mirrors the monitor outputs (the Scarlett 2i4: outputs 1–2) will play your
-> microphone through the speakers too.** MonitorPower can't detect this. Turn the monitors off before confirming.
+> microphone through the speakers too.** Roomtone can't detect this. Turn the monitors off before confirming.
 
 Unverified on real headphones. Tested on virtual devices and with fakes only.
 
@@ -686,7 +686,7 @@ headphones, a stereo keyboard on inputs 1–2 with its own reverb, a cleaned-up 
    stereo) on free channels. An input's channel menu (e.g. "In 3 · mono") offers only channels no other input uses.
 3. Per input: a name, In/Out meters, **Mute**, **Level** (before the effects), **Pan** (mono) or **Balance** (stereo,
    headphones only), and **Effects** (Audio Units, same editor as the Effects tab; an **On** switch bypasses them all).
-4. **Goes to**: **Other apps (MonitorPower Mic)** (only with the driver installed) and/or **My headphones** (an output
+4. **Goes to**: **Other apps (Roomtone Mic)** (only with the driver installed) and/or **My headphones** (an output
    device and channels, e.g. your interface's outputs 3–4, with its own level). The menu's **Hear yourself** switch
    turns all "My headphones" sends on or off ([Hear yourself](#hear-yourself-sidetone)).
 5. Turn the device's inputs **On**. The status line says where they play; the latency per destination appears under
@@ -710,16 +710,16 @@ Unverified on real interfaces and headphones; tested offline and on virtual devi
 ## Processed microphone (optional, needs the driver)
 
 After installing the driver (`Driver/install.sh`, [first-run checklist step 6](first-run-checklist.md#6-optional-install-the-virtual-driver)),
-Options → Microphones shows **Processed microphone**: pick the mic and channel, **Send to MonitorPower Mic**, and add input
-effects. Other apps then record "MonitorPower Mic" with your processing applied.
+Options → Microphones shows **Processed microphone**: pick the mic and channel, **Send to Roomtone Mic**, and add input
+effects. Other apps then record "Roomtone Mic" with your processing applied.
 
-- **Use for all apps** makes MonitorPower Mic the system default input. Turning it off or quitting restores your
+- **Use for all apps** makes Roomtone Mic the system default input. Turning it off or quitting restores your
   previous input, and the next launch restores it after a crash.
 - Apps set to a specific physical mic (an explicit choice in Zoom, a DAW) still get the raw mic. That is a macOS
   limit.
-- While MonitorPower isn't feeding it, MonitorPower Mic delivers **silence**.
+- While Roomtone isn't feeding it, Roomtone Mic delivers **silence**.
 - The route doesn't restart itself at launch. Click Send again.
-- "MonitorPower Output" (the driver's other visible device) is **not used by the app yet**. Don't select it as your
+- "Roomtone Output" (the driver's other visible device) is **not used by the app yet**. Don't select it as your
   output. If it is the default output anyway, the menu shows a warning, correction refuses to start ("Pick your real
   output", with a button to Sound settings), and a running engine stops with the same message instead of correcting
   into it: the fallback path that would process audio sent there is not built.
@@ -738,8 +738,8 @@ output through your profiles). None is set until you choose one. Click a field a
 a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the three, or by another
 app, is refused with a note. No special permission is needed.
 
-**Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on = corrected, off = bypassed; MonitorPower keeps running — quit it to stop it), *Toggle Bypass*, *Set Profile* (for the
-current output) and *Get Current Profile*. Use them in shortcuts, Focus automations or from Spotlight. If MonitorPower
+**Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on = corrected, off = bypassed; Roomtone keeps running — quit it to stop it), *Toggle Bypass*, *Set Profile* (for the
+current output) and *Get Current Profile*. Use them in shortcuts, Focus automations or from Spotlight. If Roomtone
 isn't running, macOS starts it in the background first. The first time, open the menu and click **Continue** yourself
 (macOS asks for System Audio Recording); until then the actions say so instead of starting it.
 
@@ -752,33 +752,33 @@ Xcode installed (the bundle script needs Xcode's App Intents tool) and log out a
 
 | Symptom | Likely cause / what to do |
 |---|---|
-| Card "Allow System Audio Recording" | Permission missing or denied. Click "Open Privacy Settings", switch MonitorPower on under Screen & System Audio Recording → System Audio Recording Only, then "Try Again". Audio plays uncorrected meanwhile. |
+| Card "Allow System Audio Recording" | Permission missing or denied. Click "Open Privacy Settings", switch Roomtone on under Screen & System Audio Recording → System Audio Recording Only, then "Try Again". Audio plays uncorrected meanwhile. |
 | Permission was granted, now asked again after a rebuild | Ad-hoc signature changed. Allow again, or sign with a stable identity (README). |
-| Switch on but it sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check Options → Devices or `mpcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
-| Doubled, phasey or comb-filtered sound | The original isn't muted. Quit MonitorPower and report it: unexpected. |
+| Switch on but it sounds identical, bypass does nothing | No profile assigned to this output/data source, or a bypass is on (rule or global). Check Options → Devices or `rtcal profile resolve`. Some sources may not be covered by the tap (hog mode, maybe DRM or AirPlay; see the coverage matrix in the checklist). |
+| Doubled, phasey or comb-filtered sound | The original isn't muted. Quit Roomtone and report it: unexpected. |
 | "Output device hogged" | Another app has exclusive access (Audirvana, Roon exclusive, some DAWs). Its audio can't be corrected. |
 | Menu says "N apps not corrected" | Click the line: each app is listed with the reason and a fix (hog mode, a Multi-Output default). Apps playing to another output are listed separately ("Playing to other outputs") and aren't counted: switch the app to the corrected output, or make its output the Mac's output to correct it. |
 | An app isn't corrected although correction is on | It probably plays to a different output (set in the app's own audio settings). Only the Mac's current output is corrected; the coverage list shows the app under "Playing to other outputs". |
-| Menu says "Level may be reduced (compatibility tap)" | MonitorPower fell back to its compatibility capture for this output (click the line for why). Correction works but may be a few dB quieter; turn the volume up, or quit and reopen MonitorPower to retry. |
+| Menu says "Level may be reduced (compatibility tap)" | Roomtone fell back to its compatibility capture for this output (click the line for why). Correction works but may be a few dB quieter; turn the volume up, or quit and reopen Roomtone to retry. |
 | Unsupported output device | A Multi-Output or aggregate device is the default. Taps can't nest aggregates. Pick a real device. |
 | Wizard: sample rates differ | Set both devices to the same rate in Audio MIDI Setup. |
 | Wizard: "No signal" | Wrong input channel (the app numbers from 1), no phantom power, mic cable. Use "Show live input level" and clap. |
 | Wizard: measurement refused | See [Result](#reading-the-result). Usually clipping, the wrong channel, or too much background noise. |
 | Fit leaves the bass below target | By design on small speakers: no boosting into the roll-off, boost caps of +3/+6 dB. |
 | Fit ignores a deep dip | A null, deliberately not filled. Move the speaker or listening position, or average more positions. |
-| Treble only roughly matches the target | By design: gentle cuts only above 300 Hz. Use `mpcal fit --transition none` if you really want full-band correction. |
-| No sound at all | Quit MonitorPower (see [If something goes wrong](first-run-checklist.md#if-something-goes-wrong)). |
+| Treble only roughly matches the target | By design: gentle cuts only above 300 Hz. Use `rtcal fit --transition none` if you really want full-band correction. |
+| No sound at all | Quit Roomtone (see [If something goes wrong](first-run-checklist.md#if-something-goes-wrong)). |
 | Headphone search "Offline" | No network. The cached list is shown. Retry later. |
-| Mic missing after using the processed mic | Relaunch MonitorPower, or choose your mic in System Settings → Sound → Input. |
+| Mic missing after using the processed mic | Relaunch Roomtone, or choose your mic in System Settings → Sound → Input. |
 
 **Updates and bug reports:** Options → Settings → **About** shows the version and links to **Check for updates…** (the
-GitHub releases page), **Report an issue…** and **MonitorPower on GitHub**. They open in your browser; MonitorPower
+GitHub releases page), **Report an issue…** and **Roomtone on GitHub**. They open in your browser; Roomtone
 never checks for updates or contacts GitHub by itself.
 
 **Diagnostics:** Options → Settings → **Export diagnostics…** writes a JSON summary (devices, engine status, load
 problems) you can attach to a bug report. **Data locations and full reset:** see the checklist's
 [If something goes wrong](first-run-checklist.md#if-something-goes-wrong).
 
-**Uninstalling:** Options → Settings → **Uninstall MonitorPower…** removes the audio driver (administrator password),
+**Uninstalling:** Options → Settings → **Uninstall Roomtone…** removes the audio driver (administrator password),
 settings and caches, and optionally moves your profiles and measurements to the Trash. Terminal route and the full
-list of what MonitorPower puts on your Mac: [README → Uninstalling](../README.md#uninstalling).
+list of what Roomtone puts on your Mac: [README → Uninstalling](../README.md#uninstalling).

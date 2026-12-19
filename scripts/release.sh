@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the downloadable artefacts for one MonitorPower release into dist/release/<version>/.
+# Builds the downloadable artefacts for one Roomtone release into dist/release/<version>/.
 #
 #   scripts/release.sh <version> [--dry-run] [--sign <identity>] [--notarize <keychain-profile>]
 #                                [--skip-tests] [--no-dmg] [--no-verify] [--output <dir>] [--scratch-path <dir>]
@@ -11,7 +11,7 @@
 #   --sign <identity>    Developer ID Application identity (hardened runtime + timestamp + the audio-input
 #                        entitlement, via scripts/bundle.sh). Default: ad-hoc ("-").
 #   --notarize <profile> notarise with `xcrun notarytool submit --keychain-profile <profile> --wait`, then staple.
-#                        Needs --sign. MP_NOTARY_KEYCHAIN=<path> picks a non-default keychain (CI).
+#                        Needs --sign. RT_NOTARY_KEYCHAIN=<path> picks a non-default keychain (CI).
 #   --skip-tests         don't run `swift test` (CI runs it as its own step first).
 #   --no-dmg             zip only.
 #   --no-verify          skip scripts/verify-bundle.sh (it runs the app binary headless with --list-targets).
@@ -22,12 +22,12 @@
 #                        tagged or published without this flag.
 #
 # Artefacts (see docs/releasing.md):
-#   MonitorPower-<v>.zip          the app (ditto -c -k --keepParent)
-#   MonitorPower-<v>.dmg          the app, an Applications link and the optional driver installer folder
-#   MonitorPower-Driver-<v>.zip   optional audio driver: install.sh, uninstall.sh, build/MonitorPowerDevice.driver
+#   Roomtone-<v>.zip          the app (ditto -c -k --keepParent)
+#   Roomtone-<v>.dmg          the app, an Applications link and the optional driver installer folder
+#   Roomtone-Driver-<v>.zip   optional audio driver: install.sh, uninstall.sh, build/RoomtoneDevice.driver
 #   SHA256SUMS.txt, RELEASE_NOTES.md
 #
-# scripts/bundle.sh always writes dist/MonitorPower.app; an existing dist/MonitorPower.app is moved aside first and
+# scripts/bundle.sh always writes dist/Roomtone.app; an existing dist/Roomtone.app is moved aside first and
 # put back afterwards. Never installs the driver, never uses sudo, never launches the app UI.
 set -euo pipefail
 
@@ -65,8 +65,8 @@ done
 VERSION="${VERSION#v}"
 
 OUT="$OUT_BASE/$VERSION"
-APP_NAME=MonitorPower
-DRIVER_NAME=MonitorPowerDevice.driver
+APP_NAME=Roomtone
+DRIVER_NAME=RoomtoneDevice.driver
 ZIP="$APP_NAME-$VERSION.zip"
 DMG="$APP_NAME-$VERSION.dmg"
 DRIVER_DIR="$APP_NAME-Driver-$VERSION"
@@ -130,7 +130,7 @@ fi
 
 build_number="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 commit="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-driver_cmake_version="$(sed -nE 's/^project\(MonitorPowerDevice VERSION ([0-9.]+).*/\1/p' Driver/CMakeLists.txt | head -1)"
+driver_cmake_version="$(sed -nE 's/^project\(RoomtoneDevice VERSION ([0-9.]+).*/\1/p' Driver/CMakeLists.txt | head -1)"
 echo "  --   driver version ${driver_cmake_version:-unknown} (its own version, set in Driver/CMakeLists.txt; see docs/releasing.md)"
 
 echo
@@ -139,7 +139,7 @@ echo "  version $VERSION, build $build_number, commit $commit"
 echo "  signing: $([[ $IDENTITY == "-" ]] && echo "ad-hoc (Gatekeeper will warn users)" || echo "$IDENTITY, hardened runtime")"
 echo "  notarise: $([[ -n $NOTARY_PROFILE ]] && echo "yes, keychain profile '$NOTARY_PROFILE'" || echo no)"
 echo "  1. $([[ $SKIP_TESTS == 1 ]] && echo "(skipped) swift test" || echo "swift test")"
-echo "  2. scripts/bundle.sh --release --scratch-path $SCRATCH --sign $IDENTITY   (dist/MonitorPower.app is moved aside and restored)"
+echo "  2. scripts/bundle.sh --release --scratch-path $SCRATCH --sign $IDENTITY   (dist/Roomtone.app is moved aside and restored)"
 echo "  3. $([[ $VERIFY == 1 ]] && echo "scripts/verify-bundle.sh --app <staged app>" || echo "(skipped) verify-bundle")"
 echo "  4. Driver/build.sh   (Release, universal, ctest) → Driver/build/$DRIVER_NAME"
 echo "  5. $OUT/"
@@ -171,7 +171,7 @@ if [[ $SKIP_TESTS == 0 ]]; then
     swift test
 fi
 
-# bundle.sh always writes dist/MonitorPower.app (+ dist/MonitorPower.entitlements). Keep the user's copy.
+# bundle.sh always writes dist/Roomtone.app (+ dist/Roomtone.entitlements). Keep the user's copy.
 DIST="$ROOT/dist"
 BACKUP=""
 restore_dist() {
@@ -214,7 +214,7 @@ if [[ "$built_version" != "$VERSION" ]]; then
     sign_app "$APP"
 fi
 app_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
-app_commit="$(/usr/libexec/PlistBuddy -c 'Print :MPGitCommit' "$PLIST" 2>/dev/null || echo unknown)"
+app_commit="$(/usr/libexec/PlistBuddy -c 'Print :RTGitCommit' "$PLIST" 2>/dev/null || echo unknown)"
 app_archs="$(lipo -archs "$APP/Contents/MacOS/$APP_NAME" 2>/dev/null || echo unknown)"
 
 if [[ $VERIFY == 1 ]]; then
@@ -237,9 +237,9 @@ fi
 codesign --verify --strict "$DRV/build/$DRIVER_NAME"
 driver_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DRV/build/$DRIVER_NAME/Contents/Info.plist")"
 cat > "$DRV/README.txt" <<TXT
-MonitorPower virtual audio device (optional), driver version $driver_version, from MonitorPower $VERSION.
+Roomtone virtual audio device (optional), driver version $driver_version, from Roomtone $VERSION.
 
-You only need this for the processed microphone ("MonitorPower Mic"). Playback correction works without it.
+You only need this for the processed microphone ("Roomtone Mic"). Playback correction works without it.
 
 Install (asks for your admin password; restarting Core Audio interrupts all sound for a few seconds):
     cd "<this folder>"
@@ -256,7 +256,7 @@ TXT
 
 notarize() { # notarize <file to submit>
     local extra=()
-    [[ -n "${MP_NOTARY_KEYCHAIN:-}" ]] && extra=(--keychain "$MP_NOTARY_KEYCHAIN")
+    [[ -n "${RT_NOTARY_KEYCHAIN:-}" ]] && extra=(--keychain "$RT_NOTARY_KEYCHAIN")
     xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" ${extra[@]+"${extra[@]}"} --wait --timeout 1h \
         | tee "$STAGE/notary-$(basename "$1").log"
     grep -q "status: Accepted" "$STAGE/notary-$(basename "$1").log" || die "notarisation of $(basename "$1") was not accepted (see the log above; xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE)"
@@ -286,13 +286,13 @@ if [[ $MAKE_DMG == 1 ]]; then
     ln -s /Applications "$DMGROOT/Applications"
     ditto "$DRV" "$DMGROOT/Audio Driver (optional)"
     cat > "$DMGROOT/Read Me.txt" <<TXT
-MonitorPower $VERSION
+Roomtone $VERSION
 
-1. Drag MonitorPower to Applications, then open it from there.
+1. Drag Roomtone to Applications, then open it from there.
 2. The audio driver is optional (processed microphone only). See "Audio Driver (optional)/README.txt".
 
 Help, known issues and how to open an app macOS warns about:
-https://github.com/floatingdino/monitorpower/releases/tag/$TAG
+https://github.com/floatingdino/roomtone/releases/tag/$TAG
 TXT
     created=0
     for attempt in 1 2 3; do
@@ -331,9 +331,9 @@ NOTES="$OUT/RELEASE_NOTES.md"
     echo
     echo "### Downloads"
     echo
-    echo "- \`$ZIP\`: the app. Unzip and move MonitorPower to Applications."
+    echo "- \`$ZIP\`: the app. Unzip and move Roomtone to Applications."
     [[ $MAKE_DMG == 1 ]] && echo "- \`$DMG\`: the app plus the optional audio driver installer, as a disk image."
-    echo "- \`$DRIVER_ZIP\`: the optional audio driver (\"MonitorPower Mic\"), only needed for the processed microphone. Run \`bash install.sh\` in Terminal; it asks for your admin password."
+    echo "- \`$DRIVER_ZIP\`: the optional audio driver (\"Roomtone Mic\"), only needed for the processed microphone. Run \`bash install.sh\` in Terminal; it asks for your admin password."
     echo
     echo "Requires macOS 14.4 or later on $( [[ "$app_archs" == *x86_64* ]] && echo "Apple silicon or Intel" || echo "Apple silicon ($app_archs)" )."
     echo
@@ -342,7 +342,7 @@ NOTES="$OUT/RELEASE_NOTES.md"
     if [[ -n "$NOTARY_PROFILE" ]]; then
         echo "This build is signed with a Developer ID and notarised by Apple, so it opens normally."
     else
-        echo "This build is **not notarised**$([[ $IDENTITY == "-" ]] && echo " (ad-hoc signed)"). macOS will refuse to open it the first time. To open it anyway: try to open MonitorPower once, then go to **System Settings → Privacy & Security**, scroll down to the message about MonitorPower and click **Open Anyway**, then confirm. Microphone and System Audio Recording permissions may have to be granted again after installing a new build."
+        echo "This build is **not notarised**$([[ $IDENTITY == "-" ]] && echo " (ad-hoc signed)"). macOS will refuse to open it the first time. To open it anyway: try to open Roomtone once, then go to **System Settings → Privacy & Security**, scroll down to the message about Roomtone and click **Open Anyway**, then confirm. Microphone and System Audio Recording permissions may have to be granted again after installing a new build."
     fi
     echo
     echo "Verify a download with \`shasum -a 256 -c SHA256SUMS.txt\` in the download folder."

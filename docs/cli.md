@@ -1,27 +1,27 @@
-# `mpcal` command reference
+# `rtcal` command reference
 
-`mpcal` is the command-line front end to the calibration libraries: measure, analyse, average, fit to a target, verify,
+`rtcal` is the command-line front end to the calibration libraries: measure, analyse, average, fit to a target, verify,
 and manage profiles and per-device assignments. It uses the same profile store as the app, so profiles and assignments
 made here show up there.
 
-`mpcal` does **not** run the correction engine. System-wide correction only happens in `MonitorPower.app`.
+`rtcal` does **not** run the correction engine. System-wide correction only happens in `Roomtone.app`.
 
-This reference was generated from `mpcal --help` and each subcommand's `--help` (version 0.1.0, 2026-11-30). If they
-disagree, the built-in help wins: run `mpcal help <subcommand>` or `mpcal <subcommand> --help`.
+This reference was generated from `rtcal --help` and each subcommand's `--help` (version 0.1.0, 2026-11-30). If they
+disagree, the built-in help wins: run `rtcal help <subcommand>` or `rtcal <subcommand> --help`.
 
 ```sh
-swift build --product mpcal          # → .build/debug/mpcal
-swift build -c release --product mpcal
-.build/debug/mpcal --help
+swift build --product rtcal          # → .build/debug/rtcal
+swift build -c release --product rtcal
+.build/debug/rtcal --help
 ```
 
 ## Conventions
 
 - **Channels are 0-based** device channel indices. The app numbers them from 1, so app "Input 2" is `--in-channel 1`.
-- **Devices** can be given as a UID, a full name, or a unique part of a name (`mpcal devices` lists them).
+- **Devices** can be given as a UID, a full name, or a unique part of a name (`rtcal devices` lists them).
 - **Profiles** can be referenced by name (case-insensitive), full id, or a unique id prefix. Several commands also
-  accept a `.mpprofile` file path.
-- **Targets** can be referenced by id (`mpcal targets list`) or by a target file path.
+  accept a `.rtprofile` file path.
+- **Targets** can be referenced by id (`rtcal targets list`) or by a target file path.
 - Errors go to stderr.
 
 ### Options every command accepts
@@ -29,19 +29,19 @@ swift build -c release --product mpcal
 | Option | Meaning |
 |---|---|
 | `--json` | Print one machine-readable JSON document on stdout. Notes and warnings go to stderr. Errors are printed to stderr as `{"error": {"code": …, "message": …, "exitCode": …}}`. |
-| `--store <dir>` | Store directory for profiles, assignments and imported targets. Default: `$MPCAL_STORE` if set, else `~/Library/Application Support/MonitorPower`. |
+| `--store <dir>` | Store directory for profiles, assignments and imported targets. Default: `$RTCAL_STORE` if set, else `~/Library/Application Support/Roomtone`. |
 | `--version` | Print the version (0.1.0). |
-| `-h`, `--help` | Help. `mpcal help <subcommand> [<subcommand>]` works too. |
+| `-h`, `--help` | Help. `rtcal help <subcommand> [<subcommand>]` works too. |
 
 ### Environment variables
 
 | Variable | Default when unset | Used by |
 |---|---|---|
-| `MPCAL_STORE` | `~/Library/Application Support/MonitorPower` | `--store` default (all commands) |
-| `MPCAL_AUTOEQ_CACHE` | `~/Library/Caches/MonitorPower/AutoEq` | `--cache` default (`profile autoeq …`) |
+| `RTCAL_STORE` | `~/Library/Application Support/Roomtone` | `--store` default (all commands) |
+| `RTCAL_AUTOEQ_CACHE` | `~/Library/Caches/Roomtone/AutoEq` | `--cache` default (`profile autoeq …`) |
 
 Store layout: `Profiles/<uuid>.json`, `assignments.json`, `Targets/*.json`. To experiment without touching your real
-profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
+profiles, point `--store` (or `RTCAL_STORE`) at a scratch directory.
 
 ### Exit codes
 
@@ -68,24 +68,24 @@ profiles, point `--store` (or `MPCAL_STORE`) at a scratch directory.
   `--allow-physical-output`, mandatory `--level` ≤ −6, announcement first, `--dry-run`).
 - No other command does audio I/O. `devices` only enumerates. `analyze`, `verify` and `miccal derive` are offline.
 
-The macOS Microphone permission for `measure` belongs to the terminal app you run it from, not to `mpcal`.
+The macOS Microphone permission for `measure` belongs to the terminal app you run it from, not to `rtcal`.
 
 ---
 
 ## Commands
 
 ```
-mpcal devices                      List audio devices
-mpcal targets list|show|import|export  Target curves
-mpcal measure                      Play a sweep, record, analyse, save   (AUDIBLE on physical outputs)
-mpcal analyze                      Analyse a saved sweep recording (offline)
-mpcal average                      Spatially average measurements
-mpcal fit                          Fit PEQ to a target
-mpcal verify                       Check a measurement (optionally with a profile applied) against a target
-mpcal miccal derive|measure        Derive a cal file for an uncalibrated mic from a reference   (measure: AUDIBLE on physical outputs)
-mpcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|bypass|resolve|default
-mpcal profile autoeq search|import
-mpcal history list|show|compare|delete|add   Measurement history per output, drift check
+rtcal devices                      List audio devices
+rtcal targets list|show|import|export  Target curves
+rtcal measure                      Play a sweep, record, analyse, save   (AUDIBLE on physical outputs)
+rtcal analyze                      Analyse a saved sweep recording (offline)
+rtcal average                      Spatially average measurements
+rtcal fit                          Fit PEQ to a target
+rtcal verify                       Check a measurement (optionally with a profile applied) against a target
+rtcal miccal derive|measure        Derive a cal file for an uncalibrated mic from a reference   (measure: AUDIBLE on physical outputs)
+rtcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|bypass|resolve|default
+rtcal profile autoeq search|import
+rtcal history list|show|compare|delete|add   Measurement history per output, drift check
 ```
 
 There is no `simulate` command (BACKLOG's T11 row notes it was dropped).
@@ -95,7 +95,7 @@ There is no `simulate` command (BACKLOG's T11 row notes it was dropped).
 List audio devices (name, UID, channels, sample rate, transport, defaults, data source). Read-only.
 
 ```
-mpcal devices [--json] [--store <dir>] [--inputs] [--outputs] [--include-hidden]
+rtcal devices [--json] [--store <dir>] [--inputs] [--outputs] [--include-hidden]
 ```
 
 | Option | Meaning |
@@ -113,7 +113,7 @@ Imported targets are stored as JSON in `<store>/Targets` and can be used by id a
 #### targets list (default)
 
 ```
-mpcal targets list [--json] [--store <dir>] [--category <category>]
+rtcal targets list [--json] [--store <dir>] [--category <category>]
 ```
 
 `--category`: `room`, `headphone-over-ear`, `headphone-in-ear`, `cinema`, `custom`.
@@ -124,7 +124,7 @@ Built-ins: `flat`, `room.harman-style`, `room.bk-1974`, `cinema.x-curve` (the la
 #### targets show
 
 ```
-mpcal targets show [--json] [--store <dir>] <id> [--points-per-octave <n>]
+rtcal targets show [--json] [--store <dir>] <id> [--points-per-octave <n>]
 ```
 
 `<id>` is a target id or target file. `--points-per-octave` sets the resolution of the printed/JSON curve (default 3).
@@ -134,7 +134,7 @@ mpcal targets show [--json] [--store <dir>] <id> [--points-per-octave <n>]
 Import a target curve file (CSV/TSV, REW text export, AutoEq CSV) into the store.
 
 ```
-mpcal targets import [--json] [--store <dir>] <file> [--id <id>] [--name <name>] [--category <category>]
+rtcal targets import [--json] [--store <dir>] <file> [--id <id>] [--name <name>] [--category <category>]
 ```
 
 | Option | Meaning |
@@ -150,7 +150,7 @@ made in the app's target editor (`user.<id>`) also keep their nodes and correcti
 `# mp-limit:` comment lines, which `targets import` and the app restore.
 
 ```
-mpcal targets export [--json] [--store <dir>] <id> [--output <file>]
+rtcal targets export [--json] [--store <dir>] <id> [--output <file>]
 ```
 
 Custom targets are used by id like any other (`--target user.1a2b3c4d`). A custom target's correction limit narrows
@@ -163,7 +163,7 @@ Play a log sweep, record it, analyse it, apply the mic calibration and save the 
 outputs.**
 
 ```
-mpcal measure [<options>] --output <output> --out-channel <n[,n…]> ... --input <input> --in-channel <n> --level <dBFS>
+rtcal measure [<options>] --output <output> --out-channel <n[,n…]> ... --input <input> --in-channel <n> --level <dBFS>
 ```
 
 | Option | Default | Meaning |
@@ -194,7 +194,7 @@ mpcal measure [<options>] --output <output> --out-channel <n[,n…]> ... --input
 | `--pre-roll <s>` | 1.5 | Moving-mic background-noise recording before the noise starts, 0.5–10 s. |
 
 ```
-mpcal measure --method moving-mic --output Wing --out-channel 0 --input Wing --in-channel 0 --level -40 --dry-run
+rtcal measure --method moving-mic --output Wing --out-channel 0 --input Wing --in-channel 0 --level -40 --dry-run
 ```
 
 Loopback on a rig where the cable hangs off a different output than the speaker (as on this Mac's Scarlett: cable on
@@ -209,7 +209,7 @@ the same mic positions, and give the two files (or two `average` results) to `fi
 Analyse a saved sweep recording (WAV) offline. No audio I/O.
 
 ```
-mpcal analyze [<options>] --recording <wav>
+rtcal analyze [<options>] --recording <wav>
 ```
 
 The WAV must start at playback start (as written by `measure --save-wav` or the hardware probe), and the sweep options
@@ -239,7 +239,7 @@ delay vs loopback, and a 1/3-octave response summary.
 Spatially average several measurements (e.g. mic positions around the listening seat).
 
 ```
-mpcal average [--json] [--store <dir>] <measurements> ... [--save <file>] [--method power|vector] [--align <lo:hi>] [--label <text>]
+rtcal average [--json] [--store <dir>] <measurements> ... [--save <file>] [--method power|vector] [--align <lo:hi>] [--label <text>]
 ```
 
 | Option | Default | Meaning |
@@ -258,8 +258,8 @@ verdict.
 Fit parametric EQ that moves a measurement towards a target.
 
 ```
-mpcal fit [<options>] --measurement <file> --target <target>
-mpcal fit [<options>] --measurement-left <file> --measurement-right <file> [--link] [--no-level-match]
+rtcal fit [<options>] --measurement <file> --target <target>
+rtcal fit [<options>] --measurement-left <file> --measurement-right <file> [--link] [--no-level-match]
           [--level-match-band <lo:hi>] --target <target>
 ```
 
@@ -284,7 +284,7 @@ mpcal fit [<options>] --measurement-left <file> --measurement-right <file> [--li
 | `--name <name>` | `"<target> fit"` | Profile name. |
 | `--kind speakers\|headphones\|other` | from preset | Profile kind. |
 | `--save-profile` | off | Save the result as a profile in the store (with snapshots of the target and measurement, and the fit recipe, so `profile retarget` can switch its target later without a new sweep). |
-| `--export <format>:<path>` | — | Write the result directly. Formats: `eqapo`, `rew`, `camilladsp`, `mpprofile`, `fir-wav`. Repeatable. |
+| `--export <format>:<path>` | — | Write the result directly. Formats: `eqapo`, `rew`, `camilladsp`, `rtprofile`, `fir-wav`. Repeatable. |
 | `--fir-length <taps>` | 32768 | FIR length for `fir-wav` exports. |
 | `--ignore-usable-range` | off | Fit the full band even where the quality report says the SNR is too low. |
 
@@ -332,7 +332,7 @@ channel.
 Check a (corrected) measurement against a target, per octave band. Offline.
 
 ```
-mpcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--band <lo:hi>] [--tolerance <dB>]
+rtcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--band <lo:hi>] [--tolerance <dB>]
              [--rms-tolerance <dB>] [--smoothing <N|variable|none>] [--align <lo:hi>] [--profile <profile>]
              [--channel left|right] [--compensate-preamp <profile>] [--ignore-usable-range]
              [--regions auto|none|room|headphone|generic]
@@ -346,7 +346,7 @@ mpcal verify [--json] [--store <dir>] --measurement <file> --target <target> [--
 | `--rms-tolerance <dB>` | — | Also require per-band RMS within this. |
 | `--smoothing` | `6` (1/6 octave) | Smoothing before comparing: N (1/N octave), `variable`, `none`. |
 | `--align lo:hi` | 200:2000 (clipped to the band) | Level-alignment band. |
-| `--profile <profile>` | — | Apply this stored profile (or `.mpprofile`) to the measurement first, i.e. predict the corrected response. |
+| `--profile <profile>` | — | Apply this stored profile (or `.rtprofile`) to the measurement first, i.e. predict the corrected response. |
 | `--channel left\|right` | left | Which profile channel to apply. |
 | `--compensate-preamp <profile>` | — | The measurement was taken with this profile live: add back its preamp before checking levels (reported as `targetOffsetDB`). Does **not** apply the filters (that's `--profile`). |
 | `--ignore-usable-range` | off | Judge the whole requested band, even where the quality report says the SNR is too low (a warning is printed). |
@@ -403,7 +403,7 @@ Exit 1 (`miccal-failed`) when no frequency is trustworthy or the inputs don't ov
 #### miccal derive (offline)
 
 ```
-mpcal miccal derive --method <method> --dut <file> [--dut <file> …] [--reference <file> …]
+rtcal miccal derive --method <method> --dut <file> [--dut <file> …] [--reference <file> …]
                     [--reference-cal <file> [--reference-cal-invert]] [<derive options>]
 ```
 
@@ -437,12 +437,12 @@ JSON (`--json`): `method`, `offsetDB`, `normalizationFrequency`, `trustedRange {
 #### miccal measure (AUDIBLE on physical outputs)
 
 One sweep, then the same derivation. Substitution needs a mic swap between two sweeps, so it is not offered here: run
-`mpcal measure` for each mic (reference with `--mic-cal`, or without and pass `--reference-cal` later), then
+`rtcal measure` for each mic (reference with `--mic-cal`, or without and pass `--reference-cal` later), then
 `miccal derive --method substitution`. The app's **Calibrate a microphone** window guides both sweeps and the swap
 interactively (see the [user guide](user-guide.md#calibrating-a-mic-from-a-reference)).
 
 ```
-mpcal miccal measure --method side-by-side|loopback|known-response --output <output> --out-channel <n[,n…]>
+rtcal miccal measure --method side-by-side|loopback|known-response --output <output> --out-channel <n[,n…]>
                      --input <input> --dut-channel <n> [--reference-channel <n>] [--known <file>] --level <dBFS>
                      [sweep options] [--save-dut <file>] [--save-reference <file>] [--allow-physical-output] [--dry-run]
                      [<derive options>] [--reference-cal <file>]
@@ -459,10 +459,10 @@ mpcal miccal measure --method side-by-side|loopback|known-response --output <out
 Example (side by side, reference UMIK on input 1, DUT on input 2 of a Scarlett, monitor on output 2):
 
 ```
-mpcal miccal measure --method side-by-side --output Scarlett --out-channel 1 --input Scarlett \
+rtcal miccal measure --method side-by-side --output Scarlett --out-channel 1 --input Scarlett \
   --reference-channel 0 --dut-channel 1 --reference-cal umik-7100000.txt --level -40 --dry-run
 # then without --dry-run and with --allow-physical-output (AUDIBLE), raising --level step by step:
-mpcal miccal measure ... --level -20 --repeats 4 --allow-physical-output \
+rtcal miccal measure ... --level -20 --repeats 4 --allow-physical-output \
   --serial 1234 --save dut-cal.txt --save-dut dut.json --save-reference ref.json
 ```
 
@@ -491,26 +491,26 @@ off while keeping its profile is done in the app (Options → Devices → Channe
 in the JSON. Example: Scarlett monitors on outs 1–2, headphone amp on outs 3–4:
 
 ```sh
-mpcal profile assign "Studio monitors" --device Scarlett
-mpcal profile assign "HD 650 (AutoEq)" --device Scarlett --pair 2,3
-mpcal profile resolve --device Scarlett --pair 2,3
+rtcal profile assign "Studio monitors" --device Scarlett
+rtcal profile assign "HD 650 (AutoEq)" --device Scarlett --pair 2,3
+rtcal profile resolve --device Scarlett --pair 2,3
 ```
 
 | Command | Usage | Notes |
 |---|---|---|
-| `list` (default) | `mpcal profile list` | Id prefix, name, kind, filter count, preamp, assignments. |
-| `show` | `mpcal profile show <profile>` | Filters and assignments; also the targets it can switch to instantly and what a retarget would refit. |
-| `delete` | `mpcal profile delete <profile> [--permanent]` | Moves the file to the **Trash** by default and removes its assignments. `--permanent` deletes it outright. |
-| `rename` | `mpcal profile rename <profile> <new-name>` | |
-| `duplicate` | `mpcal profile duplicate <profile> [--name <name>]` | Copy under a new id (default name "`<name>` copy"). |
-| `import` | `mpcal profile import <file> [--format auto\|eqapo\|rew\|camilladsp\|mpprofile] [--name <name>] [--kind speakers\|headphones\|other] [--sample-rate <Hz>]` | `eqapo` = Equalizer APO / AutoEq ParametricEQ.txt; `rew` = REW filter settings text; `camilladsp` = YAML; `mpprofile` = MonitorPower JSON (gets a fresh id). `auto` (default) detects from the content. `--sample-rate` (default 48000) converts bandwidth-in-octaves to Q. |
-| `export` | `mpcal profile export <profile> --format eqapo\|rew\|camilladsp\|mpprofile\|fir-wav --out <file> [--sample-rate <Hz>] [--fir-length <taps>]` | `fir-wav` writes the EQ's minimum-phase impulse response as a float WAV (stereo when the channels differ). Defaults 48000 Hz, 32768 taps. |
-| `assign` | `mpcal profile assign <profile> (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Use a profile for an output (or one of its stereo pairs). |
-| `unassign` | `mpcal profile unassign (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Remove the rule. |
-| `bypass` | `mpcal profile bypass on\|off [--device … \| --match-uid … \| --match-name …] [--data-source …] [--pair l,r]` | Global bypass, or for one output's (pair's) rule. |
-| `resolve` | `mpcal profile resolve (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Which profile would apply, and why (e.g. `via rule:name`, `no correction (no-match)`; for a pair without an enabled rule: `not rendered`). |
-| `default` | `mpcal profile default <profile>\|none` | Profile for outputs no rule matches. |
-| `retarget` | `mpcal profile retarget <profile> --target <id\|file> [--refit] [--dry-run]` | Switch the target curve without measuring again (T28); see below. |
+| `list` (default) | `rtcal profile list` | Id prefix, name, kind, filter count, preamp, assignments. |
+| `show` | `rtcal profile show <profile>` | Filters and assignments; also the targets it can switch to instantly and what a retarget would refit. |
+| `delete` | `rtcal profile delete <profile> [--permanent]` | Moves the file to the **Trash** by default and removes its assignments. `--permanent` deletes it outright. |
+| `rename` | `rtcal profile rename <profile> <new-name>` | |
+| `duplicate` | `rtcal profile duplicate <profile> [--name <name>]` | Copy under a new id (default name "`<name>` copy"). |
+| `import` | `rtcal profile import <file> [--format auto\|eqapo\|rew\|camilladsp\|rtprofile] [--name <name>] [--kind speakers\|headphones\|other] [--sample-rate <Hz>]` | `eqapo` = Equalizer APO / AutoEq ParametricEQ.txt; `rew` = REW filter settings text; `camilladsp` = YAML; `rtprofile` = Roomtone JSON (gets a fresh id). `auto` (default) detects from the content. `--sample-rate` (default 48000) converts bandwidth-in-octaves to Q. |
+| `export` | `rtcal profile export <profile> --format eqapo\|rew\|camilladsp\|rtprofile\|fir-wav --out <file> [--sample-rate <Hz>] [--fir-length <taps>]` | `fir-wav` writes the EQ's minimum-phase impulse response as a float WAV (stereo when the channels differ). Defaults 48000 Hz, 32768 taps. |
+| `assign` | `rtcal profile assign <profile> (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Use a profile for an output (or one of its stereo pairs). |
+| `unassign` | `rtcal profile unassign (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Remove the rule. |
+| `bypass` | `rtcal profile bypass on\|off [--device … \| --match-uid … \| --match-name …] [--data-source …] [--pair l,r]` | Global bypass, or for one output's (pair's) rule. |
+| `resolve` | `rtcal profile resolve (--device … \| --match-uid … \| --match-name …) [--data-source …] [--pair l,r]` | Which profile would apply, and why (e.g. `via rule:name`, `no correction (no-match)`; for a pair without an enabled rule: `not rendered`). |
+| `default` | `rtcal profile default <profile>\|none` | Profile for outputs no rule matches. |
+| `retarget` | `rtcal profile retarget <profile> --target <id\|file> [--refit] [--dry-run]` | Switch the target curve without measuring again (T28); see below. |
 
 **Switching the target without recalibrating (`retarget`, T28).** A profile from `fit --save-profile` (or the app's
 Measure wizard) stores the raw measurement per channel (mic calibration applied, before any target) and its fit
@@ -537,9 +537,9 @@ JSON output: `profile` (summary), `target`, `targetName`, `previousTarget`, `alr
 (also when the target was already active: nothing changes), 1 profile/target not found or not refittable, 64 usage.
 
 ```sh
-mpcal profile retarget "Desk" --target room.bk-1974      # refit from the stored measurement (no sweep)
-mpcal profile retarget "Desk" --target room.harman-style  # back: instant (fitted before)
-mpcal profile retarget "HD 650 (oratory1990)" --target headphone.harman-oe-2018 --json
+rtcal profile retarget "Desk" --target room.bk-1974      # refit from the stored measurement (no sweep)
+rtcal profile retarget "Desk" --target room.harman-style  # back: instant (fitted before)
+rtcal profile retarget "HD 650 (oratory1990)" --target headphone.harman-oe-2018 --json
 ```
 
 Format caveats: the codecs are checked against each format's documentation and source, never against the real
@@ -556,20 +556,20 @@ printed on import.
 #### profile autoeq search
 
 ```
-mpcal profile autoeq search [--json] [--store <dir>] [--cache <dir>] <query> [--form-factor <ff>] [--limit <n>]
+rtcal profile autoeq search [--json] [--store <dir>] [--cache <dir>] <query> [--form-factor <ff>] [--limit <n>]
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `<query>` | — | Model name or part of it (fuzzy; case, spacing and punctuation are ignored). |
-| `--cache <dir>` | `$MPCAL_AUTOEQ_CACHE`, else `~/Library/Caches/MonitorPower/AutoEq` | Download cache. |
+| `--cache <dir>` | `$RTCAL_AUTOEQ_CACHE`, else `~/Library/Caches/Roomtone/AutoEq` | Download cache. |
 | `--form-factor` | — | `over-ear`, `in-ear`, `earbud` (`unknown` is also accepted). |
 | `--limit <n>` | 20 | Maximum number of models. |
 
 #### profile autoeq import
 
 ```
-mpcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--source <measurer>] [--form-factor <ff>]
+rtcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--source <measurer>] [--form-factor <ff>]
                             [--name <name>] [--assign-device <device>] [--data-source <name>] [--refit-target <target>]
 ```
 
@@ -582,7 +582,7 @@ mpcal profile autoeq import [--json] [--store <dir>] [--cache <dir>] <model> [--
 | `--name` | `"<Model> (<source>)"` | Profile name. |
 | `--assign-device` | — | Also assign the profile to this output (name or UID of a present device). |
 | `--data-source` | — | Data-source qualifier for `--assign-device`, e.g. `"Headphones"`. |
-| `--refit-target <target>` | — | "Refit to my target": fit `PEQFitter`'s headphone preset to AutoEq's raw measurement curve (from the result CSV) against this MonitorPower target (id or file) instead of using AutoEq's own filters. The attribution and raw snapshot are kept; the notes say it was refitted. Resolved before any download; fails (exit 1) when AutoEq has no CSV for the result. JSON adds `refit` (target, filter count, preamp, band, error before/after). |
+| `--refit-target <target>` | — | "Refit to my target": fit `PEQFitter`'s headphone preset to AutoEq's raw measurement curve (from the result CSV) against this Roomtone target (id or file) instead of using AutoEq's own filters. The attribution and raw snapshot are kept; the notes say it was refitted. Resolved before any download; fails (exit 1) when AutoEq has no CSV for the result. JSON adds `refit` (target, filter count, preamp, band, error before/after). |
 
 ### history
 
@@ -606,8 +606,8 @@ output's oldest. Entries are referenced by id, a unique id prefix, or `latest`.
 
 ## Worked examples
 
-`M=.build/debug/mpcal` below. To try these without touching your real profiles, add `--store /tmp/mp-store` (or
-`export MPCAL_STORE=/tmp/mp-store`).
+`M=.build/debug/rtcal` below. To try these without touching your real profiles, add `--store /tmp/mp-store` (or
+`export RTCAL_STORE=/tmp/mp-store`).
 
 ### 1. Offline: saved recording → analysis → fit → Equalizer APO file
 
@@ -616,7 +616,7 @@ Channel 0 is the loopback and channel 1 the EMM-6. It was recorded at −12 dBFS
 `analyze`'s defaults. Nothing is played.
 
 ```sh
-M=.build/debug/mpcal
+M=.build/debug/rtcal
 $M analyze --recording measurements/rec-1795954494--12dBFS.wav --channel 1 --loopback-channel 0 \
   --mic-cal /Users/sam/Downloads/29652.txt --save listening.json
 ```
@@ -654,7 +654,7 @@ calibration.
 ### 2. AutoEq headphone import and assignment (network on first use)
 
 ```sh
-M=.build/debug/mpcal
+M=.build/debug/rtcal
 $M profile autoeq search "HD 600" --form-factor over-ear
 $M profile autoeq import "Sennheiser HD 600" --source oratory1990 \
   --assign-device "MacBook Pro Speakers" --data-source "Headphones"
@@ -662,7 +662,7 @@ $M profile resolve --device "MacBook Pro Speakers" --data-source "Headphones"
 ```
 
 Use the exact model name that `search` prints. The data-source name must be what macOS reports while the headphones are
-plugged in: check `mpcal devices` with them plugged in (the DATA SOURCE column). The app switches to this profile
+plugged in: check `rtcal devices` with them plugged in (the DATA SOURCE column). The app switches to this profile
 automatically when that output and data source become active, provided correction is on (unverified live). This
 example has not been run, because it needs the network.
 
@@ -675,7 +675,7 @@ This uses this Mac's wiring (BACKLOG "Hardware rig"): Scarlett output 1 → loop
 monitor, EMM-6 on input 2. Both outputs play the same sweep, so the loopback reference works:
 
 ```sh
-M=.build/debug/mpcal; CAL=/Users/sam/Downloads/29652.txt
+M=.build/debug/rtcal; CAL=/Users/sam/Downloads/29652.txt
 $M devices                                                        # find names/UIDs, check both run at the same rate
 $M measure --output "Scarlett 2i4 USB" --out-channel 0,1 \
   --input "Scarlett 2i4 USB" --in-channel 1 --loopback-channel 0 \
@@ -689,7 +689,7 @@ $M measure --output "Scarlett 2i4 USB" --out-channel 0,1 \
 ```
 
 For left/right: repeat with the left monitor's output (plus output 0 for the loopback) and save `left-pos1.json`,
-then `mpcal fit --measurement-left left-pos1.json --measurement-right right-pos1.json --target room.harman-style`.
+then `rtcal fit --measurement-left left-pos1.json --measurement-right right-pos1.json --target room.harman-style`.
 (On this rig the left monitor isn't wired yet; see the checklist.) See the
 [first-run checklist](first-run-checklist.md#4b-with-the-cli-longer-sweeps-repeats-left-and-right) for the full
 multi-position procedure (`average` → `fit` → `profile assign`). Without `--allow-physical-output`, or with `--level`

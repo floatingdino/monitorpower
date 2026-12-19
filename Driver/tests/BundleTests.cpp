@@ -1,9 +1,9 @@
-// Bundle-level tests: load the *built* MonitorPowerDevice binary into this process, call its
+// Bundle-level tests: load the *built* RoomtoneDevice binary into this process, call its
 // CFPlugIn factory, and drive it through the AudioServerPlugInDriverInterface function
 // table with a fake host, the same calls coreaudiod makes. Nothing here talks to the real
 // HAL or coreaudiod, plays audio or changes any system setting.
 //
-// Usage: bundle_tests <path to MonitorPowerDevice.driver/Contents/MacOS/MonitorPowerDevice>
+// Usage: bundle_tests <path to RoomtoneDevice.driver/Contents/MacOS/RoomtoneDevice>
 
 #include "DeviceConstants.hpp"
 
@@ -28,7 +28,7 @@
 #include <thread>
 #include <vector>
 
-using namespace mpdev;
+using namespace rtdev;
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -809,7 +809,7 @@ static void TestAbsentAtLoad()
 
     const Info info = ReadInfo();
     CHECK(info.ok);
-    CHECK(info.version == MPDEV_VERSION_STRING && info.version == kDriverVersion);
+    CHECK(info.version == RTDEV_VERSION_STRING && info.version == kDriverVersion);
     CHECK(info.protocol == kPresenceProtocol);
     CHECK(!info.published);
     CHECK(info.announcers == 0);
@@ -1041,7 +1041,7 @@ int main(int argc, char** argv)
         return 1;
     }
     using Factory = void* (*)(CFAllocatorRef, CFUUIDRef);
-    auto factory = reinterpret_cast<Factory>(dlsym(lib, "MonitorPowerDeviceEntryPoint"));
+    auto factory = reinterpret_cast<Factory>(dlsym(lib, "RoomtoneDeviceEntryPoint"));
     CHECK(factory != nullptr);
     if (!factory) {
         return 1;

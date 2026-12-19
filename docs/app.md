@@ -1,19 +1,19 @@
-# MonitorPower app (T14, with T13; T22 integration)
+# Roomtone app (T14, with T13; T22 integration)
 
-Code: `Sources/MPAppKit/` (all logic, state, view models, SwiftUI views — testable),
-`Sources/MonitorPowerApp/` (a small `@main` launcher), `scripts/bundle.sh`, `scripts/verify-bundle.sh`. Tests: `Tests/MPAppKitTests/`.
+Code: `Sources/RTAppKit/` (all logic, state, view models, SwiftUI views — testable),
+`Sources/RoomtoneApp/` (a small `@main` launcher), `scripts/bundle.sh`, `scripts/verify-bundle.sh`. Tests: `Tests/RTAppKitTests/`.
 
 ## Shape
 
 ```
-MonitorPowerApp (@main) ── AppLifecycleDelegate ── AppModel (main actor, @Observable)
-                                                    ├─ ProfileStore  (~/Library/Application Support/MonitorPower)
+RoomtoneApp (@main) ── AppLifecycleDelegate ── AppModel (main actor, @Observable)
+                                                    ├─ ProfileStore  (~/Library/Application Support/Roomtone)
                                                     ├─ ProfileResolver ──attached──► EngineControlling
                                                     ├─ TargetLibrary (built-ins + Targets/*.json)
                                                     ├─ MicCalLibrary (MicCalibrations/*)
                                                     ├─ SettingsStore (app-settings.json)
-                                                    ├─ AutoEqCatalog (actor; ~/Library/Caches/MonitorPower/AutoEq)
-                                                    ├─ SidetoneModel, ProcessedMicModel, InputFXModel (MPHost via HostServices)
+                                                    ├─ AutoEqCatalog (actor; ~/Library/Caches/Roomtone/AutoEq)
+                                                    ├─ SidetoneModel, ProcessedMicModel, InputFXModel (RTHost via HostServices)
                                                     └─ effects sync: active profile's AU chains → engine
    windows:  MenuBarView · WizardView(MeasurementWizardModel) · HeadphoneLibraryView(HeadphoneLibraryModel)
              · MoreWindowView(ProfileManagerModel, EffectsModel) · MicCalibrationView(MicTransferCalibrationModel)
@@ -29,16 +29,16 @@ Every system dependency is behind a protocol in `Services/Protocols.swift`, bund
 | `MeasurementAudioRunning` | `PlayRecordSession` (+ own −6 dBFS check) | `RefusingAudioRunner` | `FakeAudioRunner` (simulated loopback/room/noise/clipping) |
 | `PermissionProviding` | AVCaptureDevice (+ private TCC preflight, diagnostics only) | never prompts | `FakePermissions` |
 | `FileTrashing` | `FileManager.trashItem` | same | moves into a scratch dir |
-| `LoginItemControlling` | `SMAppService.mainApp`, only with `MP_ENABLE_LOGIN_ITEM=1` and the app in /Applications | deferred | fake |
+| `LoginItemControlling` | `SMAppService.mainApp`, only with `RT_ENABLE_LOGIN_ITEM=1` and the app in /Applications | deferred | fake |
 | `AutoEqTransport` | `URLSessionAutoEqTransport` | same (only on user action) | in-memory routes |
 | `HostServices.effects` (`EffectsHosting`) | `LiveEffectsHost`: `PluginCatalogue` + `OutputEffects` → `EngineControlling.installEffects` | `InertEffectsHost` (nothing instantiated) | `InertEffectsHost(catalogue:)` records applies |
-| `HostServices.sidetone` (`SidetoneProviding`) | MPHost `Sidetone` | refuses | `FakeSidetoneProvider` |
+| `HostServices.sidetone` (`SidetoneProviding`) | RTHost `Sidetone` | refuses | `FakeSidetoneProvider` |
 | `HostServices.processedMic` | `PassthroughEngine` → Mic Feed | not installed, refuses | fake |
 | `HostServices.defaultInput` (`DefaultInputSwitching`) | sets `kAudioHardwarePropertyDefaultInputDevice` (explicit click only) | reads, never writes | in-memory fake |
-| `HostServices.inputMetering` | MPAudio `InputLevelMeter` (input-only IOProc) | refuses | fake meter |
+| `HostServices.inputMetering` | RTAudio `InputLevelMeter` (input-only IOProc) | refuses | fake meter |
 | `DeviceConditionProviding` (T33, passed to `makeSetupAssistant`, not in `AppEnvironment`) | `LiveDeviceConditions`: `AudioDevice.hogModeOwnerPID` + app name, read-only | same | `FakeConditions` / `PreviewHogConditions` |
-| `AppEnvironment.coverage` (`CoverageProbing`, T42; nil = live) | `LiveCoverageProbe`: MPAudio `AudioCoverage.snapshot` + `AudioCoverageMonitor` listeners, app names/icons from `NSRunningApplication`, read-only | same | `FakeCoverageProbe` / `StaticCoverageProbe` |
-| `HostServices.inputFX` (`InputFXHosting`, T27) | `LiveInputFXHost`: one MPHost `InputFXSession` per input device | `InertInputFXHost` (refuses) | `InertInputFXHost(simulateRunning: true)` records applies |
+| `AppEnvironment.coverage` (`CoverageProbing`, T42; nil = live) | `LiveCoverageProbe`: RTAudio `AudioCoverage.snapshot` + `AudioCoverageMonitor` listeners, app names/icons from `NSRunningApplication`, read-only | same | `FakeCoverageProbe` / `StaticCoverageProbe` |
+| `HostServices.inputFX` (`InputFXHosting`, T27) | `LiveInputFXHost`: one RTHost `InputFXSession` per input device | `InertInputFXHost` (refuses) | `InertInputFXHost(simulateRunning: true)` records applies |
 
 T13 (auto-switching) is the resolver attached to a follow-default engine: on every default-output or
 data-source change the engine asks the resolver before audio starts on the new output; every store
@@ -81,7 +81,7 @@ LUFS-I tick (T75) after correction and effects; LUFS-I and its reset on the mete
 limiter, DSP load, latency and effects are on the menu-bar icon, T60) · coverage line (T42/T50) and, on the global
 fallback tap, "Level may be reduced (compatibility tap)" (T50) · **Hear yourself (sidetone)** switch, right-aligned
 (with the headphone confirmation prompt, latency and the "Muted: …" auto-mute state) · **Options…** · **Quit
-MonitorPower**. Edges (T73): every block shares the popover's 12 pt content insets; the compact meter's bar starts
+Roomtone**. Edges (T73): every block shares the popover's 12 pt content insets; the compact meter's bar starts
 at the plot well (`ResponsePlotView.leadingGutter(compact:)`, "OUT" sits in that gutter flush left like the Y tick
 labels), or on the left edge under the standalone spectrum; switches end on the right edge.
 
@@ -106,7 +106,7 @@ headphones without a mic → the same page with the AutoEq path (opens Headphone
 (`readiness: [ReadinessItem]`, states ok / warning / problem / unknown / notNeeded, one-line fix, optional
 `RecoveryAction` → `x-apple.systempreferences:` pane) covers System Audio Recording (`.unknown` shown honestly in release
 builds), Microphone, output/input sample-rate match, the default output (hog mode via `DeviceConditionProviding`,
-aggregate/multi-output, MonitorPower Output, chosen ≠ default) and the mic calibration file for the chosen input. Live:
+aggregate/multi-output, Roomtone Output, chosen ≠ default) and the mic calibration file for the chosen input. Live:
 `observeChanges()` (device stream) in the window's `.task`, refresh on app activation and "Check again". Read-only by
 construction: only `microphone()` / `systemAudioRecording()` are called (never `requestMicrophone()`), no engine start,
 no audio I/O. First run: `AppSettings.setupAssistantSeen` (false until the window appeared once; settings files from
@@ -130,17 +130,17 @@ step.
    raises the ceiling up to −6 dBFS. Left/right mode plays the burst on both speakers + loopback output at once
    (reads at least as hot as each single-speaker sweep). The estimated playback time is repeated here.
    Any change of level or signal path invalidates the reading. "Show live input level" (explicit click; may ask for
-   the microphone permission once) runs MPAudio's `InputLevelMeter` on the mic (and loopback) channel: an input-only
+   the microphone permission once) runs RTAudio's `InputLevelMeter` on the mic (and loopback) channel: an input-only
    IOProc, nothing is played; it stops when leaving the step, changing the input or starting a sweep.
 3. *Measure* (T34, `GuidedMeasureStep` in `Views/MeasurePositionViews.swift`): position-count picker (Centre only /
-   3 / 5 / 9) and a top-down `PositionMapView` of numbered spots from `MPMeasure.MeasurementSpotLayout` (centre first,
+   3 / 5 / 9) and a top-down `PositionMapView` of numbered spots from `RTMeasure.MeasurementSpotLayout` (centre first,
    then left, right, front, behind, diagonals; 40 cm apart, clamped to 30–50 cm), the next spot highlighted, with the
    spot's instruction, an ear-height hint and a mic-angle reminder from the selected cal file's `orientation`
    (90° → point at the ceiling; 0° → at the speakers / the midpoint in left/right mode; unknown → "same way at every
    spot"). One click per position (left/right mode sweeps left then right, and keeps the pair only when both passes
    succeeded). Every finished position (`PositionTake`) updates the running power average (`outcome`, and
    `rightOutcome`) and the overlay plot (`positionOverlayPlot(right:)`: each position thin, the average bold, target).
-   `MPMeasure.PositionConsistency.check` compares each position with the dB average of the others (1/3-octave
+   `RTMeasure.PositionConsistency.check` compares each position with the dB average of the others (1/3-octave
    smoothed, level-aligned over 200 Hz–1 kHz, within the common usable range up to 16 kHz): more than 6 dB above
    1 kHz flags the spot ("check the mic is pointing the same way"); more than 6 dB below 1 kHz is reported as normal
    for bass. Each position can be **Redo**ne (replaces it) or **Drop**ped (skipped; "Measure again" brings it back);
@@ -156,7 +156,7 @@ step.
    returns to the level step; it never changes level or ceiling and plays nothing.
 5. *Fit*: type (room / headphones, from the target's category), max filters, max boost, "only correct the
    trustworthy range" (default on → `FitConfig.fmin/fmax` clamped to `QualityReport.usableRange`, D3; left/right:
-   the intersection of both). Left/right adds separate vs linked (`MPFit.StereoFit`), the mid-band (300 Hz–3 kHz)
+   the intersection of both). Left/right adds separate vs linked (`RTFit.StereoFit`), the mid-band (300 Hz–3 kHz)
    level match and per-channel preamps sharing one headroom figure. Shows predicted plot, RMS error before → after,
    preamp, fitter warnings; name/kind/assignment. T32 honest scoring: the RMS figures cover the **correctable band**
    only (`FitResult.correctableBefore/After`: fit band minus `FitResult.regions`, the roll-off/edge-guard regions,
@@ -194,7 +194,7 @@ mic-calibration row, **No file? Calibrate a mic…**; the Options tab for calibr
 - *Setup*: output device + channels, physical-output confirmation (cleared on device change), input device, DUT channel
   (+ reference channel for side by side; must differ), reference cal from `MicCalLibrary` (import; **Invert** remembered
   per file in `AppSettings.invertedMicCalibrations`, as in the wizard), known source (profile `MeasurementSnapshot`s,
-  with the usable range/SNR from the stored quality report; imported `mpcal` measurement JSON with its quality data;
+  with the usable range/SNR from the stored quality report; imported `rtcal` measurement JSON with its quality data;
   REW/CSV via `ResponseFileParser`), sweep length, repeats (synchronous), sweeps per mic (1–4, each analysed separately
   and combined by `MicTransferInput.combining`, which enables the repeat-spread check), placement guidance per method.
   No reference cal is a warning, not a refusal (same as the CLI).
@@ -206,7 +206,7 @@ mic-calibration row, **No file? Calibrate a mic…**; the Options tab for calibr
   Substitution is a state machine `SubstitutionStage` reference → swap → dut → done: `confirmSwap()` is refused before the
   reference exists, measuring/level checks are refused during `swap`, the level/ceiling are locked once the reference was
   measured, and the new mic needs its own level check.
-- *Result*: `MicTransferCalibrator.derive` (the core `mpcal miccal` uses; no maths in the app) → trusted range, offset,
+- *Result*: `MicTransferCalibrator.derive` (the core `rtcal miccal` uses; no maths in the app) → trusted range, offset,
   repeat spread, ripple, the core's warnings and notes; `PlotModel.micCalibration` draws the held curve, the unheld curve
   dotted and shades the untrusted frequencies (`PlotModel.shadeUntrusted`). Core errors (e.g. no trusted range,
   normalisation out of span) are shown instead of a result and block saving. Changing the reference cal / Invert / known
@@ -223,19 +223,19 @@ AutoEq target, predicted), **Correction**: AutoEq's own filters or "Refit to <he
 `PEQFitter` `.headphone` on AutoEq's raw curve; the plot then shows raw / your target / refit prediction), attribution +
 licence notice (kept either way), import as profile, assign to an output/data source.
 
-**Options** window (`WindowID.more`, titled "MonitorPower Options"; "More" before T52): Profiles (top bar: current
+**Options** window (`WindowID.more`, titled "Roomtone Options"; "More" before T52): Profiles (top bar: current
 output's profile + Edit, New calibration… / Headphone library… / Setup assistant…; under it the full output monitor
 (T69: `OutputMonitorView(compact: false, showsSpectrum: false)` — meter, peak (dBTP, T76), LUFS-I (T75: click or
 the accessibility action "Reset" restarts it; tooltip shows how long it has integrated), latency, DSP load, effects, limiter;
 the live spectrum is drawn behind the editor's plot when the profile shown is the one playing); list, rename, duplicate, move to Trash, **Target** picker (T28, below), manual PEQ table + preamp with live plot,
 headroom warning, live audition through the running engine, export as Equalizer APO / REW / CamillaDSP /
-.mpprofile / FIR WAV, import text or .mpprofile) · Devices (assignment table incl. data source, per-rule
+.rtprofile / FIR WAV, import text or .rtprofile) · Devices (assignment table incl. data source, per-rule
 bypass, default profile, global bypass) · Targets (list, import, remove) · **Effects** (per-profile Audio Unit chain: pick a profile, rows "before the correction EQ" /
 "after the correction EQ" with on/off, mix, move up/down, move before/after EQ, Edit… (plug-in window or generic
 parameter list, only on click), remove; "Add effect" menu from the catalogue grouped by manufacturer, Apple first,
 others "runs isolated"; missing plug-ins keep their settings) · **Microphones** (tag `monitoring`; called "Monitoring" before T70. Sidetone: toggle, level, low cut,
 mute, latency + guidance, confirmed outputs; processed microphone, shown only when the T18 driver is installed:
-microphone + channel, "Send to MonitorPower Mic", input effects, "Use for all apps" = make MonitorPower Mic the
+microphone + channel, "Send to Roomtone Mic", input effects, "Use for all apps" = make Roomtone Mic the
 default input, restored on disable/quit/next launch; **input effects**, T27: per-input strips, below) · Settings (launch at login, **Match loudness when bypassed**, keyboard shortcuts, **About** (T61: version from
 `CFBundleShortVersionString`/`CFBundleVersion`, "Development build" unbundled; SwiftUI `Link`s from `Support/AppLinks.swift`
 to the GitHub releases, new issue and repository pages — no network request by the app, no auto-update), sample rate / buffer / latency /
@@ -257,9 +257,9 @@ Headphones"), its own effect chain (same rows and plug-in editor as the Effects 
 device + pair or single channel, follows pan), **Sidetone** (no pan), **Processed mic** (only with the driver), each
 with level and on/off. "Not processed: In 5, …" lists inputs in no strip. **Run input effects** starts/stops the device.
 
-* Persistence: `input-strips.json` in the support directory (`AppPaths.inputStripsFile`, MPHost `InputStripStore`),
+* Persistence: `input-strips.json` in the support directory (`AppPaths.inputStripsFile`, RTHost `InputStripStore`),
   every edit saved at once; separate from profiles. Never started automatically (not at launch, never in safe mode).
-* While running, every edit goes to the host (serialised, newest wins); MPHost applies controls lock-free, edits
+* While running, every edit goes to the host (serialised, newest wins); RTHost applies controls lock-free, edits
   chains in place and swaps strip programs without restarting I/O. An invalid grouping (e.g. a channel in two
   strips) is shown and not handed over; the last valid setup keeps running.
 * Safety, stricter than the policy (like the sidetone): routes to a physical output are left out of what the engine
@@ -279,7 +279,7 @@ with level and on/off. "Not processed: In 5, …" lists inputs in no strip. **Ru
     └──────── error + recovery button ◄──── [Failed: permission, hog, …]     ▼
                                                                          engine.stop()
   launch, intro acknowledged && !safe mode → [Starting] directly, every time (T53: no master off; the old
-  persisted AppSettings.engineEnabled is ignored). Default output = MonitorPower Output → refused, started by itself
+  persisted AppSettings.engineEnabled is ignored). Default output = Roomtone Output → refused, started by itself
   once a real output becomes the default.
 ```
 
@@ -294,7 +294,7 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
   button only goes to the Measure step; the capture starts from its own **Start** (`startMovingMic()`;
   `measureNextPosition()` is an alias). **Stop** (`stopMovingMic()`) ends after the current segment and keeps the
   result if ≥ 2 frames were captured (else a plain error, nothing kept); **Redo** (`redoMovingMic()`) captures again.
-- **Signal** (`MPMeasure.PeriodicPinkNoise`): one 32768-sample period (0.68 s at 48 kHz, 65536 at 96 kHz) whose line
+- **Signal** (`RTMeasure.PeriodicPinkNoise`): one 32768-sample period (0.68 s at 48 kHz, 65536 at 96 kHz) whose line
   spectrum is set exactly (power ∝ 1/f from 20 Hz to min(22 kHz, 0.95·Nyquist), random phases, 12 rounds of clip +
   magnitude restore → crest ≈ 10 dB), peak scaled to the checked level and hard-limited to it.
 - **Capture** (`MovingMicPlan`): 1.5 s silent pre-roll, then ≈ 1.22 s play+record segments (0.2 s settle + 2 frames),
@@ -302,7 +302,7 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
   confirmation, safe mode, the `LiveAudioRunner` −6 dBFS hard check), the noise continuing across segments. Left/right
   mode alternates the speakers segment by segment so both are averaged over the same path. Segments exist because
   `PlayRecordSession` has no streaming callback; the live spectrum therefore updates once per segment (≈ 1 Hz, not
-  2 Hz) and each segment loses 0.2 s to settling plus the device start-up time. A streaming capture API in MPAudio
+  2 Hz) and each segment loses 0.2 s to settling plus the device start-up time. A streaming capture API in RTAudio
   would remove both.
 - **Estimator** (`MovingMicAverager`): rectangular frames of exactly one period (hop ½ period, mean removed), so a
   steady-state frame is the exact line spectrum H·C. |H(f)|² = Σ_bins Σ_frames |Y|² ÷ Σ_bins Σ_frames |R|² over the
@@ -314,13 +314,13 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
   spectrum (no deconvolution gain: fail < 10 dB = +0.4 dB bias, warn < 20 dB), usable range = longest run of the
   1/3-octave-smoothed SNR ≥ 10 dB; `recommendation` and `irPeakToNoiseDB` are nil. "Moved too little/too fast" is not
   detected.
-- **Accuracy** (`Tests/MPSimTests/T38MovingMicSimTests`): `MPSim.MovingMicSimulation` cross-fades six positions of
+- **Accuracy** (`Tests/RTSimTests/T38MovingMicSimTests`): `RTSim.MovingMicSimulation` cross-fades six positions of
   `bookshelfSmallRoom` (modes, reflections, reverberant tail) along a 12 s loop; its exact spatial average is the time
   average of |Σ wₖ(t)Hₖ(f)|². A 24.5 s capture (20 segments) matches it within 0.06 dB max / 0.02 dB RMS from 30 Hz
   to 16 kHz on the 1/12-octave grid (test tolerance 0.5 dB max, 0.2 dB RMS). Not verified in a real room.
 - **Result**: the capture becomes one `PositionTake` (spot 1) per speaker, so Result/Fit/Save are unchanged;
   `MeasurementOutcome.movingMic` adds a line to the result details, the snapshot gets `method: .movingMic`
-  (`MPProfile.MeasurementMethod`; sweeps record `.sweep`) and the label "Moving-mic average (N s)". **Verify** keeps
+  (`RTProfile.MeasurementMethod`; sweeps record `.sweep`) and the label "Moving-mic average (N s)". **Verify** keeps
   using a sweep at the mic's current position, compared against a fit made from the area average (the step says so).
 - Not for iPhone mics: stationary-noise suppression would attack exactly this signal (`docs/iphone-mic-spike.md` §3).
 
@@ -339,15 +339,15 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
   (scales louder signals down) and re-checked by `LiveAudioRunner`.
 - **Physical outputs** need the confirmation checkbox; only then is `allowPhysicalOutput` set on the
   request. Virtual devices never set it.
-- **"MonitorPower Output" is never corrected into** (T23): when it is the default output the menu shows a warning,
+- **"Roomtone Output" is never corrected into** (T23): when it is the default output the menu shows a warning,
   `startEngine` refuses before calling the engine ("Pick your real output" + Sound settings), and `CorrectionEngine`
   itself refuses it (`unsupportedOutputDevice` with `virtualOutputRefusalReason`, mapped to the same message) if
   the default switches to it while running. The driver fallback path is not built.
 - **Microphone permission** is requested only when the user clicks a play button.
 - **System Audio Recording** prompt only after the first-run explanation and the user's "Continue".
 - **Deletes go to the Trash** (profiles, targets, mic calibrations).
-- **Safe mode** `MP_APP_SAFE_MODE=1`: engine, audio runner and permission requests are replaced in
-  `AppEnvironment.live`, so no code path can reach them; `MP_APP_SUPPORT_DIR=<dir>` points all app data
+- **Safe mode** `RT_APP_SAFE_MODE=1`: engine, audio runner and permission requests are replaced in
+  `AppEnvironment.live`, so no code path can reach them; `RT_APP_SUPPORT_DIR=<dir>` points all app data
   (store, settings, targets, AutoEq cache) elsewhere.
 
 ## First-run permission flow
@@ -355,7 +355,7 @@ whose preconditions fail (setup problems, stale/clipping/silent level, unusable 
 1. User flips the switch → explanation card ("needs System Audio Recording … audio never leaves your Mac …
    if it stops, normal playback").
 2. "Continue" → `introAcknowledged` saved → `engine.start()` → `AudioDeviceStart` makes coreaudiod ask
-   TCC → macOS shows the System Audio Recording prompt for MonitorPower.app (text from
+   TCC → macOS shows the System Audio Recording prompt for Roomtone.app (text from
    `NSAudioCaptureUsageDescription`).
 3. Allowed: the first IO cycle arrives within the 2 s watchdog → running.
    Not answered in time / denied: `.systemAudioPermissionMissing` → card "Allow System Audio Recording"
@@ -367,19 +367,19 @@ Ad-hoc signatures change on every rebuild, so TCC grants can be lost between bui
 ## Bundling
 
 `scripts/bundle.sh [--release] [--sign <identity>] [--scratch-path <dir>] [--no-build]` →
-`dist/MonitorPower.app`: `Contents/MacOS/MonitorPower`, Info.plist (bundle id `com.monitorpower.app`,
+`dist/Roomtone.app`: `Contents/MacOS/Roomtone`, Info.plist (bundle id `com.roomtone.app`,
 `LSUIElement`, `LSMinimumSystemVersion` 14.4, both usage strings, version = git tag or 0.1.0, build =
-commit count, `MPGitCommit`), `Contents/Resources/MonitorPower_MPCurves.bundle`, hardened runtime with
+commit count, `RTGitCommit`), `Contents/Resources/Roomtone_RTCurves.bundle`, hardened runtime with
 `com.apple.security.device.audio-input`, ad-hoc unless `--sign` is given (timestamped then). Verifies with
 `plutil -lint` and `codesign --verify --strict --deep`.
 
-MPCurves resolves its resources itself (`MPCurvesResources`, T22): `Bundle.main.resourceURL` (`Contents/Resources`
+RTCurves resolves its resources itself (`RTCurvesResources`, T22): `Bundle.main.resourceURL` (`Contents/Resources`
 of the signed, relocated app) first, then SwiftPM's locations (next to `Bundle.main`, next to the binary/xctest),
 never trapping; `TargetCurve.availableBuiltIns()` is the non-trapping list the app uses (`BuiltInTargets.load()` is now
 a thin wrapper; the app's own CSV loader is gone).
 
 `scripts/verify-bundle.sh [--launch]` checks a built bundle: structure (executable, Info.plist keys, resources in
-`Contents/Resources`, nothing at the root, signature), `MonitorPower --list-targets` inside the bundle (all six
+`Contents/Resources`, nothing at the root, signature), `Roomtone --list-targets` inside the bundle (all six
 built-ins load from `Contents/Resources`), and with `--launch` a real safe-mode launch (scratch support dir) whose
 stderr must list the targets with "problems: none", then SIGTERM. Last run (T22, debug build): all checks pass.
 
@@ -395,7 +395,7 @@ submenu switch the profile's target:
   stashed under the current target before switching (shown as "(edited)").
 - **Refit from the measurement**: the other targets for the profile's kind (speakers: room / cinema / custom;
   headphones: headphone / custom). `AppModel.retargetProfile` refits the stored measurement off the main thread
-  through `ProfileRetargeting.refit` → `MPFit.CalibrationFit.run`, the function the wizard's fit runs, with the
+  through `ProfileRetargeting.refit` → `RTFit.CalibrationFit.run`, the function the wizard's fit runs, with the
   stored settings, so the result is identical to a fresh fit of that measurement to that target (tested for single,
   separate and linked L/R). **Refit** fits the active target again (replaces its cached fit).
 - The result is saved through `AppModel.save`; the store observer makes the resolver re-resolve, and a running engine
@@ -408,9 +408,9 @@ submenu switch the profile's target:
 
 ## Measurement history and drift warning (T37)
 
-- **Store** (`MPProfile.MeasurementHistoryStore`, `<support>/History/<uuid>.json`, next to `Profiles/`): one
+- **Store** (`RTProfile.MeasurementHistoryStore`, `<support>/History/<uuid>.json`, next to `Profiles/`): one
   `MeasurementHistoryEntry` per saved measurement — output (`HistoryOutput`: device UID + name, data source, channel
-  pair when it is one of the device's other aligned pairs), driven channels, date, origin (wizard / mpcal / profile /
+  pair when it is one of the device's other aligned pairs), driven channels, date, origin (wizard / rtcal / profile /
   imported), label, mic calibration (+ inverted), input device, sweep settings, quality summary (verdict, usable range,
   up to 5 notes), the profile it produced (id, name, target) and the mic-corrected response(s) per channel with their
   T34 per-position curves. Curves are magnitude-only log-grid curves (≤ 48 points/octave), never recordings. JSON with
@@ -420,12 +420,12 @@ submenu switch the profile's target:
   (`environment.trash`). Deleted/pruned curve ids are kept in `History/retired.json`.
 - **Migration**: `migrate(profiles:assignments:)` adds an entry (origin `profile`) for each *measured* profile whose
   snapshots no entry holds and that weren't retired; output = the profile's first assignment rule, else "Not assigned to
-  an output". It only reads profiles (tested byte-for-byte) and is idempotent; the History tab and `mpcal history` run it
+  an output". It only reads profiles (tested byte-for-byte) and is idempotent; the History tab and `rtcal history` run it
   on every load.
 - **Hooks**: `MeasurementWizardModel.saveProfile()` calls `recordHistory()` after a successful save
-  (`MeasurementWizardModel+History.swift`; a failure never blocks the save); `mpcal fit --save-profile` calls
+  (`MeasurementWizardModel+History.swift`; a failure never blocks the save); `rtcal fit --save-profile` calls
   `HistorySupport.recordFit`.
-- **Drift** (`MPProfile.MeasurementDrift`, pure): both curves 1/3-octave power-smoothed, level-aligned by their mean
+- **Drift** (`RTProfile.MeasurementDrift`, pure): both curves 1/3-octave power-smoothed, level-aligned by their mean
   difference over 200 Hz–2 kHz, then the max |difference| inside the profile's corrected band (its stored `FitConfig`
   `fmin`…`fmax` ∩ usable range, else the usable range, else 20 Hz–20 kHz) against the measurement the profile was fitted
   to (`fitRecipe.measurementIDs`). Channels pair by channel; a together curve vs an L/R reference uses their dB average.
@@ -451,9 +451,9 @@ corner it acts as a gentle tilt of the top octaves) on top of the fitted correct
 link. Shown in the menu under the Target submenu (`ActiveProfileToneTrims`, active profile of the current output) and
 in Options → Profiles under the Target picker (`ProfileToneTrimSection`); views in `Views/ToneTrimViews.swift`.
 
-- Model: `Profile.trims` (`MPProfile/ToneTrims.swift`). The pure composition `Profile.applyingTrims(headroom:)` gives
+- Model: `Profile.trims` (`RTProfile/ToneTrims.swift`). The pure composition `Profile.applyingTrims(headroom:)` gives
   fitted EQ + trim shelves per channel with the preamp lowered by `max(0, headroom(fitted) − headroom(fitted+shelves))`
-  (never raised by a cut); zero trims return the profile unchanged. `ToneTrimming.effective` (MPAppKit) passes MPFit's
+  (never raised by a cut); zero trims return the profile unchanged. `ToneTrimming.effective` (RTAppKit) passes RTFit's
   `PEQFitter.preamp(for:sampleRate:)` (memoised).
 - Live path: `AppModel.setTrims(_:forProfile:)` / `setActiveTrim` / `ProfileManagerModel.setTrim` save the profile at
   once (editor: independent of the draft's Save, the draft's trims follow without marking it dirty). The store
@@ -465,10 +465,10 @@ in Options → Profiles under the Target picker (`ProfileToneTrimSection`); view
   bass trim then gets a cancelling low shelf at the lowest corner ≥ the edge that keeps the trim's gain ≤ 1 dB below it;
   the UI shows "Bass boost kept above … Hz". Imports (no measurement) apply as set.
 - T28 retarget/cached fits only replace the fitted filters; trims never enter `targetFits`.
-- Export (`ProfileIO.export`): filter formats and FIR get the shelves + recomputed preamp; `.mpprofile` keeps `trims`.
-  The codecs' own `export(_ profile:)` compose trims too (`Profile.trimsAppliedForExport`, MPCore-only steady-state
-  headroom), so `mpcal profile export` includes them; its preamp can differ from the app's by the sweep-overshoot term.
-- Tests: `MPProfileTests/T35ToneTrimTests`, `MPEngineTests/T35ToneTrimEngineTests`, `MPAppKitTests/T35ToneTrimAppTests`.
+- Export (`ProfileIO.export`): filter formats and FIR get the shelves + recomputed preamp; `.rtprofile` keeps `trims`.
+  The codecs' own `export(_ profile:)` compose trims too (`Profile.trimsAppliedForExport`, RTCore-only steady-state
+  headroom), so `rtcal profile export` includes them; its preamp can differ from the app's by the sweep-overshoot term.
+- Tests: `RTProfileTests/T35ToneTrimTests`, `RTEngineTests/T35ToneTrimEngineTests`, `RTAppKitTests/T35ToneTrimAppTests`.
   Not previewed (no `PreviewRenderer` scene added) and not heard on real outputs.
 
 ## Channel alignment (T43)
@@ -477,7 +477,7 @@ Per-channel **Level** (±6 dB), **Delay** (0–10 ms, with the cm equivalent at 
 under the tone trims (`ProfileChannelAlignmentSection`, `Views/ChannelAlignmentViews.swift`; sliders/fields/checkboxes
 with accessibility labels and values).
 
-- Model: `Profile.alignment` (`MPProfile/ChannelAlignment.swift`, JSON key `alignment`, omitted when neutral). Engine
+- Model: `Profile.alignment` (`RTProfile/ChannelAlignment.swift`, JSON key `alignment`, omitted when neutral). Engine
   behaviour, headroom and the bypass decision: docs/engine.md → Per-channel alignment.
 - Live path (as T35): `AppModel.setAlignment(_:forProfile:)` (levels snapped to 0.5 dB, delays to 0.01 ms) and
   `ProfileManagerModel.setChannelLevel/Delay(ms:|centimetres:)/Inverted/resetAlignment` save at once without dirtying
@@ -490,9 +490,9 @@ with accessibility labels and values).
   `reliable`); `saveProfile` applies it. The L/R level match stays in the fitted preamps (retarget recomputes it), so
   it is not copied into the level field. Moving-mic captures (no arrival times) offer nothing.
 - Export: `ProfileIO.export` now returns warnings (REW: delay/polarity can't be written; one channel only), shown in the
-  editor notice; `mpcal profile export` adds the REW warning.
-- Tests: `MPProfileTests/T43ChannelAlignmentTests`, `MPEngineTests/T43ChannelAlignmentTests`,
-  `MPAppKitTests/T43ChannelAlignmentAppTests`. Not previewed, not heard on real outputs.
+  editor notice; `rtcal profile export` adds the REW warning.
+- Tests: `RTProfileTests/T43ChannelAlignmentTests`, `RTEngineTests/T43ChannelAlignmentTests`,
+  `RTAppKitTests/T43ChannelAlignmentAppTests`. Not previewed, not heard on real outputs.
 
 ## Keyboard shortcuts and Shortcuts actions (T36)
 
@@ -518,11 +518,11 @@ acknowledged once, the hotkey queues the explanation (shown when the menu opens)
 (re)starts a stopped/failed engine; nothing stops the engine. `toggleBypass` / `ToggleBypassIntent` require running
 correction.
 
-**App Intents.** `Intents/MonitorPowerIntents.swift`: `ToggleCorrectionIntent`, `SetCorrectionIntent(enabled:)`,
+**App Intents.** `Intents/RoomtoneIntents.swift`: `ToggleCorrectionIntent`, `SetCorrectionIntent(enabled:)`,
 `ToggleBypassIntent`, `SetProfileIntent(profile:)` (assigns to the current output, like the menu picker),
 `GetCurrentProfileIntent` (returns `ProfileEntity?`), `ProfileEntity` + `ProfileEntityQuery` (`EntityStringQuery`
 over `AppModel.profiles`: by id keeping order, case/diacritic-insensitive name match, suggestions = all) and
-`MPAppKitIntentsPackage`; the app target declares `MonitorPowerAppIntentsPackage` including it. Intents run in the
+`RTAppKitIntentsPackage`; the app target declares `RoomtoneAppIntentsPackage` including it. Intents run in the
 app process; `Intents/IntentAppBridge.swift` hands them the model: the delegate registers it at init and marks it
 ready after `launch()`; an intent waits up to 10 s (`.appNotReady`). **When the app isn't running**, macOS launches
 it (background, it is an `LSUIElement` agent) to perform the intent, so the normal launch runs first (including
@@ -530,7 +530,7 @@ starting the engine). No intent sets `openAppWhenRun`.
 
 **Metadata.** SwiftPM has no App Intents step. `scripts/bundle.sh` (when `xcrun --find appintentsmetadataprocessor`
 succeeds) builds with `-emit-const-values` + `-const-gather-protocols-file` (Xcode 26's protocol list), then runs the
-processor twice like Xcode does for a static package: MPAppKit → `extract.actionsdata`, then MonitorPowerApp with
+processor twice like Xcode does for a static package: RTAppKit → `extract.actionsdata`, then RoomtoneApp with
 `--static-metadata-file-list` → `Contents/Resources/Metadata.appintents` (before signing). Missing tool or const values
 → warning, bundle continues without metadata. Checked by hand against scratch builds (debug and release): the output
 lists the 5 actions, `ProfileEntity` and `ProfileEntityQuery`, and the release binary keeps the intent types.
@@ -538,7 +538,7 @@ lists the 5 actions, `ProfileEntity` and `ProfileEntityQuery`, and the release b
 **Unverified:** hotkeys firing in the running app (Carbon registration was never exercised; tests use a fake
 registrar), the recorder UI, the intents appearing in or running from Shortcuts (needs `bundle.sh` + signing and a
 look at Shortcuts.app; if they don't appear, re-login so the metadata is re-indexed), whether the runtime accepts
-intent types defined in the statically linked MPAppKit module, launch-on-demand by an intent.
+intent types defined in the statically linked RTAppKit module, launch-on-demand by an intent.
 
 ## Coverage indicator (T42)
 
@@ -548,9 +548,9 @@ A menu line under the output section, shown only while correction is on: "All au
 section (`CoverageModel.notesTitle`): "Playing to other outputs (not corrected)" on the device-stream tap, "Moved to
 the corrected output" on the global fallback.
 
-- **Classification** is MPAudio's pure `AudioCoverage.classify(Snapshot, context:)` over plain values (processes with
+- **Classification** is RTAudio's pure `AudioCoverage.classify(Snapshot, context:)` over plain values (processes with
   PID, bundle ID, `IsRunningOutput`, output devices; output devices with transport and hog-mode owner; the default
-  output). Rules, first match wins: ours (own PID, `com.monitorpower.*`) → never listed; holds a device in hog mode →
+  output). Rules, first match wins: ours (own PID, `com.roomtone.*`) → never listed; holds a device in hog mode →
   `hogMode`; idle → skipped; on the exclusion list → `excluded`; plays to an aggregate/Multi-Output default →
   `unsupportedOutput` (plus a device-level `unsupportedDefaultOutput` row); plays only to other devices →
   `otherDevice` when the tap is limited to the corrected device (`TapScope.correctedDeviceOnly`), `redirected` with the
@@ -609,10 +609,10 @@ the corrected output" on the global fallback.
   from solid to long dashes (it used to share "solid" with Measured).
 - **Display smoothing.** `DisplaySmoothing` = None / 1/6 octave (default, the previous look) / 1/3 octave /
   Psychoacoustic, persisted as `AppSettings.plotSmoothing`, shared by all windows through `PlotDisplayPreferences`
-  (environment, created in `MonitorPowerScenes`). Factories keep the unsmoothed, level-shifted curve in
+  (environment, created in `RoomtoneScenes`). Factories keep the unsmoothed, level-shifted curve in
   `PlotTrace.source` for Measured / Predicted / Verified / Left / Right (targets, EQ curves and mic calibrations are not
   re-smoothed); the view draws `model.displayed(with:)`. Display only: fitted, verified and stored data never change.
-  1/6 and 1/3 reuse MPCore's power smoothing; psychoacoustic is `PsychoacousticSmoothing` (MPAppKit): 1/3 octave ≤
+  1/6 and 1/3 reuse RTCore's power smoothing; psychoacoustic is `PsychoacousticSmoothing` (RTAppKit): 1/3 octave ≤
   100 Hz, 1/6 octave ≥ 1 kHz, linear in log-frequency between, cubic mean of linear pressure `(mean |H|³)^(1/3)`
   (REW's description). Long FFT responses are reduced by `PlotTrace.compact` (14 Hz–28 kHz; > 2048 points → 1/48
   octave, 96 points/octave), so "None" means plot resolution. The selector is a small menu under non-compact plots
@@ -658,14 +658,14 @@ the corrected output" on the global fallback.
 Duplicate / Rename / Export CSV) and **New custom target…** in Options → Targets, and **Edit…** next to the wizard's target
 picker open a sheet (`TargetEditorView`, model `TargetEditorModel`).
 
-- Model (`MPCurves.EditableTarget`): nodes (Hz, dB) joined by a monotone cubic (Fritsch–Carlson / PCHIP) in
+- Model (`RTCurves.EditableTarget`): nodes (Hz, dB) joined by a monotone cubic (Fritsch–Carlson / PCHIP) in
   log2-frequency — through every node, continuous slope, never above/below the two nodes it joins (no overshoot), held
   flat outside the end nodes. Valid: 20 Hz–20 kHz, ±20 dB, ≥ 2 nodes, strictly ascending (≥ 1/96 octave apart).
   The fitter gets an ordinary tabulated `TargetCurve` sampled at 1/48 octave plus every node, refined on steep stretches (≈ 0.01 dB from the smooth
   curve). Starting from a built-in/imported target resamples it at 31 points (≈ 1/3 octave) and simplifies to the fewest
   nodes within 0.25 dB of that resampled curve (greedy refinement + pruning).
 - Optional **Limit correction to** (`TargetCorrectionLimit`) is stored on the curve (`TargetCurve.correctionLimit`) and
-  intersects the fit band of every fit to it (`ProfileRetargeting.settings(_:limitedTo:)`, mpcal `fit` and
+  intersects the fit band of every fit to it (`ProfileRetargeting.settings(_:limitedTo:)`, rtcal `fit` and
   `profile retarget`); the stored fit recipe keeps its full band, so retargeting elsewhere is unaffected.
 - Saved through `TargetLibrary.saveUserTarget` as `user.<8 hex>` JSON in `Targets/` (stable id; the nodes ride along in
   `TargetCurve.editorData`, so the curve reopens exactly); `rename`, `duplicate` (any target → editable copy),
@@ -716,7 +716,7 @@ transitions; wake from rest; no redraws at rest, one per LUFS-I step).
 
 ## Offscreen previews
 
-`MP_APP_SAFE_MODE=1 MP_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
+`RT_APP_SAFE_MODE=1 RT_APP_SUPPORT_DIR=<scratch> <app binary> --render-previews dist/previews` renders the main views
 with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` — no screen capture, no Screen Recording
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
@@ -737,9 +737,9 @@ rendering shows controls in their inactive-window look (grey switches/accents).
 ## Manual test script (with the user present)
 
 Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if testing launch at login
-(`MP_ENABLE_LOGIN_ITEM=1`). Monitors at a low volume.
+(`RT_ENABLE_LOGIN_ITEM=1`). Monitors at a low volume.
 
-1. Launch `dist/MonitorPower.app`. Menu-bar icon appears, no Dock icon, the menu shows the explanation card, current
+1. Launch `dist/Roomtone.app`. Menu-bar icon appears, no Dock icon, the menu shows the explanation card, current
    output shown.
 2. Continue → System Audio Recording prompt → Allow. Status "Correcting
    all Mac audio". Play music: no doubled/comb-filtered sound; flipping the switch off (bypass) changes the sound audibly only if a profile is
@@ -768,8 +768,8 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
     red, no sound from the speakers; unmute stays refused until headphones are back. On the Scarlett (monitors share
     outputs 1–2!) confirm only with the monitors muted.
 12. After installing the driver (`Driver/install.sh`): Options → Microphones shows "Processed microphone": pick the
-    EMM-6 input, Send to MonitorPower Mic, add AUNBandEQ, record "MonitorPower Mic" in QuickTime (EQ audible).
-    "Use for all apps" → System Settings → Sound → Input shows MonitorPower Mic; turn it off / quit → your previous
+    EMM-6 input, Send to Roomtone Mic, add AUNBandEQ, record "Roomtone Mic" in QuickTime (EQ audible).
+    "Use for all apps" → System Settings → Sound → Input shows Roomtone Mic; turn it off / quit → your previous
     input is back. Force-quit while it is the default, relaunch → previous input restored.
 
 ## Known gaps
@@ -782,17 +782,17 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 - The live engine path (tap → EQ → output, muting, switching, permission prompt inside the .app) is
   unverified, as in docs/engine.md; the safe-mode launch only proves the bundle starts.
 - Seen only as offscreen renders (`dist/previews`), never as live windows or with real hardware.
-- Effects, sidetone, processed mic and the live input meter are tested with fakes (and MPHost/MPAudio on the
+- Effects, sidetone, processed mic and the live input meter are tested with fakes (and RTHost/RTAudio on the
   virtual simulators); never with the real tap (permission), real headphones, the driver, or third-party plug-ins.
 - Effects are synced to the engine after the resolver switched profiles (the EQ switches first, plug-ins follow a
   moment later).
 - The processed-mic route does not restart itself at launch (it starts on the user's click); its input chain is
   edited as persisted state (no editor window for input plug-ins yet).
 - Verification applies the correction offline to the sweep (identical DSP), not through the system tap.
-- Input effects (T27) are tested with a fake host (view model) and MPHost on offline buffers + the Wing simulator;
+- Input effects (T27) are tested with a fake host (view model) and RTHost on offline buffers + the Wing simulator;
   never with a real interface, real headphones, the driver's Mic Feed or third-party plug-ins. The processed-mic
-  section and an input strip routed to the processed mic both feed MonitorPower Mic and are mixed there.
-- Per-channel (L/R) profiles: the wizard and `mpcal fit --measurement-left/-right` create them. The Options → Profiles
+  section and an input strip routed to the processed mic both feed Roomtone Mic and are mixed there.
+- Per-channel (L/R) profiles: the wizard and `rtcal fit --measurement-left/-right` create them. The Options → Profiles
   PEQ editor shows and edits only the left (base) channel; saving keeps the right channel's EQ unchanged (since T23;
   it used to make the profile linked). There is no editor for the right channel yet.
 - Retargeting (T28) is tested with the simulated room and synthetic measurements only. Profile notes keep the text
@@ -814,5 +814,5 @@ Run from a fresh `scripts/bundle.sh` build; move it to /Applications first if te
 `unknownFields["measurementQuality"]`; `ResponseAverager.average(alignment: ResponseLevelAlignment.none)`;
 `AutoEqIndex.resolve` (Return in the headphone search picks an exact/unique match: `selectBestMatch()`);
 `fetchProfileWithWarnings` (preview keeps the import warnings); `RecordedTake.init(PlayRecordResult)` (public T20 init);
-MPCurves' own resource accessor replaces the app's CSV loader. `ResponseFileParser.measurement` has no caller in the
+RTCurves' own resource accessor replaces the app's CSV loader. `ResponseFileParser.measurement` has no caller in the
 app (it only parsed response files in the removed loader).

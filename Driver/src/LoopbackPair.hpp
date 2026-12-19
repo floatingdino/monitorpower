@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: a loopback pair = one ring + one shared clock.
+// Roomtone virtual audio device: a loopback pair = one ring + one shared clock.
 //
 // The "sink" device of the pair (output-only) writes into the ring; the "source" device
 // (input-only) reads from it. Pure C++ (no libASPL), unit tested directly.
@@ -13,7 +13,7 @@
 #include <mutex>
 #include <string>
 
-namespace mpdev {
+namespace rtdev {
 
 class LoopbackPair
 {
@@ -76,4 +76,4 @@ private:
     int running_ = 0;
 };
 
-} // namespace mpdev
+} // namespace rtdev

@@ -1,4 +1,4 @@
-// Unit tests for the realtime core of the MonitorPower virtual device:
+// Unit tests for the realtime core of the Roomtone virtual device:
 // LoopbackRing, SharedClock and LoopbackPair. Plain executable for CTest; exit 0 = pass.
 
 #include "DeviceConstants.hpp"
@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-using namespace mpdev;
+using namespace rtdev;
 
 static int g_failures = 0;
 static int g_checks = 0;

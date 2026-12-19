@@ -2,8 +2,8 @@ import Foundation
 
 /// Collects conformance outcomes and writes the machine-readable report.
 ///
-/// Every `record` rewrites `<tmp>/MonitorPowerConformance/conformance-report.json` (+ `.md`), and,
-/// when the environment variable `MP_CONFORMANCE_REPORT=<path>` is set, the JSON to `<path>` and
+/// Every `record` rewrites `<tmp>/RoomtoneConformance/conformance-report.json` (+ `.md`), and,
+/// when the environment variable `RT_CONFORMANCE_REPORT=<path>` is set, the JSON to `<path>` and
 /// the Markdown table next to it (`<path>.md`). Rewriting on every record keeps the files complete
 /// whatever subset of tests (`--filter`) runs and in whatever order.
 final class ConformanceReport {
@@ -12,7 +12,7 @@ final class ConformanceReport {
     struct Note: Codable { var topic: String; var lines: [String] }
 
     struct Document: Codable {
-        var generator = "MonitorPower T10 ConformanceTests"
+        var generator = "Roomtone T10 ConformanceTests"
         var generatedAt: String
         var outcomes: [Conformance.Outcome]
         var notes: [Note]
@@ -24,7 +24,7 @@ final class ConformanceReport {
 
     static var defaultURL: URL {
         FileManager.default.temporaryDirectory
-            .appendingPathComponent("MonitorPowerConformance", isDirectory: true)
+            .appendingPathComponent("RoomtoneConformance", isDirectory: true)
             .appendingPathComponent("conformance-report.json")
     }
 
@@ -51,7 +51,7 @@ final class ConformanceReport {
         guard let data = try? enc.encode(doc) else { return }
         let md = Data(Self.markdown(doc).utf8)
         var targets = [Self.defaultURL]
-        if let p = ProcessInfo.processInfo.environment["MP_CONFORMANCE_REPORT"], !p.isEmpty {
+        if let p = ProcessInfo.processInfo.environment["RT_CONFORMANCE_REPORT"], !p.isEmpty {
             targets.append(URL(fileURLWithPath: p))
         }
         for url in targets {

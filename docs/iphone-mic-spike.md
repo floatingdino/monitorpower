@@ -4,7 +4,7 @@ Desk research only. No iPhone was tested and no audio was played or recorded. So
 
 ## Verdict: needs a hardware test, leaning no-go for the wizard's default path
 
-- **Not a no-go yet.** MonitorPower can already record from a second input device. `DuplexIOSession` builds a private
+- **Not a no-go yet.** Roomtone can already record from a second input device. `DuplexIOSession` builds a private
   aggregate with the output as clock main and the input drift-compensated. `AudioDevice` already knows the
   `continuityCaptureWired/Wireless` transports. The sweep and T26 substitution tools can measure an iPhone input as
   they are. Nothing in Apple's documentation says the stream is unusable.
@@ -13,8 +13,8 @@ Desk research only. No iPhone was tested and no audio was played or recorded. So
   user's choice only, and they apply to apps that use voice processing. The iOS path that HouseCurve and the
   published per-model curves rely on (`AVAudioSession.Mode.measurement`) can only be set from an app running on the
   iPhone. It can't be set from macOS. A generic per-model curve therefore has no proven link to the Continuity stream.
-- **What settles it:** the 15-minute test below, using the EMM-6 rig and the existing `mpcal measure` and
-  `mpcal miccal derive` commands. If the stream turns out to be linear, unprocessed and repeatable, T39 becomes an
+- **What settles it:** the 15-minute test below, using the EMM-6 rig and the existing `rtcal measure` and
+  `rtcal miccal derive` commands. If the stream turns out to be linear, unprocessed and repeatable, T39 becomes an
   "advanced input with an accuracy notice" feature, calibrated per phone through T26. It does not become the default
   "no measurement mic" path.
 
@@ -32,13 +32,13 @@ Desk research only. No iPhone was tested and no audio was played or recorded. So
   `…ContinuityCaptureWireless`. Apple's pages for them carry no description
   ([wired](https://developer.apple.com/documentation/coreaudio/kaudiodevicetransporttypecontinuitycapturewired),
   [wireless](https://developer.apple.com/documentation/coreaudio/kaudiodevicetransporttypecontinuitycapturewireless)).
-  `mpcal devices` already prints this transport.
+  `rtcal devices` already prints this transport.
 - No primary source states the sample rate, channel count or codec, or says whether the mic needs the camera session
   running. One third-party macOS project says the input is 48 kHz, but that is unverified
   ([iHearYou README](https://github.com/fumakill4/iHearYou)). WWDC23's tvOS session describes the phone mic as a
   separate audio-session port type (Continuity Microphone) but gives no format details
   ([WWDC23 10256](https://developer.apple.com/videos/play/wwdc2023/10256/)).
-- Our own constraint: MonitorPower never changes sample rates, and both devices must already run at the same rate
+- Our own constraint: Roomtone never changes sample rates, and both devices must already run at the same rate
   (user guide). If the iPhone input is fixed at 48 kHz, the Scarlett has to be set to 48 kHz in Audio MIDI Setup.
 
 ### 2. Processing: voice DSP, AGC, noise suppression, codec
@@ -53,7 +53,7 @@ Desk research only. No iPhone was tested and no audio was played or recorded. So
   [activeMicrophoneMode](https://developer.apple.com/documentation/avfoundation/avcapturedevice/activemicrophonemode)).
   Apple's help says the Mic Mode menu only appears in apps that support it
   ([Mac User Guide: mic modes](https://support.apple.com/guide/mac-help/mchle82b42f0)). In practice these are
-  voice-processing (VPIO) apps such as FaceTime. MonitorPower uses a plain HAL IOProc, so Mac-side voice processing
+  voice-processing (VPIO) apps such as FaceTime. Roomtone uses a plain HAL IOProc, so Mac-side voice processing
   should not be involved.
 - **The unknown is the phone side.** Apple says nothing about whether the iPhone runs AGC, noise suppression, a
   high-pass filter or a lossy codec on the stream it sends. A developer asked on Apple's forums how to read a Core
@@ -70,7 +70,7 @@ Desk research only. No iPhone was tested and no audio was played or recorded. So
 ### 3. Latency and clock
 
 - Apple staff say the delay before the first I/O cycle varies by transport and can't be predicted. Continuity Camera is
-  their example of a long one ([forum 829743](https://developer.apple.com/forums/thread/829743)). `mpcal measure`
+  their example of a long one ([forum 829743](https://developer.apple.com/forums/thread/829743)). `rtcal measure`
   records lead silence and finds the sweep by deconvolution, so a long but constant start delay costs nothing. A very
   long start delay could still clip the lead window, which the test checks.
 - Clock: the phone runs its own clock. Our two-device path drift-compensates the input to the output clock, the same
@@ -109,20 +109,20 @@ Desk research only. No iPhone was tested and no audio was played or recorded. So
 | Option | Effort | Notes |
 |---|---|---|
 | **Recommend a cheap calibrated USB mic** (miniDSP UMIK-1/-2, Dayton UMM-6; individually calibrated, roughly US$100) | S (docs + first-run assistant text) | Already fully supported: cal files load (research §3), and the two-device drift-compensated path works. This is the most reliable answer. |
-| **Import a HouseCurve measurement** | S–M | HouseCurve exports saved measurements as a mono 32-bit float WAV impulse response (48 kHz, peak at 250 ms, 1 s long). Export needs its paid Tuning Bundle ([file formats](https://housecurve.com/docs/manual/file_formats), [measurements tool](https://housecurve.com/docs/manual/measurements_tool)). We would need a small IR → response importer (FFT plus windowing, which MPMeasure already has). `fit` already accepts REW/CSV response tables, so a REW-style export from any phone app works today. The measurement uses HouseCurve's own stimulus and timing. |
+| **Import a HouseCurve measurement** | S–M | HouseCurve exports saved measurements as a mono 32-bit float WAV impulse response (48 kHz, peak at 250 ms, 1 s long). Export needs its paid Tuning Bundle ([file formats](https://housecurve.com/docs/manual/file_formats), [measurements tool](https://housecurve.com/docs/manual/measurements_tool)). We would need a small IR → response importer (FFT plus windowing, which RTMeasure already has). `fit` already accepts REW/CSV response tables, so a REW-style export from any phone app works today. The measurement uses HouseCurve's own stimulus and timing. |
 | **Companion iOS capture app** (records in `Mode.measurement`, sends the WAV to the Mac) | L | The only way to reach the native, documented low-processing path from our side. It needs a new iOS target, signing, a transfer channel and clock handling (the phone records independently, so it would need a sync chirp in the stimulus). Not worth it before the USB-mic and import options. |
 | **Continuity mic directly** | M if the test passes | See the verdict. Per-phone T26 cal required. Accuracy notice. Sweeps only. |
 
 ## Unknowns that only hardware can settle
 
-1. Whether the iPhone input can join MonitorPower's private aggregate, and its nominal rate and channel count.
+1. Whether the iPhone input can join Roomtone's private aggregate, and its nominal rate and channel count.
 2. Whether the level is linear (no AGC or limiter) across about 20 dB of sweep level.
 3. Whether stationary noise and slow sweeps are suppressed (noise suppression), and whether there is a high-pass
    filter or strong low-frequency roll-off.
 4. Whether the response is repeatable run to run and wired vs wireless (dropouts, codec artefacts).
 5. Whether a T26 substitution cal from the Continuity path transfers to a second position within about ±1.5 dB of the
    EMM-6.
-6. Whether Control Center offers a Mic Mode while `mpcal` records, and whether the phone moving during capture breaks
+6. Whether Control Center offers a Mic Mode while `rtcal` records, and whether the phone moving during capture breaks
    the connection (relevant to T38).
 
 ## Hands-on test plan (about 15 minutes, existing commands only)
@@ -133,13 +133,13 @@ The rig is as in `docs/first-run-checklist.md` §4: Scarlett out 1 = right monit
 machinery running for once: it serves as a probe for noise suppression.
 
 1. **Expose the device (2 min).** Connect the iPhone by USB, select it once under System Settings > Sound > Input,
-   then set the input back to what it was. Run `mpcal devices --inputs`. Note the iPhone's name, transport (should be
+   then set the input back to what it was. Run `rtcal devices --inputs`. Note the iPhone's name, transport (should be
    `continuityCaptureWired`), channels and sample rate. If the rate differs from the Scarlett's, set the Scarlett to
    the iPhone's rate in Audio MIDI Setup.
 2. **Reference (2 min).** EMM-6 on its stand at the listening position:
-   `mpcal measure --output Scarlett --out-channel 1 --input Scarlett --in-channel 1 --mic-cal ~/Downloads/29652.txt --level -20 --repeats 4 --allow-physical-output --save ref.json --label emm6-pos1`
+   `rtcal measure --output Scarlett --out-channel 1 --input Scarlett --in-channel 1 --mic-cal ~/Downloads/29652.txt --level -20 --repeats 4 --allow-physical-output --save ref.json --label emm6-pos1`
 3. **Swap (1 min).** Put the iPhone's bottom-edge mic exactly where the EMM-6 capsule was, bottom edge pointing at
-   the speaker, phone in landscape, screen off. Run `mpcal measure ... --input iPhone --in-channel 0 --dry-run` to
+   the speaker, phone in landscape, screen off. Run `rtcal measure ... --input iPhone --in-channel 0 --dry-run` to
    confirm the plan, including the private aggregate.
 4. **Linearity / AGC (3 min).** Run the same command at `--level -40`, `-30` and `-20`, each with `--repeats 2`
    and `--save iphone-m40.json`, `iphone-m30.json`, `iphone-m20.json`. *Pass:* the 1/3-octave summary moves 10 ± 0.5 dB per step above 100 Hz with the same
@@ -152,7 +152,7 @@ machinery running for once: it serves as a probe for noise suppression.
 6. **Wireless (2 min).** Unplug the cable, leaving the phone in place, and repeat the `-20` run with
    `--save iphone-wifi.json`. *Pass:* same as step 4 within 1 dB, and no dropouts or ragged high frequencies.
 7. **Calibrate and check transfer (3 min).**
-   `mpcal miccal derive --method substitution --dut iphone-m20.json --reference ref.json --save iphone-cal.txt`.
+   `rtcal miccal derive --method substitution --dut iphone-m20.json --reference ref.json --save iphone-cal.txt`.
    Note the trusted range, `reflectionRipple` and the warnings. Then move to a second spot about 50 cm away and run
    the EMM-6 measurement again, then the iPhone with `--mic-cal iphone-cal.txt`. *Pass:* the two 1/3-octave summaries
    agree within ±1.5 dB from 60 Hz to 10 kHz.

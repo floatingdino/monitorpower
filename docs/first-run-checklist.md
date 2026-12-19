@@ -8,7 +8,7 @@ Some ground rules first:
 
 - Keep the monitors **low** whenever you try something new, and have a way to cut sound immediately (the monitor
   volume knob, the Scarlett's monitor knob, or the menu-bar switch).
-- Everything here can be undone. MonitorPower never changes default devices, volumes or sample rates. The one
+- Everything here can be undone. Roomtone never changes default devices, volumes or sample rates. The one
   exception is "Use for all apps" in step 6, which sets the default input when you click it.
 - Note what you find. Results belong in `BACKLOG.md` and in the relevant design doc (`docs/engine.md` coverage matrix,
   `docs/driver.md` post-install checklist), or tell the coordinator agent so it can record them.
@@ -23,12 +23,12 @@ If something goes wrong at any point, see [If something goes wrong](#if-somethin
 granted. These tests are the first proof that the tap works.
 
 **Which app gets the permission:** whichever terminal app you run `swift test` from (Terminal, iTerm, or the Claude
-app). This grant is separate from the one `MonitorPower.app` will ask for in step 2.
+app). This grant is separate from the one `Roomtone.app` will ask for in step 2.
 
 1. Check that the virtual simulators are present (the test needs them):
    ```sh
    cd /Users/sam/code/monitorpower
-   swift build --product mpcal && .build/debug/mpcal devices
+   swift build --product rtcal && .build/debug/rtcal devices
    ```
    Expect `Wing Simulator` and `X32 Simulator` with transport `virtual`.
 2. Run the silent live test. It taps only the test process's own output to the X32 Simulator and renders through the
@@ -47,25 +47,25 @@ app). This grant is separate from the one `MonitorPower.app` will ask for in ste
 expected.
 
 **If no prompt ever appears for the terminal** (TCC can only prompt for an app that declares a System Audio
-Recording usage string, and terminals / the Claude app may not), run the same silent check inside MonitorPower
+Recording usage string, and terminals / the Claude app may not), run the same silent check inside Roomtone
 instead. It writes a JSON result and quits; no menu-bar icon, no correction engine, your profiles are untouched:
 ```sh
-scripts/bundle.sh                       # only if dist/MonitorPower.app predates the --live-selftest option
-open -W -n dist/MonitorPower.app --args --live-selftest "$PWD/selftest.json"
+scripts/bundle.sh                       # only if dist/Roomtone.app predates the --live-selftest option
+open -W -n dist/Roomtone.app --args --live-selftest "$PWD/selftest.json"
 cat selftest.json
 ```
-macOS asks MonitorPower for **Microphone** and then **System Audio Recording**; click **Allow** on both (it waits up to
-60 s; add `--env MP_LIVE_SELFTEST_WAIT=120` before the app path for longer). **Worked if:** `"outcome" : "pass"`, both
-`channels` with `maxErrorDB` below 0.5. `permissionMissing` means a prompt was denied or timed out: allow MonitorPower
-in System Settings and run it again. These grants belong to MonitorPower.app, so they also count for step 2 (until the
+macOS asks Roomtone for **Microphone** and then **System Audio Recording**; click **Allow** on both (it waits up to
+60 s; add `--env RT_LIVE_SELFTEST_WAIT=120` before the app path for longer). **Worked if:** `"outcome" : "pass"`, both
+`channels` with `maxErrorDB` below 0.5. `permissionMissing` means a prompt was denied or timed out: allow Roomtone
+in System Settings and run it again. These grants belong to Roomtone.app, so they also count for step 2 (until the
 next rebuild with ad-hoc signing, see step 9).
 
 **Optional, audible: the real product path.** This routes **all Mac audio** through the engine to the default output
-for 10 seconds (set `MP_LIVE_ENGINE_SECONDS` to change that), using whatever profile assignments are in
-`~/Library/Application Support/MonitorPower`. With no assignments it applies no EQ, so it should sound unchanged.
+for 10 seconds (set `RT_LIVE_ENGINE_SECONDS` to change that), using whatever profile assignments are in
+`~/Library/Application Support/Roomtone`. With no assignments it applies no EQ, so it should sound unchanged.
 Start some music at low volume first:
 ```sh
-MP_LIVE_ENGINE_TEST=1 swift test --filter testProductPathGlobalMutedTapToDefaultOutput
+RT_LIVE_ENGINE_TEST=1 swift test --filter testProductPathGlobalMutedTapToDefaultOutput
 ```
 It prints a status line every second (`running`, cycles, load, added latency). **Listen for** music that keeps playing
 without doubling, phasiness or a comb-filter sound (that would mean the original wasn't muted) and keeps playing after
@@ -76,7 +76,7 @@ database (docs/process-tap.md).
 
 ---
 
-## 2. First launch of `dist/MonitorPower.app`
+## 2. First launch of `dist/Roomtone.app`
 
 **Why:** nobody has seen the app's windows or heard it correct audio.
 
@@ -84,7 +84,7 @@ database (docs/process-tap.md).
    ```sh
    scripts/bundle.sh
    scripts/verify-bundle.sh            # expect "Bundle OK"
-   open dist/MonitorPower.app
+   open dist/Roomtone.app
    ```
    Expect a menu-bar icon and no Dock icon. The menu shows correction **off** and your current output (Scarlett 2i4
    USB).
@@ -96,10 +96,10 @@ database (docs/process-tap.md).
      icon's label and, as a fallback, the first time the menu is opened. Your existing settings file has no "seen"
      flag yet, so it also appears once on this machine.
 2. Flip the on/off switch. An explanation card appears. Click **Continue**, and macOS asks for System Audio Recording
-   for *MonitorPower*. Click **Allow**.
+   for *Roomtone*. Click **Allow**.
    - Worked if the status reads "Correcting <output name>" (running).
    - If you denied it or nothing happened: the card "Allow System Audio Recording" appears with "Open Privacy
-     Settings" and "Try Again", and audio keeps playing uncorrected. Allow MonitorPower in the list and click
+     Settings" and "Try Again", and audio keeps playing uncorrected. Allow Roomtone in the list and click
      Try Again.
 3. Play music at low volume. It must sound **unchanged** while no profile is assigned. Doubled or comb-filtered
    sound means the original isn't muted: switch correction off and note it.
@@ -108,7 +108,7 @@ database (docs/process-tap.md).
    assigned, bypass has no audible effect, which is expected.
 5. Quit from the menu while music plays. Music must **continue uncorrected**, with no more than about 0.5 s of
    silence. Relaunch: the engine starts again automatically, because it remembers that you enabled it.
-6. Optional robustness check: `kill -9 $(pgrep -x MonitorPower)` while music plays. Music must continue.
+6. Optional robustness check: `kill -9 $(pgrep -x Roomtone)` while music plays. Music must continue.
 7. Look at every window (menu, Options…, and from Options: New calibration…, Headphone library…, Setup assistant…) in light and dark mode. Check for clipped text, unreadable
    plot colours and broken layouts. Compare with the offscreen renders in `dist/previews/*.png` (built locally, not in
    git).
@@ -145,7 +145,7 @@ Also watch the menu's status line and output meter.
 | 8 | Multi-Output Device or your own aggregate as default | refused (unsupported output device) | select one in Audio MIDI Setup / Control Centre | |
 | 9 | Call apps (voice-processing ducking) | ducking lowers the tapped mix | FaceTime call while music plays | |
 | 10 | Default-output switch / unplug / sleep | rebuild within about 0.5 s plus start time | switch in Control Centre; unplug the Scarlett; sleep 1 min | |
-| 11 | Dry signal falls back | when MonitorPower dies, audio continues dry, never silence | `kill -9` the app while playing | |
+| 11 | Dry signal falls back | when Roomtone dies, audio continues dry, never silence | `kill -9` the app while playing | |
 
 **Worked if:** you have a filled-in table. Any "not covered" or "broken" row is a finding, not a failure on your part.
 Rows 2, 4, 5 and 6 decide whether the driver's fallback output (docs/engine.md, "What forces the virtual-device
@@ -166,7 +166,7 @@ fallback") is needed.
 | Input 1 | loopback cable from output 1 | Input 1 | `--loopback-channel 0` |
 | Input 2 | Dayton EMM-6 (phantom power), cal file `/Users/sam/Downloads/29652.txt` | Input 2 | `--in-channel 1` |
 
-The app numbers channels from 1, `mpcal` from 0.
+The app numbers channels from 1, `rtcal` from 0.
 
 **Before you start**
 
@@ -200,12 +200,12 @@ The app numbers channels from 1, `mpcal` from 0.
   analyser's own recommendation (it never changes the level).
 
 **The left monitor and the loopback.** BACKLOG records only the right monitor (output 2); output 1 carries the
-loopback cable. Since T23 both the app and `mpcal` can drive several outputs at once, so the loopback reference works
+loopback cable. Since T23 both the app and `rtcal` can drive several outputs at once, so the loopback reference works
 with the right monitor on its own (outputs 1 + 2 together). For separate left/right calibration the left monitor needs
 an output of its own. The Scarlett 2i4 has four outputs (1–4; 3–4 are the rear line outputs, if your unit exposes
 them in Audio MIDI Setup), so one option is: left monitor on output 3, keep the cable on output 1. Otherwise re-patch
 for the left speaker's run (e.g. left monitor on output 1 without a loopback) and measure it at the **same mic
-positions**. Check `mpcal devices` for the output count before deciding; this wiring is your call.
+positions**. Check `rtcal devices` for the output count before deciding; this wiring is your call.
 
 ### 4a. In the app (recommended for the first run)
 
@@ -246,11 +246,11 @@ positions**. Check `mpcal devices` for the output count before deciding; this wi
 
 ### 4b. With the CLI (longer sweeps, repeats, left and right)
 
-`mpcal measure` drives every listed output channel with the same sweep, so the loopback (output 1 = `0`) and a
+`rtcal measure` drives every listed output channel with the same sweep, so the loopback (output 1 = `0`) and a
 monitor can play together and `--loopback-channel 0` works. Plan first, then play:
 
 ```sh
-M=.build/debug/mpcal; CAL=/Users/sam/Downloads/29652.txt
+M=.build/debug/rtcal; CAL=/Users/sam/Downloads/29652.txt
 $M measure --output "Scarlett 2i4 USB" --out-channel 0,1 --input "Scarlett 2i4 USB" --in-channel 1 \
   --loopback-channel 0 --level -12 --duration 20 --mic-cal "$CAL" --allow-physical-output --dry-run   # plan only
 # AUDIBLE — same command without --dry-run, once per mic position (right monitor = output 2 = channel 1):
@@ -273,20 +273,20 @@ by the CLI appear in the app, because both use the same store.
 
 ### Verify step
 
-- Offline prediction: `mpcal verify --measurement R.json --target room.harman-style --profile "Desk L/R" --channel right`
+- Offline prediction: `rtcal verify --measurement R.json --target room.harman-style --profile "Desk L/R" --channel right`
   (and `--measurement L.json --channel left`). `verify` now clamps to the measurement's usable range by default and marks
   octaves outside it "not assessed". The room preset deliberately makes only gentle cuts above 300 Hz, so add
   `--band 70:300` to check what the fit was meant to achieve.
 - With the correction live (audible): re-measure with the engine running and the profile assigned, adding
-  `--compensate-preamp "Desk L/R"` to `mpcal measure` (it plays the sweep louder by the preamp and adds it back), then run
-  `mpcal verify --measurement remeasured.json --target room.harman-style --compensate-preamp "Desk L/R" --channel right --band 70:300`.
+  `--compensate-preamp "Desk L/R"` to `rtcal measure` (it plays the sweep louder by the preamp and adds it back), then run
+  `rtcal verify --measurement remeasured.json --target room.harman-style --compensate-preamp "Desk L/R" --channel right --band 70:300`.
   This is the manual form of T16, which is not built.
 
 **Worked if:** the result verdict is *pass* or *warn*, the trustworthy range starts at or below about 70 Hz, the fit
 shows a clear RMS improvement, verification passes in the band you chose, and it sounds better with correction on than
 in bypass.
 
-**Back out:** Options → Devices → trash icon on the Scarlett rule (or `mpcal profile unassign --device "Scarlett 2i4 USB"`),
+**Back out:** Options → Devices → trash icon on the Scarlett rule (or `rtcal profile unassign --device "Scarlett 2i4 USB"`),
 or switch correction off. Profiles go to the Trash when deleted.
 
 ---
@@ -296,22 +296,22 @@ or switch correction off. Profiles go to the Trash when deleted.
 1. Menu → **Headphones…** → search your model (e.g. "HD 600"). The first search downloads AutoEq's index (needs
    network, then cached). Pick a measurer, check the preview plot, click import, and assign it to the output the
    headphones use.
-   CLI equivalent: `mpcal profile autoeq search "HD 600"`, then
-   `mpcal profile autoeq import "Sennheiser HD 600" --assign-device "MacBook Pro Speakers" --data-source "Headphones"`.
+   CLI equivalent: `rtcal profile autoeq search "HD 600"`, then
+   `rtcal profile autoeq import "Sennheiser HD 600" --assign-device "MacBook Pro Speakers" --data-source "Headphones"`.
    Use the exact model name that the search lists. The data-source name must be what macOS reports when the
-   headphones are plugged in: check it with `mpcal devices` while they are plugged in.
+   headphones are plugged in: check it with `rtcal devices` while they are plugged in.
 2. With correction on, switch outputs (Control Centre) or plug the headphones in. The menu should show the new
    output and its profile within about 0.5 s, and the sound should change accordingly.
 
 **Important for this rig:** the Scarlett's headphone jack carries the same outputs 1–2 as the monitors, and macOS
-sees one device with no separate data source. MonitorPower **cannot tell Scarlett headphones from Scarlett
+sees one device with no separate data source. Roomtone **cannot tell Scarlett headphones from Scarlett
 monitors**, so there is no automatic switch there. Pick the profile manually in the menu. Auto-switch works where the
 headphones show up as their own device or data source: the Mac's built-in jack, USB headsets, Bluetooth headphones.
 
 **Worked if:** plugging or unplugging (or switching output) swaps the profile shown in the menu without you touching
 it.
 
-**Back out:** remove the rule in Options → Devices, or `mpcal profile unassign --device … --data-source …`.
+**Back out:** remove the rule in Options → Devices, or `rtcal profile unassign --device … --data-source …`.
 
 ---
 
@@ -321,35 +321,35 @@ Only needed for the processed microphone (other apps recording your EQ'd mic) an
 your admin password and restarts Core Audio, which **interrupts all audio for a few seconds**. Close audio apps first.
 
 ```sh
-Driver/build.sh          # already built once (Driver/build/MonitorPowerDevice.driver); rebuild + run its tests
+Driver/build.sh          # already built once (Driver/build/RoomtoneDevice.driver); rebuild + run its tests
 Driver/install.sh        # shows the exact commands, asks [y/N], then uses sudo
 ```
 
 **Worked if** (post-install checks you can do; the full list is docs/driver.md, "Post-install checklist"):
 
 ```sh
-pgrep -fl "Core Audio Driver (MonitorPowerDevice.driver)"      # a process is listed
-system_profiler SPAudioDataType | grep -A8 MonitorPower       # "MonitorPower Mic" (2 in) and "MonitorPower Output" (2 out)
+pgrep -fl "Core Audio Driver (RoomtoneDevice.driver)"      # a process is listed
+system_profiler SPAudioDataType | grep -A8 Roomtone       # "Roomtone Mic" (2 in) and "Roomtone Output" (2 out)
 ```
 
-- System Settings → Sound: **MonitorPower Mic** under Input and **MonitorPower Output** under Output. Neither hidden
+- System Settings → Sound: **Roomtone Mic** under Input and **Roomtone Output** under Output. Neither hidden
   helper device ("Mic Feed", "Output Return") appears.
 - Your default input and output are unchanged.
-- If nothing appears: `log show --last 5m --predicate 'process == "coreaudiod"' | grep -i -e monitorpower -e plugin`,
+- If nothing appears: `log show --last 5m --predicate 'process == "coreaudiod"' | grep -i -e roomtone -e plugin`,
   then a reboot as a fallback.
 - The remaining checks (Swift enumeration, bit-exact loopback, sample-rate switching) are developer tests. Ask the
   coordinator agent to run them once the driver is installed.
 
-**Do not select "MonitorPower Output" as your output.** Nothing in MonitorPower processes the audio sent to it yet
+**Do not select "Roomtone Output" as your output.** Nothing in Roomtone processes the audio sent to it yet
 (the fallback path is not built), so you would hear silence. If it is selected, the menu shows a warning and correction
 refuses to start ("Pick your real output"); that refusal has only been tested with fakes, since the driver isn't
 installed.
 
 Processed mic (app): Options → **Microphones** shows "Processed microphone" once the driver is detected. Choose the EMM-6
-input, click **Send to MonitorPower Mic**, optionally add an effect, then record "MonitorPower Mic" in QuickTime → New
-Audio Recording. "Use for all apps" makes MonitorPower Mic the default input. Turning it off or quitting restores your
+input, click **Send to Roomtone Mic**, optionally add an effect, then record "Roomtone Mic" in QuickTime → New
+Audio Recording. "Use for all apps" makes Roomtone Mic the default input. Turning it off or quitting restores your
 previous input, and so does the next launch after a crash. Apps pinned to the physical mic still get the raw signal.
-While MonitorPower isn't feeding it, MonitorPower Mic is **silent**.
+While Roomtone isn't feeding it, Roomtone Mic is **silent**.
 
 **Uninstall:**
 ```sh
@@ -386,9 +386,9 @@ device and data source in the app settings.
 1. Options → **Effects** → choose the profile that is playing → **Add effect** → *AUNBandEQ*, "after the correction
    EQ" → **Edit…** → pull a band down 12 dB (audible) → close the panel → toggle it off/on (no click) → move it before
    the EQ → quit and relaunch: the chain is restored.
-2. **Third-party plug-ins have never been loaded by MonitorPower.** The scan listed 13 on this Mac and none was
+2. **Third-party plug-ins have never been loaded by Roomtone.** The scan listed 13 on this Mac and none was
    instantiated. They load out of process ("runs isolated"), so Activity Monitor shows `AUHostingService`, and a crash
-   there should not take MonitorPower or your audio down. Expect licence or activation dialogs from commercial plug-ins
+   there should not take Roomtone or your audio down. Expect licence or activation dialogs from commercial plug-ins
    on first load. Add one, try Edit…, and note anything odd. No AUv3 effect is installed, so AUv3 is untested.
 3. Uninstall a plug-in that's in a chain (or test on a copy of a profile): the row shows "Missing plug-in — settings
    kept".
@@ -420,34 +420,34 @@ BACKLOG ("Host requirements": "Sign with the Developer ID identity in the keycha
 ## If something goes wrong
 
 **No sound, or wrong sound.**
-1. Menu-bar switch **off**, or **Quit** MonitorPower. Normal playback resumes: the tap and aggregate are private to
+1. Menu-bar switch **off**, or **Quit** Roomtone. Normal playback resumes: the tap and aggregate are private to
    the app and disappear with it.
-2. App unresponsive: `killall MonitorPower`, or Force Quit in Activity Monitor (`kill -9 $(pgrep -x MonitorPower)`
+2. App unresponsive: `killall Roomtone`, or Force Quit in Activity Monitor (`kill -9 $(pgrep -x Roomtone)`
    also works). Same effect.
-3. Still silent: check System Settings → Sound → Output. Make sure "MonitorPower Output" isn't selected (if the driver
+3. Still silent: check System Settings → Sound → Output. Make sure "Roomtone Output" isn't selected (if the driver
    is installed) and that the right device is. Check the Scarlett's monitor knob.
 4. Last resort: reboot, or restart Core Audio yourself (`sudo killall coreaudiod`; interrupts all audio for a few
    seconds).
 
-**Mic missing in other apps after using the processed mic:** relaunch MonitorPower (it restores the previous default
+**Mic missing in other apps after using the processed mic:** relaunch Roomtone (it restores the previous default
 input at launch), or pick your mic in System Settings → Sound → Input.
 
 **Remove assignments / stop a profile being applied:**
 - App: Options → **Devices** → trash icon on the rule; "Default profile" → No correction; or **Bypass all outputs**.
-- CLI: `mpcal profile unassign --device "Scarlett 2i4 USB"`, `mpcal profile default none`, `mpcal profile bypass on`.
+- CLI: `rtcal profile unassign --device "Scarlett 2i4 USB"`, `rtcal profile default none`, `rtcal profile bypass on`.
 
-**Where data lives** (the app and `mpcal` share it):
+**Where data lives** (the app and `rtcal` share it):
 
 | Path | Contents |
 |---|---|
-| `~/Library/Application Support/MonitorPower/Profiles/*.json` | profiles |
-| `~/Library/Application Support/MonitorPower/assignments.json` | per-device rules, default profile, bypass |
-| `~/Library/Application Support/MonitorPower/Targets/` | imported targets |
-| `~/Library/Application Support/MonitorPower/MicCalibrations/` | copies of imported cal files (app) |
-| `~/Library/Application Support/MonitorPower/app-settings.json` | app settings (engine on/off, sweep length, sidetone confirmations, …) |
-| `~/Library/Caches/MonitorPower/AutoEq/` | AutoEq downloads (safe to delete) |
+| `~/Library/Application Support/Roomtone/Profiles/*.json` | profiles |
+| `~/Library/Application Support/Roomtone/assignments.json` | per-device rules, default profile, bypass |
+| `~/Library/Application Support/Roomtone/Targets/` | imported targets |
+| `~/Library/Application Support/Roomtone/MicCalibrations/` | copies of imported cal files (app) |
+| `~/Library/Application Support/Roomtone/app-settings.json` | app settings (engine on/off, sweep length, sidetone confirmations, …) |
+| `~/Library/Caches/Roomtone/AutoEq/` | AutoEq downloads (safe to delete) |
 
-**Reset everything:** quit the app, then move `~/Library/Application Support/MonitorPower` and
-`~/Library/Caches/MonitorPower` to the Trash (Finder, so it's recoverable). To reset permissions, switch MonitorPower
+**Reset everything:** quit the app, then move `~/Library/Application Support/Roomtone` and
+`~/Library/Caches/Roomtone` to the Trash (Finder, so it's recoverable). To reset permissions, switch Roomtone
 off (or remove it with −) under Privacy & Security → Microphone and → Screen & System Audio Recording. To remove the
 driver, run `Driver/uninstall.sh`.

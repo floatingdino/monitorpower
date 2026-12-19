@@ -1,7 +1,7 @@
 # Process taps (system-wide capture) — T05 spike notes
 
-Code: `Sources/MPAudio/SystemAudioTap.swift` (tap + aggregate + IOProc), `AggregateDevice.swift`,
-`AudioPermissions.swift`. Tests: `Tests/MPAudioTests/SystemAudioTapTests.swift`.
+Code: `Sources/RTAudio/SystemAudioTap.swift` (tap + aggregate + IOProc), `AggregateDevice.swift`,
+`AudioPermissions.swift`. Tests: `Tests/RTAudioTests/SystemAudioTapTests.swift`.
 Verified on macOS 26.6 (Darwin 25.6), Apple Silicon, Xcode 26 toolchain, deployment target 14.4.
 
 ## API flow

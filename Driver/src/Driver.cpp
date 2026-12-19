@@ -1,10 +1,10 @@
-// MonitorPower virtual audio device: plug-in entry point and object tree.
+// Roomtone virtual audio device: plug-in entry point and object tree.
 //
 // Four devices in two loopback pairs (see docs/driver.md), published only while
-// MonitorPower.app is announced (Presence.hpp, T64):
+// Roomtone.app is announced (Presence.hpp, T64):
 //
-//   Mic pair     "MonitorPower Mic Feed" (hidden sink)  ->  "MonitorPower Mic" (visible source)
-//   Output pair  "MonitorPower Output" (visible sink)   ->  "MonitorPower Output Return" (hidden source)
+//   Mic pair     "Roomtone Mic Feed" (hidden sink)  ->  "Roomtone Mic" (visible source)
+//   Output pair  "Roomtone Output" (visible sink)   ->  "Roomtone Output Return" (hidden source)
 
 #include "DeviceConstants.hpp"
 #include "LoopbackDevice.hpp"
@@ -20,11 +20,11 @@
 #include <memory>
 #include <vector>
 
-#ifndef MPDEV_TRACE
-#define MPDEV_TRACE 0
+#ifndef RTDEV_TRACE
+#define RTDEV_TRACE 0
 #endif
 
-namespace mpdev {
+namespace rtdev {
 namespace {
 
 // Builds a fresh set of the four devices (and their two pairs). Fresh objects every time
@@ -139,20 +139,20 @@ private:
 std::shared_ptr<aspl::Driver> CreateDriver()
 {
     // libASPL traces every property access to syslog by default; that is far too chatty
-    // for a system daemon. Build with -DMPDEV_TRACE=ON to get it back for debugging
-    // (log stream --predicate 'sender == "MonitorPowerDevice"').
+    // for a system daemon. Build with -DRTDEV_TRACE=ON to get it back for debugging
+    // (log stream --predicate 'sender == "RoomtoneDevice"').
     auto tracer = std::make_shared<aspl::Tracer>(
-        MPDEV_TRACE ? aspl::Tracer::Mode::Syslog : aspl::Tracer::Mode::Noop);
+        RTDEV_TRACE ? aspl::Tracer::Mode::Syslog : aspl::Tracer::Mode::Noop);
     auto context = std::make_shared<aspl::Context>(tracer);
 
     aspl::PluginParameters pluginParams;
     pluginParams.Manufacturer = kManufacturer;
-    auto plugin = std::make_shared<MonitorPowerPlugin>(context, pluginParams);
+    auto plugin = std::make_shared<RoomtonePlugin>(context, pluginParams);
 
-    // No devices at load: they appear only while MonitorPower.app is announced (T64).
+    // No devices at load: they appear only while Roomtone.app is announced (T64).
     auto devices = std::make_shared<DeviceSet>(context, plugin);
     static dispatch_queue_t retireQueue =
-        dispatch_queue_create("com.monitorpower.driver.retire", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_create("com.roomtone.driver.retire", DISPATCH_QUEUE_SERIAL);
     PresenceController::Hooks hooks;
     hooks.publish = [devices]() { devices->Publish(); };
     hooks.withdraw = [devices]() { devices->Withdraw(retireQueue); };
@@ -163,16 +163,16 @@ std::shared_ptr<aspl::Driver> CreateDriver()
 }
 
 } // namespace
-} // namespace mpdev
+} // namespace rtdev
 
 // Factory function named in Info.plist (CFPlugInFactories). The only exported symbol.
-extern "C" __attribute__((visibility("default"))) void* MonitorPowerDeviceEntryPoint(
+extern "C" __attribute__((visibility("default"))) void* RoomtoneDeviceEntryPoint(
     CFAllocatorRef allocator,
     CFUUIDRef typeUUID)
 {
     if (!CFEqual(typeUUID, kAudioServerPlugInTypeUUID)) {
         return nullptr;
     }
-    static std::shared_ptr<aspl::Driver> driver = mpdev::CreateDriver();
+    static std::shared_ptr<aspl::Driver> driver = rtdev::CreateDriver();
     return driver->GetReference();
 }

@@ -1,10 +1,10 @@
 import Foundation
-import MPCore
-import MPCurves
-import MPFit
-import MPMeasure
-import MPProfile
-import MPSim
+import RTCore
+import RTCurves
+import RTFit
+import RTMeasure
+import RTProfile
+import RTSim
 import XCTest
 
 /// The end-to-end conformance loop, shared by every conformance test:
@@ -22,7 +22,7 @@ import XCTest
 enum Harness {
     static let fs = 48_000.0
 
-    /// 2 s synchronised log sweep, 15 Hz–22 kHz (sweeping past 20 kHz keeps MPMeasure's top-octave
+    /// 2 s synchronised log sweep, 15 Hz–22 kHz (sweeping past 20 kHz keeps RTMeasure's top-octave
     /// droop out of the band, see BACKLOG T02), −12 dBFS, 0.5 s lead (noise estimate), 1.2 s tail
     /// (covers latency + the boomy room's 0.6 s RT60).
     static let sweep = LogSweep(config: SweepConfig(startFrequency: 15, endFrequency: 22_000, duration: 2,
@@ -39,15 +39,15 @@ enum Harness {
     // MARK: Windowing options under evaluation
 
     enum Window: String, CaseIterable, Codable {
-        /// The pre-T20 MPMeasure default: 125 ms / 500 ms half-Hann gate (spelled out, since
+        /// The pre-T20 RTMeasure default: 125 ms / 500 ms half-Hann gate (spelled out, since
         /// T20 made `FixedGate()` the recommended Tukey gate, i.e. `tukeyGate500`).
         case halfHannGate
-        /// MPMeasure `FrequencyDependentWindow()` defaults (15 cycles, 1 ms…500 ms).
+        /// RTMeasure `FrequencyDependentWindow()` defaults (15 cycles, 1 ms…500 ms).
         case frequencyDependent
         /// Rectangular, whole 1 s IR (no gate).
         case ungated
         /// Same 500 ms length as the half-Hann gate, but flat-topped: Tukey(0.5) (rectangular to
-        /// 250 ms). The product default; equals MPMeasure's `FixedGate()` since T20.
+        /// 250 ms). The product default; equals RTMeasure's `FixedGate()` since T20.
         case tukeyGate500
         /// Long flat-top gate: 125 ms left, 1 s right with Tukey(0.25) taper (rectangular to 750 ms).
         case longTukeyGate

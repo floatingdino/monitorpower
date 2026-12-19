@@ -1,13 +1,13 @@
-# MonitorPower virtual audio device (T18)
+# Roomtone virtual audio device (T18)
 
-An optional user-space Core Audio driver (AudioServerPlugIn), `MonitorPowerDevice.driver`, in `Driver/`.
+An optional user-space Core Audio driver (AudioServerPlugIn), `RoomtoneDevice.driver`, in `Driver/`.
 It does two jobs:
 
 1. **Processed microphone for other apps.** Process taps can't change what other apps *record*
-   ([research §4b](research.md#4b-intercepting-input-before-other-apps)), so MonitorPower publishes its own input
-   device, "MonitorPower Mic", and writes the processed mic signal (EQ / AU effects) into it.
+   ([research §4b](research.md#4b-intercepting-input-before-other-apps)), so Roomtone publishes its own input
+   device, "Roomtone Mic", and writes the processed mic signal (EQ / AU effects) into it.
 2. **Fallback system output.** If process-tap coverage turns out to be insufficient (hog mode, DRM, system sounds),
-   the user can select "MonitorPower Output" as the output device and MonitorPower EQs whatever is played into it.
+   the user can select "Roomtone Output" as the output device and Roomtone EQs whatever is played into it.
 
 **Status (2026-11-29): built and tested offline only. Not installed.** Installing needs the user's admin password
 (`Driver/install.sh`). Everything about load-time behaviour inside `coreaudiod` is **unverified** until then. The
@@ -21,26 +21,26 @@ It does two jobs:
 
 | Device (name) | UID (stable, see `Driver/src/DeviceConstants.hpp`) | Direction | Visible | Default-capable | Controls |
 |---|---|---|---|---|---|
-| **MonitorPower Mic** | `com.monitorpower.device.mic` | input, 2 ch | yes | default **input** | input volume + mute, **applied** |
-| MonitorPower Mic Feed | `com.monitorpower.device.mic.feed` | output, 2 ch | hidden | no | none |
-| **MonitorPower Output** | `com.monitorpower.device.output` | output, 2 ch | yes | default **output** and system-sound output | output volume + mute, **published only** (not applied) |
-| MonitorPower Output Return | `com.monitorpower.device.output.return` | input, 2 ch | hidden | no | none |
+| **Roomtone Mic** | `com.roomtone.device.mic` | input, 2 ch | yes | default **input** | input volume + mute, **applied** |
+| Roomtone Mic Feed | `com.roomtone.device.mic.feed` | output, 2 ch | hidden | no | none |
+| **Roomtone Output** | `com.roomtone.device.output` | output, 2 ch | yes | default **output** and system-sound output | output volume + mute, **published only** (not applied) |
+| Roomtone Output Return | `com.roomtone.device.output.return` | input, 2 ch | hidden | no | none |
 
-- Pair 1: audio written to **Mic Feed** at output sample time T is what apps recording **MonitorPower Mic** get at
+- Pair 1: audio written to **Mic Feed** at output sample time T is what apps recording **Roomtone Mic** get at
   input sample time T.
-- Pair 2: audio apps play into **MonitorPower Output** at T is what MonitorPower reads from **Output Return** at T.
+- Pair 2: audio apps play into **Roomtone Output** at T is what Roomtone reads from **Output Return** at T.
 - The two pairs are fully isolated (separate ring and clock).
 - Channel map: channel 1 = L, channel 2 = R on every device. A stream's channel N loops to channel N of its twin.
   The preferred stereo pair is [1, 2].
 - Common properties:
-  - Manufacturer "MonitorPower", model UID `com.monitorpower.device.loopback`, transport type Virtual.
+  - Manufacturer "Roomtone", model UID `com.roomtone.device.loopback`, transport type Virtual.
   - Clock domain `0x4D504456` ('MPDV'), "clock is stable".
-  - Plug-in bundle id `com.monitorpower.driver`, factory UUID `EA6BC58E-E1D6-493E-9F45-00E581C5A062`, factory
-    function `MonitorPowerDeviceEntryPoint`.
+  - Plug-in bundle id `com.roomtone.driver`, factory UUID `EA6BC58E-E1D6-493E-9F45-00E581C5A062`, factory
+    function `RoomtoneDeviceEntryPoint`.
 
 **Why pairs instead of the proposed "one device with a hidden output side"?** Core Audio has no per-direction
-"hidden" flag. `kAudioDevicePropertyIsHidden` hides a whole device. A single input+output "MonitorPower Mic" would
-show up in every app's *speaker* list (Zoom, browsers, System Settings), and a single "MonitorPower Output" would
+"hidden" flag. `kAudioDevicePropertyIsHidden` hides a whole device. A single input+output "Roomtone Mic" would
+show up in every app's *speaker* list (Zoom, browsers, System Settings), and a single "Roomtone Output" would
 show up in every *microphone* list, where selecting it would be confusing and could feed back. Splitting each pair
 into a visible single-direction device plus a hidden twin gives clean pickers. It's the same idea as BlackHole's
 hidden "mirror" device, but this is our own code; no BlackHole code was read or used. The cost is that the twins need
@@ -60,7 +60,7 @@ properties answer 0 in the scope a device has no streams in, so the Mic never cl
 - **Ring** (`LoopbackRing.hpp`). 65536 frames × 2 ch per pair, indexed by absolute sample time. Each slot has a
   64-bit stamp (epoch, sample time) that doubles as a per-frame seqlock.
   - A read of time T returns the frame written for exactly (epoch, T). Anything else is silence.
-  - Underrun (MonitorPower not running, or late) gives zeros.
+  - Underrun (Roomtone not running, or late) gives zeros.
   - Audio from a previous run or another sample rate can never replay.
   - A racing reader gets silence instead of a torn frame.
 - **Latency.** The driver reports latency 0 and safety offset 0 on the devices and streams, because nothing physical
@@ -107,15 +107,15 @@ only.
 | `Driver/tests/` | `LoopbackTests.cpp`, `PresenceTests.cpp`, `BundleTests.cpp`, `check_bundle.sh` (CTest) |
 | `Driver/third_party/libASPL/` | libASPL **v3.1.2** (commit `47f688ed6bb637ab8b7f4b36864734b2b1f69b6b`, archive SHA-256 `428f1ed5…61e4`), MIT. See `VENDORED.md` |
 
-### On-demand devices: only while MonitorPower is running (T64, driver 0.2.0)
+### On-demand devices: only while Roomtone is running (T64, driver 0.2.0)
 
-Driver 0.1.x published the four devices permanently, so "MonitorPower Mic" and "MonitorPower Output" sat in every
-app's device list and in System Settings even with MonitorPower closed, where they only gave silence. From 0.2.0 the
+Driver 0.1.x published the four devices permanently, so "Roomtone Mic" and "Roomtone Output" sat in every
+app's device list and in System Settings even with Roomtone closed, where they only gave silence. From 0.2.0 the
 driver loads with **no devices** and publishes them only while the app has announced itself.
 
 **Mechanism: a heartbeat property on the plug-in object.**
 
-- The app finds the plug-in with `kAudioHardwarePropertyTranslateBundleIDToPlugIn("com.monitorpower.driver")` and
+- The app finds the plug-in with `kAudioHardwarePropertyTranslateBundleIDToPlugIn("com.roomtone.driver")` and
   sets the custom property `'MPpr'` (CFDictionary `{action: "announce", pid, ttl}`) with `AudioObjectSetPropertyData`.
   It repeats this every **1 s** (the heartbeat). `{action: "withdraw", pid}` withdraws.
 - `'MPdi'` (read-only CFDictionary) reports `version`, `protocol` (1), `published`, `announcers` and the TTL limits.
@@ -150,14 +150,14 @@ tree. A Mach service would need `AudioServerPlugIn_MachServices` and a launchd j
   the menu bar app can't stretch it past the TTL.
 
 **Default devices and running clients on withdrawal.** When a device disappears, macOS moves the system default
-input/output to another device and apps recording "MonitorPower Mic" (a call in progress) lose it; most apps fall
+input/output to another device and apps recording "Roomtone Mic" (a call in progress) lose it; most apps fall
 back to the default, some stop recording. On a **normal quit** the app first restores the remembered previous
 default input/output (`ProcessedMicModel`), then withdraws, so nothing jumps unexpectedly. After a **crash** macOS
-picks the fallback itself. macOS may switch the default back to "MonitorPower Mic" when it reappears on the next
-launch; the existing launch rule ("default is MonitorPower Mic but the feed isn't running → restore the saved
+picks the fallback itself. macOS may switch the default back to "Roomtone Mic" when it reappears on the next
+launch; the existing launch rule ("default is Roomtone Mic but the feed isn't running → restore the saved
 default") covers that.
 
-**Swift API** (`Sources/MPAudio/VirtualDevicePresence.swift`): `VirtualDevicePresence.shared` conforming to
+**Swift API** (`Sources/RTAudio/VirtualDevicePresence.swift`): `VirtualDevicePresence.shared` conforming to
 `VirtualDevicePresenceControlling` — `driverInfo()` (`kind` `.notInstalled`/`.alwaysVisible`/`.onDemand`, `version`,
 `supportsOnDemandDevices`, `needsUpdate`, `needsCoreAudioRestart`), `announce() async throws` (announce, start the
 heartbeat, await all four UIDs via a device-list listener with a 3 s timeout), `withdraw() async`,
@@ -169,8 +169,8 @@ sees the 0.2.0 devices, and a 0.1.x driver keeps its devices visible whatever th
 needing an update).
 
 **Reinstall.** Nothing changes in `install.sh`: `Driver/build.sh`, then `Driver/install.sh` replaces the 0.1.x bundle
-(it differs, so it isn't skipped) and restarts coreaudiod. Quit MonitorPower first and restore your normal default
-input/output if a MonitorPower device is selected, because the devices disappear until the app is launched.
+(it differs, so it isn't skipped) and restarts coreaudiod. Quit Roomtone first and restore your normal default
+input/output if a Roomtone device is selected, because the devices disappear until the app is launched.
 
 **Offline verification (2026-12-04).** `presence_tests` (178 checks: TTL clamp, heartbeat, timeout, PID loss, two
 announcers, quick cycles) and `bundle_tests` (778 checks) against the built binary: no devices at load and both custom
@@ -183,23 +183,23 @@ Clean under ThreadSanitizer (5 runs); 12 consecutive full CTest runs pass. Break
 fail. **Unverified until installed:** that the HAL forwards a client's `AudioObjectSetPropertyData` on the plug-in's
 custom property, how fast apps and System Settings refresh their lists, and whether the PID probe is allowed.
 
-**Post-install checklist for on-demand devices** (after `Driver/install.sh` with a MonitorPower build that has the
+**Post-install checklist for on-demand devices** (after `Driver/install.sh` with a Roomtone build that has the
 announce wiring):
 
-1. **Absent with the app closed.** Quit MonitorPower. System Settings → Sound (Input and Output) and Audio MIDI Setup
-   list no MonitorPower device; `system_profiler SPAudioDataType | grep -i monitorpower` prints nothing. The driver is
-   still loaded: `pgrep -fl "Core Audio Driver (MonitorPowerDevice.driver)"`.
-2. **Appear on launch.** Launch MonitorPower: "MonitorPower Mic" and "MonitorPower Output" appear in System Settings
+1. **Absent with the app closed.** Quit Roomtone. System Settings → Sound (Input and Output) and Audio MIDI Setup
+   list no Roomtone device; `system_profiler SPAudioDataType | grep -i roomtone` prints nothing. The driver is
+   still loaded: `pgrep -fl "Core Audio Driver (RoomtoneDevice.driver)"`.
+2. **Appear on launch.** Launch Roomtone: "Roomtone Mic" and "Roomtone Output" appear in System Settings
    within about 1 s. The app shows driver 0.2.0 and no "update the driver" notice.
-3. **Vanish on normal quit.** Select "MonitorPower Mic" as the input in System Settings while the app runs (or enable
-   "Use processed mic for all apps"), then quit MonitorPower: the input goes back to your previous microphone first,
-   then the MonitorPower devices disappear (within ~2 s).
-4. **Vanish after force quit.** Launch again, then `kill -9 $(pgrep -x MonitorPower)` (or Activity Monitor → Force
+3. **Vanish on normal quit.** Select "Roomtone Mic" as the input in System Settings while the app runs (or enable
+   "Use processed mic for all apps"), then quit Roomtone: the input goes back to your previous microphone first,
+   then the Roomtone devices disappear (within ~2 s).
+4. **Vanish after force quit.** Launch again, then `kill -9 $(pgrep -x Roomtone)` (or Activity Monitor → Force
    Quit): the devices disappear within **6 s** (often well under 1 s if the PID probe is allowed). macOS picks a
    fallback default input/output by itself.
-5. **Default restored on next launch.** If step 4 left "MonitorPower Mic" as the default when the app is relaunched,
+5. **Default restored on next launch.** If step 4 left "Roomtone Mic" as the default when the app is relaunched,
    the app restores the saved default input right away.
-6. **Call in progress.** In QuickTime → New Audio Recording on "MonitorPower Mic", quit MonitorPower: QuickTime loses
+6. **Call in progress.** In QuickTime → New Audio Recording on "Roomtone Mic", quit Roomtone: QuickTime loses
    the device (stops or falls back) without hanging or crashing.
 7. **Sleep.** With the app running, sleep the Mac for a minute and wake it: the devices are still there.
 
@@ -212,7 +212,7 @@ Driver/build.sh            # Release, universal arm64+x86_64, ad-hoc signed, run
 Driver/build.sh --clean    # from scratch;  --debug;  --trace (libASPL syslog tracing)
 ```
 
-This produces `Driver/build/MonitorPowerDevice.driver` (about 1 MB). It needs only the Xcode toolchain and cmake,
+This produces `Driver/build/RoomtoneDevice.driver` (about 1 MB). It needs only the Xcode toolchain and cmake,
 uses Unix Makefiles, and has no network or Python dependencies: libASPL's generated sources are vendored.
 `Driver/build/` is git-ignored by `Driver/.gitignore`.
 
@@ -247,9 +247,9 @@ uses Unix Makefiles, and has no network or Python dependencies: libASPL's genera
   - A deliberate one-frame offset bug made 8 checks fail, confirming the tests catch it.
 - `bundle_static_checks`:
   - Bundle layout, and `plutil -lint`.
-  - Info.plist keys: CFPlugInFactories → `MonitorPowerDeviceEntryPoint`, CFPlugInTypes under
+  - Info.plist keys: CFPlugInFactories → `RoomtoneDeviceEntryPoint`, CFPlugInTypes under
     `443ABAB8-E7B3-491A-B985-BEB9187030DB`, `AudioServerPlugIn_MachServices`.
-  - Exactly one exported symbol (`_MonitorPowerDeviceEntryPoint`) in both slices; universal (x86_64 arm64), MH_BUNDLE.
+  - Exactly one exported symbol (`_RoomtoneDeviceEntryPoint`) in both slices; universal (x86_64 arm64), MH_BUNDLE.
   - Links only system libraries (CoreFoundation, libc++, libSystem).
   - `codesign --verify --strict` passes and the signature is ad-hoc.
 - Static review against `AudioServerPlugIn.h`/`AudioHardwareBase.h`:
@@ -268,15 +268,15 @@ DAWs).
 
 ## How the Swift app uses it
 
-The UIDs above are constants. Please mirror them in Swift (suggested: `Sources/MPAudio/VirtualDevice.swift`, owned by
-MPAudio):
+The UIDs above are constants. Please mirror them in Swift (suggested: `Sources/RTAudio/VirtualDevice.swift`, owned by
+RTAudio):
 
 ```swift
-public enum MonitorPowerVirtualDevice {
-    public static let micUID          = "com.monitorpower.device.mic"            // visible input
-    public static let micFeedUID      = "com.monitorpower.device.mic.feed"       // hidden output (we write)
-    public static let outputUID       = "com.monitorpower.device.output"         // visible output
-    public static let outputReturnUID = "com.monitorpower.device.output.return"  // hidden input (we read)
+public enum RoomtoneVirtualDevice {
+    public static let micUID          = "com.roomtone.device.mic"            // visible input
+    public static let micFeedUID      = "com.roomtone.device.mic.feed"       // hidden output (we write)
+    public static let outputUID       = "com.roomtone.device.output"         // visible output
+    public static let outputReturnUID = "com.roomtone.device.output.return"  // hidden input (we read)
     public static let supportedRates: [Double] = [44100, 48000, 88200, 96000]
 }
 ```
@@ -299,28 +299,28 @@ translation is tested; that the HAL forwards it for hidden devices is expected b
 2. Run the feed at the **Mic's current rate**. Other apps may change the visible Mic's rate (Zoom tends to ask for
    48 kHz). The driver moves Mic Feed with it, and the app must listen for `kAudioDevicePropertyNominalSampleRate`
    on the Mic and rebuild its chain or resample. Never change the physical mic's rate.
-3. While MonitorPower isn't feeding, apps recording "MonitorPower Mic" get **silence**, not the raw mic. That makes
+3. While Roomtone isn't feeding, apps recording "Roomtone Mic" get **silence**, not the raw mic. That makes
    the "auto default" rules below mandatory.
-4. Permissions: MonitorPower needs Microphone access (TCC) for the physical mic. Apps recording "MonitorPower Mic"
+4. Permissions: Roomtone needs Microphone access (TCC) for the physical mic. Apps recording "Roomtone Mic"
    need their own Microphone permission, as for any input device.
 
-### Output fallback path: MonitorPower Output → EQ → physical device
+### Output fallback path: Roomtone Output → EQ → physical device
 
-1. The user, or the app with opt-in, selects "MonitorPower Output" as the default (and system-sound) output.
+1. The user, or the app with opt-in, selects "Roomtone Output" as the default (and system-sound) output.
 2. The app builds a private aggregate with the **physical output device as clock main** and **Output Return**
    drift-compensated (same hidden-device caveat). The IOProc runs Output Return inputs → biquad cascade (the T12
    engine) → physical outputs.
-3. In this mode the process-tap path must be off. Never choose MonitorPower Output (or anything that loops into it)
+3. In this mode the process-tap path must be off. Never choose Roomtone Output (or anything that loops into it)
    as the engine's destination, or the signal feeds back.
-4. **Volume keys:** they change MonitorPower Output's volume/mute controls. The driver publishes these but does not
+4. **Volume keys:** they change Roomtone Output's volume/mute controls. The driver publishes these but does not
    apply them, so the return signal stays full-scale and bit-exact for verification. The app mirrors them:
    - Read the volume with `kAudioDevicePropertyVolumeScalar` (scope output, element main) or the volume control's
      `kAudioLevelControlPropertyScalarValue`, and the mute with `kAudioDevicePropertyMute`. Listen for changes on
      both.
    - Apply them either as digital gain after the EQ (simple, works with every DAC) or by setting the physical
      device's hardware volume if it has one.
-5. Run at the physical device's rate. Set Output Return's rate to match (MonitorPower Output follows). Apps playing
-   into MonitorPower Output are resampled by the HAL as usual.
+5. Run at the physical device's rate. Set Output Return's rate to match (Roomtone Output follows). Apps playing
+   into Roomtone Output are resampled by the HAL as usual.
 
 ### "Become the default input automatically"
 
@@ -328,14 +328,14 @@ Opt-in setting ("Use processed mic for all apps"):
 
 1. **On enable:** persist the current default input UID (and the default output UID if the output fallback is
    used), start the feed, wait for the first IO cycle, then set `kAudioHardwarePropertyDefaultInputDevice` to
-   MonitorPower Mic. This works for apps on "System default" (Zoom "Same as System", browsers, FaceTime).
+   Roomtone Mic. This works for apps on "System default" (Zoom "Same as System", browsers, FaceTime).
 2. **On disable or quit:** restore the saved default, *then* stop the feed.
-3. **On launch:** if the default input is MonitorPower Mic but the feed isn't running (a crash or force-quit left it
+3. **On launch:** if the default input is Roomtone Mic but the feed isn't running (a crash or force-quit left it
    that way), restore the saved default right away. If it was physically removed, restore the built-in mic.
 4. **Caveat:** apps pinned to the physical mic (an explicit device choice in Zoom/Teams/DAWs) keep getting the
    **raw** signal. No public API can change that ([research §4b](research.md#4b-intercepting-input-before-other-apps)).
    The UI should say so. Where possible, list running input clients (`kAudioHardwarePropertyProcessObjectList` +
-   `kAudioProcessPropertyIsRunningInput`) and flag those not on MonitorPower Mic.
+   `kAudioProcessPropertyIsRunningInput`) and flag those not on Roomtone Mic.
 5. The same logic applies to default output in fallback mode.
 6. Changing system defaults is a user-visible setting change. Only do it after explicit opt-in, and never in
    unattended tests.
@@ -353,26 +353,26 @@ Driver/uninstall.sh      # same; moves the bundle to your Trash  (--dry-run: pla
 **Uninstalling (T62).** Three routes, all ending in the same state; the README's
 [Uninstalling](../README.md#uninstalling) section is the user-facing version.
 
-- **In the app:** Options → Settings → "Uninstall MonitorPower…" (`UninstallSection` / `UninstallModel`). It stops
-  the engine, input effects and processed mic; if "MonitorPower Mic"/"MonitorPower Output" is the system default it
+- **In the app:** Options → Settings → "Uninstall Roomtone…" (`UninstallSection` / `UninstallModel`). It stops
+  the engine, input effects and processed mic; if "Roomtone Mic"/"Roomtone Output" is the system default it
   switches back to the remembered previous input (`processedMic.previousDefaultInputUID`) or a built-in/physical
   device; then runs one fixed command as root through the standard administrator prompt
   (`/usr/bin/osascript -e 'do shell script "…" with administrator privileges'`, the constant
   `UninstallConstants.privilegedDriverRemovalScript`, no interpolated paths). That command refuses a symlink or a
-  bundle whose `CFBundleIdentifier` is not `com.monitorpower.driver`, moves the bundle (and a leftover
-  `.MonitorPowerDevice.driver.new`) to the console user's Trash, and runs `killall coreaudiod`. A cancelled prompt
+  bundle whose `CFBundleIdentifier` is not `com.roomtone.driver`, moves the bundle (and a leftover
+  `.RoomtoneDevice.driver.new`) to the console user's Trash, and runs `killall coreaudiod`. A cancelled prompt
   (AppleScript error -128) is reported as such and stops the remaining steps. Safe mode is a dry run.
 - **`scripts/uninstall.sh`** (driver via `Driver/uninstall.sh`, plus app data/caches/prefs to the Trash;
   `--dry-run`, `--keep-data`, `--keep-driver`, `--reset-permissions`).
 - **`Driver/uninstall.sh`** (driver only; same checks as above; works without the app).
 
-The scripts never change default devices: if a MonitorPower device was the default when the driver
+The scripts never change default devices: if a Roomtone device was the default when the driver
 disappears, macOS picks another device itself.
 
 `install.sh` does the following:
 
 1. Verifies the built bundle and its signature.
-2. Stages a copy at `/Library/Audio/Plug-Ins/HAL/.MonitorPowerDevice.driver.new` with owner `root:wheel` and mode
+2. Stages a copy at `/Library/Audio/Plug-Ins/HAL/.RoomtoneDevice.driver.new` with owner `root:wheel` and mode
    `u=rwX,go=rX`.
 3. Moves any older installed copy to the Trash, then moves the staged copy into place.
 4. Runs `killall coreaudiod`.
@@ -409,7 +409,7 @@ recording may need restarting. Default devices, volumes and rates are not change
     signing.
 - **Distribution to other Macs (not done; needs the user's approval to use the Developer ID identity):**
   1. Sign with "Developer ID Application" plus hardened runtime and a timestamp:
-     `codesign --force --options runtime --timestamp -s "Developer ID Application: …" MonitorPowerDevice.driver`.
+     `codesign --force --options runtime --timestamp -s "Developer ID Application: …" RoomtoneDevice.driver`.
   2. Ship it inside a flat installer package signed with "Developer ID Installer" (`productsign`). The package's
      postinstall copies the bundle and runs `killall coreaudiod`.
   3. Notarise the pkg with `xcrun notarytool submit … --wait` and staple it with `xcrun stapler staple`.
@@ -428,14 +428,14 @@ recording may need restarting. Default devices, volumes and rates are not change
 Run this after the user has run `install.sh`. None of these steps is audible: all audio stays inside the virtual
 devices.
 
-1. **Loaded.** `pgrep -fl "Core Audio Driver (MonitorPowerDevice.driver)"` shows a process.
-   `system_profiler SPAudioDataType` lists "MonitorPower Mic" (input 2 ch, Virtual, 48000) and "MonitorPower
+1. **Loaded.** `pgrep -fl "Core Audio Driver (RoomtoneDevice.driver)"` shows a process.
+   `system_profiler SPAudioDataType` lists "Roomtone Mic" (input 2 ch, Virtual, 48000) and "Roomtone
    Output" (output 2 ch). Neither hidden device should be listed. If nothing appears, check
-   `log show --last 5m --predicate 'process == "coreaudiod"' | grep -i -e monitorpower -e plugin`, rebuild with
+   `log show --last 5m --predicate 'process == "coreaudiod"' | grep -i -e roomtone -e plugin`, rebuild with
    `--trace`, and reinstall.
 2. **Enumeration (Swift).**
    - `AudioDevice.all()` contains `uid == micUID` (`inputChannels == 2`, `outputChannels == 0`, `isVirtual`,
-     `manufacturer == "MonitorPower"`) and `outputUID` (2 out, 0 in). It does not contain `micFeedUID` or
+     `manufacturer == "Roomtone"`) and `outputUID` (2 out, 0 in). It does not contain `micFeedUID` or
      `outputReturnUID`.
    - `AudioDevice.lookup(uid:)` finds all four; the hidden ones have `isHidden == true`.
    - The default input and output are unchanged.
@@ -448,21 +448,21 @@ devices.
 
    The Mic appears in System Settings → Sound → Input, and the Output under Output. Neither hidden device appears
    anywhere.
-4. **Loopback bit-exactness, Mic pair** (like the Wing Simulator tests, gated by `MP_HW_TESTS`, with a filter).
-   - Play a click plus noise burst on **Mic Feed** and record **MonitorPower Mic** with `PlayRecordSession`.
+4. **Loopback bit-exactness, Mic pair** (like the Wing Simulator tests, gated by `RT_HW_TESTS`, with a filter).
+   - Play a click plus noise burst on **Mic Feed** and record **Roomtone Mic** with `PlayRecordSession`.
      Two devices means the aggregate path; both are in clock domain 'MPDV'.
    - Expect the recording to equal the signal sample-for-sample, Float32 bit-exact, at a fixed offset.
    - Expected offset: 0 frames relative to `reportedRoundTripFrames` (all reported latencies are 0). Record the
      observed offset in this doc. Precondition: Mic input volume at 0 dB (scalar 1.0) and unmuted.
-5. **Loopback, Output pair.** Same, playing on **MonitorPower Output** and recording **Output Return**. Also set
-   MonitorPower Output's volume to 0.5 and mute it, and check that the recording is still bit-exact (the driver
+5. **Loopback, Output pair.** Same, playing on **Roomtone Output** and recording **Output Return**. Also set
+   Roomtone Output's volume to 0.5 and mute it, and check that the recording is still bit-exact (the driver
    doesn't apply them) while the property values read back.
-6. **Isolation and underrun.** Record MonitorPower Mic with nothing feeding it: digital silence (all zeros), not
+6. **Isolation and underrun.** Record Roomtone Mic with nothing feeding it: digital silence (all zeros), not
    noise. Play into Mic Feed and record Output Return: silence.
 7. **Sample-rate switching.**
-   - Set MonitorPower Mic to 96 kHz (`AudioObjectSetPropertyData`, our virtual device only).
+   - Set Roomtone Mic to 96 kHz (`AudioObjectSetPropertyData`, our virtual device only).
    - Within about 200 ms, Mic Feed's nominal rate and both stream formats read 96000. Repeat check 4 at 96 kHz.
-   - Set Output Return to 44.1 kHz; MonitorPower Output follows.
+   - Set Output Return to 44.1 kHz; Roomtone Output follows.
    - Put both back to 48 kHz.
    - Then while recording, change the Mic's rate: the recording stays glitch-free apart from the switch, and the
      HAL resumes IO.
@@ -470,7 +470,7 @@ devices.
    do". Then run `uninstall.sh` followed by `install.sh`: the devices come back. Whether the HAL restores the volume
    is informational.
 9. **Real apps (manual, user present).**
-   - Select MonitorPower Mic in QuickTime → New Audio Recording while MonitorPower feeds a test tone: the meter moves.
+   - Select Roomtone Mic in QuickTime → New Audio Recording while Roomtone feeds a test tone: the meter moves.
    - Zoom/FaceTime "Same as System" picks up the default-input switch.
 
 ---
@@ -481,7 +481,7 @@ devices.
   `--trace` builds, and the checklist above.
 - **Hidden devices in aggregates and lookup** are unverified. Fallbacks: two IOProcs with an app-side ring, or (last
   resort) make the twins visible with "Feed"/"Return" names.
-- **Raw mic for pinned apps** (see the auto-default caveat). Silence if MonitorPower stops while the Mic is the
+- **Raw mic for pinned apps** (see the auto-default caveat). Silence if Roomtone stops while the Mic is the
   default, so the restore logic is mandatory.
 - **coreaudiod restart** interrupts all audio. Some apps don't recover until restarted, and a crash in our driver
   would only take down its own `Core Audio Driver (…)` host process, not coreaudiod.

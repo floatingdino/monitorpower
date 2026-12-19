@@ -1,10 +1,10 @@
 import Foundation
-import MPCore
-import MPCurves
-import MPFit
-import MPMeasure
-import MPProfile
-import MPSim
+import RTCore
+import RTCurves
+import RTFit
+import RTMeasure
+import RTProfile
+import RTSim
 import XCTest
 
 /// Conformance criteria (justified in docs/conformance.md) and the evaluation of one case.
@@ -127,7 +127,7 @@ enum Conformance {
         var exclusions: [String]
         /// `QualityReport.usableRange` the fit band was clamped to (Hz), if any.
         var usableRange: [Double]? = nil
-        /// Sample peak of a full-scale sweep through the filters (preamp excluded), from MPFit.
+        /// Sample peak of a full-scale sweep through the filters (preamp excluded), from RTFit.
         var fitSweepPeakDB: Double? = nil
         var fitWarnings: [String]
         var qualityReasons: [String]
@@ -197,7 +197,7 @@ enum Conformance {
         let rt = try Harness.roundTrip(profile)
         out.nativeRoundTrip = rt.nativeEqual
         out.apoMaxDiffDB = rt.apoMaxDiffDB
-        if !rt.nativeEqual { failures.append("native .mpprofile round trip changed the profile") }
+        if !rt.nativeEqual { failures.append("native .rtprofile round trip changed the profile") }
         if rt.apoMaxDiffDB > c.tolerance.apoRoundTripDB {
             failures.append(String(format: "Equalizer APO round trip differs by %.3f dB", rt.apoMaxDiffDB))
         }

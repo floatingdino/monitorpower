@@ -68,7 +68,11 @@ public final class SidetoneModel {
 public final class ProcessedMicModel {
     @ObservationIgnored public let app: AppModel
     public var error: UserFacingError?
-    public private(set) var notice: String?
+    /// A confirmation; clears itself after a few seconds (`NoticeTimer`).
+    public private(set) var notice: String? {
+        didSet { noticeTimer.shown(notice) { [weak self] in self?.notice = nil } }
+    }
+    @ObservationIgnored private let noticeTimer = NoticeTimer()
 
     public init(app: AppModel) { self.app = app }
 

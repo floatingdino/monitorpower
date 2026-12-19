@@ -97,6 +97,9 @@ final class FakeEngine: EngineControlling, @unchecked Sendable {
         setStatus { $0.activeProfileID = d.profile?.id; $0.bypassed = self.lock.withLock { self._bypass } || d.bypassed }
     }
 
+    /// Simulates the engine changing state by itself (device lost, automatic restart).
+    func simulate(phase: EnginePhase) { setStatus { $0.phase = phase } }
+
     private func setStatus(_ body: (inout EngineStatus) -> Void) {
         let (s, conts): (EngineStatus, [AsyncStream<EngineStatus>.Continuation]) = lock.withLock {
             body(&_status); return (_status, Array(continuations.values))

@@ -96,7 +96,11 @@ public final class InputFXModel {
     public private(set) var issues: [String] = []
     public private(set) var confirmation: ConfirmationRequest?
     public private(set) var catalogue: [PluginDescriptor] = []
-    public private(set) var notice: String?
+    /// A confirmation; clears itself after a few seconds (`NoticeTimer`).
+    public private(set) var notice: String? {
+        didSet { noticeTimer.shown(notice) { [weak self] in self?.notice = nil } }
+    }
+    @ObservationIgnored private let noticeTimer = NoticeTimer()
     public private(set) var loadProblem: String?
     public var error: UserFacingError?
     /// T66: live level of each input channel of the selected device (metering only; nothing is played).

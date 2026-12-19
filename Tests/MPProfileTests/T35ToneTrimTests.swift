@@ -106,6 +106,36 @@ final class T35ToneTrimTests: XCTestCase {
         XCTAssertFalse(e.isStereoLinked)
     }
 
+    func testTiltTrimIsOneTiltFilterAfterTheShelves() throws {
+        let tilt = ToneTrimComposer.shelves(for: ToneTrims(tiltDB: 4)).filters
+        XCTAssertEqual(tilt, [PEQFilter(kind: .tilt, frequency: 1000, gainDB: 4, q: 0.4)])
+        XCTAssertEqual(gain(tilt, at: 1000), 0, accuracy: 0.05, "0 dB at the pivot")
+        XCTAssertEqual(gain(tilt, at: 20), -2, accuracy: 0.2)
+        XCTAssertEqual(gain(tilt, at: 18_000), 2, accuracy: 0.2)
+        XCTAssertEqual(gain(ToneTrimComposer.shelves(for: ToneTrims(tiltDB: -6)).filters, at: 30), 3, accuracy: 0.2, "negative = warmer")
+
+        let all = ToneTrimComposer.shelves(for: ToneTrims(bassDB: 2, trebleDB: -1, tiltDB: -3))
+        XCTAssertEqual(all.filters.map(\.kind), [.lowShelf, .highShelf, .tilt])
+
+        XCTAssertFalse(ToneTrims(tiltDB: 0.5).isZero)
+        XCTAssertEqual(ToneTrims(tiltDB: 9).tiltDB, 6)
+        XCTAssertEqual(ToneTrims(tiltDB: -9).tiltDB, -6)
+        XCTAssertEqual(ToneTrims(tiltDB: 2).withProtectionEdge(50).tiltDB, 2)
+
+        // Round trip; a zero tilt writes no key, so profiles without one are unchanged on disk.
+        let t = ToneTrims(bassDB: 1, tiltDB: -2.5)
+        let data = try JSONEncoder().encode(t)
+        XCTAssertEqual(try JSONDecoder().decode(ToneTrims.self, from: data), t)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(ToneTrims(bassDB: 1)), as: UTF8.self).contains("tiltDB"))
+
+        // A darker tilt boosts the lows by 3 dB; the preamp takes exactly that, so nothing ends up louder.
+        let p = profile(trims: ToneTrims(tiltDB: -6))
+        let eff = p.applyingTrims(headroom: headroom)
+        XCTAssertEqual(eff.baseEQ.filters.last?.kind, .tilt)
+        XCTAssertLessThan(eff.preampDB, p.preampDB)
+        XCTAssertTrue(eff.trims.isZero)
+    }
+
     // MARK: Roll-off protection
 
     func testBassBoostIsKeptOutOfTheProtectedRolloff() {

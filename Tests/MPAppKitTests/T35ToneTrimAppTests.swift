@@ -73,6 +73,9 @@ final class T35ToneTrimAppTests: XCTestCase {
         m.selectedProfileID = p.id
         m.setPreamp(-8)   // an unsaved edit stays unsaved
         XCTAssertTrue(m.isDirty)
+        m.setTrim(tilt: -1.7)   // snapped to the 0.5 dB slider step
+        XCTAssertEqual(app.profile(id: p.id)?.trims.tiltDB, -1.5)
+        m.setTrim(tilt: 0)
         m.setTrim(treble: 2)
         XCTAssertEqual(m.selectedTrims.trebleDB, 2)
         XCTAssertEqual(app.profile(id: p.id)?.trims.trebleDB, 2, "saved at once")

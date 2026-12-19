@@ -156,6 +156,27 @@ public struct GetCurrentProfileIntent: AppIntent {
     }
 }
 
+public struct ToggleHearingAdjustmentIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Toggle Hearing Adjustment"
+    public static let description = IntentDescription("Switches the “My hearing” adjustment (set up in MonitorPower’s Settings → Hearing) on or off. It applies on headphones, and on speakers too if you chose that.")
+
+    public init() {}
+
+    @MainActor
+    public func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        let app = try await IntentAppBridge.app()
+        let on = app.toggleHearingAdjustment()
+        return .result(value: on, dialog: IntentDialog(stringLiteral: Self.dialog(on: on, setUp: app.hearing.isSetUp)))
+    }
+
+    /// What Shortcuts says after the toggle.
+    static func dialog(on: Bool, setUp: Bool) -> String {
+        guard on else { return "Hearing adjustment is off." }
+        return setUp ? "Hearing adjustment is on."
+            : "Hearing adjustment is on, but nothing is set up yet: open MonitorPower’s Settings → Hearing → Set up…"
+    }
+}
+
 /// The App Intents package of this module. The app target lists it in its own `AppIntentsPackage` so the
 /// metadata of a statically linked module is picked up.
 public struct MPAppKitIntentsPackage: AppIntentsPackage {}

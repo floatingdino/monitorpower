@@ -471,6 +471,24 @@ in Options → Profiles under the Target picker (`ProfileToneTrimSection`); view
 - Tests: `MPProfileTests/T35ToneTrimTests`, `MPEngineTests/T35ToneTrimEngineTests`, `MPAppKitTests/T35ToneTrimAppTests`.
   Not previewed (no `PreviewRenderer` scene added) and not heard on real outputs.
 
+## Hearing layer (HL1–HL3)
+
+Per-listener "My hearing" layer, design and defaults in [`hearing-support.md`](hearing-support.md). Stored in
+`AppSettings.hearing` (`HearingSettings`, MPProfile), never in a profile and never exported.
+
+- Model: `MPProfile/HearingSettings.swift` (`Audiogram`, `TinnitusNotch`, `HearingSettings`, lenient Codable, clamped)
+  and `MPProfile/HearingLayer.swift` (gain rule, tapers, a fixed peaking bank at the audiogram frequencies, Q 1.3, gains
+  solved by minimax-reweighted least squares; −20 dB one-octave notch; `Profile.applyingHearing`: same filters on both
+  channels compose in place, different ears go to `stereoEQ` with one shared preamp drop).
+- Live path: `HearingLayering.install(on:hearing:)` (MPAppKit) sets the resolver's `renderTransform` = tone trims
+  (`ToneTrimming.effective`) then the hearing layer when `HearingSettings.isActive(for: profile.kind)`. `HearingModel`
+  (`AppModel.hearing`) persists edits and reinstalls the transform; filter banks are memoised (`FilterCache`, 16).
+- UI: Options → Settings → Hearing (`HearingSettingsSection`, `HearingSetupSheet` in `Views/HearingViews.swift`), the
+  "+ hearing" legend tag on the popover plots (`ResponsePlotView.legendTag`), and `AppModel.activePlot` adds the layer's
+  left-channel filters to the corrected curve. Hotkey `toggleHearing`, intent `ToggleHearingAdjustmentIntent`.
+- Tests: `MPProfileTests/HearingLayerTests`, `MPAppKitTests/HearingModelTests`, `MPAppKitTests/HearingViewsTests`
+  (incl. exports byte-identical with the layer on/off, and offscreen renders `HearingPreviews`). Not heard, not seen live.
+
 ## Channel alignment (T43)
 
 Per-channel **Level** (±6 dB), **Delay** (0–10 ms, with the cm equivalent at 343 m/s) and **Invert** in Options → Profiles
@@ -520,7 +538,7 @@ correction.
 
 **App Intents.** `Intents/MonitorPowerIntents.swift`: `ToggleCorrectionIntent`, `SetCorrectionIntent(enabled:)`,
 `ToggleBypassIntent`, `SetProfileIntent(profile:)` (assigns to the current output, like the menu picker),
-`GetCurrentProfileIntent` (returns `ProfileEntity?`), `ProfileEntity` + `ProfileEntityQuery` (`EntityStringQuery`
+`GetCurrentProfileIntent` (returns `ProfileEntity?`), `ToggleHearingAdjustmentIntent` (HL2), `ProfileEntity` + `ProfileEntityQuery` (`EntityStringQuery`
 over `AppModel.profiles`: by id keeping order, case/diacritic-insensitive name match, suggestions = all) and
 `MPAppKitIntentsPackage`; the app target declares `MonitorPowerAppIntentsPackage` including it. Intents run in the
 app process; `Intents/IntentAppBridge.swift` hands them the model: the delegate registers it at init and marks it

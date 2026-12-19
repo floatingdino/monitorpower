@@ -322,6 +322,7 @@ private struct SettingsTab: View {
                 Text("The menu's switch turns the correction off by bypassing it. Matched, the uncorrected sound plays at the correction's loudness so the comparison is fair; unmatched, it is bit for bit (usually louder).")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            HearingSettingsSection(hearing: manager.app.hearing)   // HL3
             if let hotkeys = manager.app.hotkeys { HotkeySettingsView(model: hotkeys) }
             Section("Audio") {
                 InfoRow(label: "Output", value: s.output?.displayName ?? "—")

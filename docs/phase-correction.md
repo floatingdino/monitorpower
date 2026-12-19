@@ -24,7 +24,7 @@ default, per profile**, and the default path does not change.
 | | (a) L/R time alignment, sub-sample delay | (b) Low-frequency excess-phase correction | (c) Linear- or mixed-phase FIR |
 |---|---|---|---|
 | What it fixes | The last ≤ ½ sample of the T43 delay | Phase the speaker adds beyond its minimum-phase response (crossover all-pass, sub/mains crossover), where positions agree | Everything: magnitude and phase from the inverted impulse response |
-| Latency | ≈ 0 (a few samples of interpolator) | 2–20 ms, chosen by the fitter, capped | ≥ half the filter: 40–170 ms for useful LF resolution (linear-phase); mixed-phase somewhat less |
+| Latency | ≈ 0 (a few samples of interpolator) | 1–20 ms, chosen by the fitter, capped | ≥ half the filter: 40–170 ms for useful LF resolution (linear-phase); mixed-phase somewhat less |
 | Pre-ringing | None | Only where the correction does not match the speaker; bounded by the latency | Linear-phase EQ of room modes pre-rings at every corrected mode; audible at LF |
 | Measurement support | Yes, but the measurement is the limit: mic placement of ±1 cm is ±29 µs, three times the ≤ 10.4 µs rounding error it would remove | Yes for stepped multi-position sweeps; not for one position, moving-mic or imports | Magnitude part: yes. Phase part: same limits as (b), and full-band phase above ~500 Hz is position-specific |
 | Cost | Fractional-delay filter in the render path (not bit-exact, HF droop or more taps) | One FIR per channel, a fit step, storage | Replaces the IIR engine; long convolution; breaks the zero-latency default if it leaks |
@@ -40,9 +40,8 @@ biquad cascade.
   the magnitude it already corrects that phase, and where it does not (the speaker's own roll-off) linearising it
   costs tens of milliseconds and pre-rings.
 - *Supported* means: at least three sweep positions with phase, inside every position's usable range, and the
-  positions' excess phase agrees (circular mean resultant length across positions, smoothed, above a threshold). The
-  correction is the negated mean excess phase, weighted to zero where the positions disagree, tapered to zero outside
-  20–500 Hz.
+  positions agree on how the excess phase *changes* with frequency (see "As built"). The correction is the negated
+  shared change, weighted to zero where the positions disagree and limited to 20–500 Hz.
 - *Magnitude is untouched*, so the PEQ fit, targets, scoring and conformance criteria do not move.
 - *Latency* is the same for both channels and for the level-matched dry path, picked by the fitter as the smallest
   value whose realised filter stays within tolerance (magnitude ripple, phase error), capped at 20 ms. The filter is
@@ -71,6 +70,28 @@ biquad cascade.
   room (or no phase at all): refused.
 - **Rates above 96 kHz.** The direct convolution would cost too much; the engine leaves the correction out there and
   says so.
+
+## As built (T79), where it differs from the plan above
+
+- **Agreement is judged on phase change, not absolute phase.** The first version compared the positions' absolute
+  excess phase and refused every simulated room: reflections leave each position with its own constant offset (a
+  whole or half turn from a non-minimum-phase zero further up, an unreliable polarity and arrival estimate from the
+  ragged 1–8 kHz reference band). The fitter now compares, per frequency, the phase change across the surrounding
+  2/3 octave between positions (phasor resultant, full weight at 0.85 ≈ 30° of spread) and builds the correction
+  from the positions' median change per step, summed from the top of the agreed band down. Constant offsets drop
+  out; they are not corrected and polarity is not reported.
+- **The arrival-time trim is capped at 50 µs.** The phase is already referenced to the impulse-response peak; the
+  regression over the reference band suggested 100–600 µs in the simulated room, which is the reflections talking.
+- **Threshold for "worth correcting" is 90°** (a quarter turn), not the 20° first tried: the simulated small room
+  alone leaves 43° of shared excess phase, while a crossover or filter all-pass is 180° or 360°.
+- **The filter's phase lands on a multiple of 180° at DC** (a real filter is ±1 there). What the correction lacks
+  at its bottom edge is made up between DC and the lowest corrected frequency, which is what sets the filter length:
+  a band cut short by disagreeing positions can need more than the 20 ms cap and is then refused as "needs more
+  latency", even though the correction itself is small.
+- **Numbers on the simulator** (`T79PhaseCorrectionSimTests`: bookshelf speaker with a 100 Hz second-order all-pass,
+  five positions of the small room): band 20–349 Hz, agreement 0.99, 12 ms latency, all-pass ripple 0.27 dB; shared
+  excess phase 309° before, 21° after, magnitude within 0.27 dB. The same room without the all-pass is refused
+  (43° < 90°); five positions with five different all-passes are refused.
 
 ## Honest limits
 

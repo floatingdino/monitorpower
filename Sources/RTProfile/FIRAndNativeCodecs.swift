@@ -62,16 +62,22 @@ public enum FIRExport {
     /// Channel alignment (T43) is part of the impulse: levels in the gain, polarity as a sign, delay as leading zeros
     /// (rounded to whole samples at `sampleRate`, like the engine; the tail is truncated by the same amount). A
     /// profile whose channels differ in alignment is written as stereo.
+    ///
+    /// An active phase correction (T79) is convolved in at rates up to `PhaseCorrection.maxSampleRate`: the impulse
+    /// then starts its latency late. `Profile.phaseCorrectionFIRNote(sampleRate:)` says which happened.
     public static func writeImpulseWAV(for profile: Profile, sampleRate: Double, length: Int, to url: URL,
                                        fadeOutLength: Int = 0, forceStereo: Bool = false,
                                        format: WAV.SampleFormat = .float32) throws {
         let profile = profile.trimsAppliedForExport.alignmentLevelsFolded   // T35: trims; T43: levels
         func ir(_ ch: AudioChannel) throws -> [Float] {
             let raw = try impulseResponse(of: profile.eq(for: ch), sampleRate: sampleRate, length: length, fadeOutLength: fadeOutLength)
-            return aligned(raw, trim: profile.alignment[ch], sampleRate: sampleRate)
+            // T79: the phase correction's all-pass FIR (and its latency) is part of the impulse.
+            let phased = applying(profile.activePhaseCorrection, channel: ch, to: raw, sampleRate: sampleRate)
+            return aligned(phased, trim: profile.alignment[ch], sampleRate: sampleRate)
         }
         let l = try ir(.left)
-        if profile.isStereoLinked && profile.alignment.left == profile.alignment.right && !forceStereo {
+        let phaseLinked = profile.activePhaseCorrection?.isLinked ?? true
+        if profile.isStereoLinked && profile.alignment.left == profile.alignment.right && phaseLinked && !forceStereo {
             try writeWAV(taps: l, sampleRate: sampleRate, to: url, format: format)
         } else {
             try writeWAV(left: l, right: try ir(.right), sampleRate: sampleRate, to: url, format: format)

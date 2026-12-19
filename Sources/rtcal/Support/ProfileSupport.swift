@@ -73,6 +73,14 @@ enum ProfileSupport {
     static func export(_ profile: Profile, format: ExportFormat, to url: URL, sampleRate: Double = 48_000,
                        firLength: Int = 32_768) throws -> [String] {
         var warnings: [String] = []
+        // T79: say so when the format cannot carry the phase correction.
+        switch format {
+        case .eqapo: warnings += [profile.phaseCorrectionExportWarning(formatName: "Equalizer APO text")].compactMap { $0 }
+        case .rew: warnings += [profile.phaseCorrectionExportWarning(formatName: "REW filter text")].compactMap { $0 }
+        case .camilladsp: warnings += [profile.phaseCorrectionExportWarning(formatName: "CamillaDSP biquad YAML")].compactMap { $0 }
+        case .firWav: warnings += [profile.phaseCorrectionFIRNote(sampleRate: sampleRate)].compactMap { $0 }
+        case .rtprofile: break
+        }
         do {
             switch format {
             case .eqapo:

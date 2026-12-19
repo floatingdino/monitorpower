@@ -79,9 +79,15 @@ extension TargetCurve {
             description: description, attribution: "User-defined", shape: .parametric(parameters))
     }
 
-    /// All built-in targets, in picker order.
-    public static let builtIns: [TargetCurve] = [
-        .flat, .harmanInRoom, .bk1974, .xCurve, .harmanOverEar2018, .harmanInEar2019,
+    /// All built-in targets, in picker order: within each category MonitorPower's own (modelled) curves come first.
+    public static let builtIns: [TargetCurve] = parametricBuiltIns + [.harmanOverEar2018, .harmanInEar2019]
+
+    /// The built-ins that need no bundled data (everything but the two tabulated Harman headphone curves), in picker
+    /// order; ``availableBuiltIns(main:)`` appends whichever of those it can load.
+    static let parametricBuiltIns: [TargetCurve] = [
+        .flat, .monitorPowerNearField, .monitorPowerFarField, .harmanInRoom, .bk1974, .xCurve,
+        .monitorPowerOverEar, .monitorPowerDiffuseFieldOverEar, .monitorPowerRoomEquivalentOverEar,
+        .monitorPowerInEar, .monitorPowerRoomEquivalentInEar,
     ]
 }
 

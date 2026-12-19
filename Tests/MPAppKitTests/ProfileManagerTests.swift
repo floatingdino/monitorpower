@@ -160,7 +160,7 @@ final class ProfileManagerTests: XCTestCase {
         // A fresh library (next launch) sees it.
         let again = TargetLibrary(directory: h.paths.targets)
         XCTAssertEqual(again.curve(id: id)?.level(at: 1000) ?? 99, 0, accuracy: 1e-9)
-        XCTAssertTrue(again.all.prefix(4).map(\.id) == ["flat", "room.harman-style", "room.bk-1974", "cinema.x-curve"])
+        XCTAssertEqual(Array(again.all.prefix(TargetCurve.builtIns.count).map(\.id)), TargetCurve.builtIns.map(\.id))
         m.removeTarget(id)
         XCTAssertNil(app.targets.curve(id: id))
         XCTAssertEqual(h.trash.trashed.count, 1)

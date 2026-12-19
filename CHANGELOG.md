@@ -12,6 +12,10 @@ All notable changes to MonitorPower are listed here. The format follows
 - Tilt filter: a broad slope that brightens or darkens the whole band around a pivot frequency. Fits can use one
   when you turn on "Allow a tilt filter" in the wizard or pass `mpcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
+- MonitorPower's own target curves, computed from physical models of the room, loudspeaker, head, outer ear and
+  ear canal rather than copied from published curves: near-field and far-field speaker targets, over-ear and
+  in-ear headphone targets, and "perceptually flat" headphone targets (diffuse field, and speakers in a room).
+  See `docs/targets.md`.
 
 ## [0.1.0] - TBD
 

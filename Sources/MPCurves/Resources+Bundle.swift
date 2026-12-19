@@ -84,13 +84,13 @@ private final class BundleToken {}
 
 extension TargetCurve {
     /// Every built-in target that can be built right now, without trapping, in picker order, plus a description of
-    /// anything missing. The parametric targets never fail; the two tabulated headphone targets need the bundled
+    /// anything missing. The parametric and modelled targets never fail; the two tabulated headphone targets need the bundled
     /// CSVs (found via ``MPCurvesResources``, which also works inside a signed, relocated `.app`).
     ///
     /// Prefer this over ``builtIns`` in apps: `builtIns` (and `harmanOverEar2018` / `harmanInEar2019`) stop the
     /// process if the resource bundle is missing, which is a packaging bug but should not crash a user's app.
     public static func availableBuiltIns(main: Bundle = .main) -> (targets: [TargetCurve], problems: [String]) {
-        var out: [TargetCurve] = [.flat, .harmanInRoom, .bk1974, .xCurve]
+        var out: [TargetCurve] = parametricBuiltIns
         var problems: [String] = []
         for spec in headphoneSpecs {
             do { out.append(spec.make(try MPCurvesResources.table(spec.file, main: main))) }

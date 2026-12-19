@@ -1,5 +1,6 @@
 import Foundation
 import MPAudio
+import MPCurves
 import MPCore
 import MPEngine
 import MPMeasure
@@ -107,7 +108,7 @@ final class PlotModelTests: XCTestCase {
     func testBuiltInTargetsOutsideAppBundle() {
         let (targets, problem) = BuiltInTargets.load()
         XCTAssertNil(problem)
-        XCTAssertEqual(targets.map(\.id), ["flat", "room.harman-style", "room.bk-1974", "cinema.x-curve",
-                                           "headphone.harman-oe-2018", "headphone.harman-ie-2019"])
+        XCTAssertEqual(targets.map(\.id), TargetCurve.builtIns.map(\.id))
+        XCTAssertEqual(targets.last?.id, "headphone.harman-ie-2019", "both bundled Harman CSVs load")
     }
 }

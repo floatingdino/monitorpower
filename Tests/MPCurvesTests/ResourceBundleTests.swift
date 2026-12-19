@@ -35,7 +35,7 @@ final class ResourceBundleTests: XCTestCase {
                        resources.appendingPathComponent(MPCurvesResources.bundleName).standardizedFileURL.path)
         let r = TargetCurve.availableBuiltIns(main: fake)
         XCTAssertEqual(r.problems, [])
-        XCTAssertEqual(r.targets.count, 6)
+        XCTAssertEqual(r.targets.count, TargetCurve.builtIns.count)
     }
 
     func testMissingResourceThrowsInsteadOfTrapping() {

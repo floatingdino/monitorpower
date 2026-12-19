@@ -42,3 +42,9 @@
 The Harman-style in-room, Brüel & Kjær 1974 and SMPTE ST 202 X-curve targets are generated from
 parameters in code (`BuiltInTargets.swift`) and are **approximations** of the published curves,
 not digitised data.
+
+## MonitorPower targets (no bundled data)
+
+The `room.mp-*` and `headphone.mp-*` targets are MonitorPower originals, computed at run time from physical models
+(`AcousticModels.swift`, `ModelledTargets.swift`; derivation in `docs/targets.md`). They contain no third-party
+curve data.

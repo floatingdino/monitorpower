@@ -109,12 +109,13 @@ final class TargetCurveTests: XCTestCase {
 
     func testRegistry() throws {
         var reg = TargetRegistry()
-        XCTAssertEqual(reg.all.count, 6)
-        XCTAssertEqual(Set(reg.all.map(\.id)).count, 6, "ids unique")
+        let builtInCount = TargetCurve.builtIns.count
+        XCTAssertEqual(reg.all.count, builtInCount)
+        XCTAssertEqual(Set(reg.all.map(\.id)).count, builtInCount, "ids unique")
         XCTAssertEqual(reg.curve(id: "flat"), .flat)
         XCTAssertEqual(reg.curve(id: "headphone.harman-ie-2019")?.displayName, "Harman in-ear 2019")
         XCTAssertNil(reg.curve(id: "nope"))
-        XCTAssertEqual(reg.curves(in: .room).map(\.id), ["flat", "room.harman-style", "room.bk-1974"])
+        XCTAssertEqual(reg.curves(in: .room).map(\.id), ["flat", "room.mp-near-field", "room.mp-far-field", "room.harman-style", "room.bk-1974"])
 
         let custom = try TargetCurve.parse("20 1\n20000 -1\n", id: "custom.mine", displayName: "Mine")
         try reg.register(custom)
@@ -124,7 +125,7 @@ final class TargetCurveTests: XCTestCase {
         var renamed = custom
         renamed.displayName = "Mine v2"
         try reg.register(renamed)
-        XCTAssertEqual(reg.all.count, 7, "same id replaces")
+        XCTAssertEqual(reg.all.count, builtInCount + 1, "same id replaces")
         XCTAssertEqual(reg.curve(id: "custom.mine")?.displayName, "Mine v2")
 
         var clash = custom
@@ -134,7 +135,7 @@ final class TargetCurveTests: XCTestCase {
         }
         XCTAssertNil(reg.remove(id: "flat"))
         XCTAssertEqual(reg.remove(id: "custom.mine")?.id, "custom.mine")
-        XCTAssertEqual(reg.all.count, 6)
+        XCTAssertEqual(reg.all.count, builtInCount)
         XCTAssertTrue(TargetRegistry(includeBuiltIns: false).all.isEmpty)
     }
 }

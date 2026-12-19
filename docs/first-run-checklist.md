@@ -397,6 +397,31 @@ device and data source in the app settings.
 
 ---
 
+## 8a. Hearing adjustment (headphones)
+
+Use comfortable levels: this is about tone, not loudness.
+
+1. Options → Settings → **Hearing** → **Set up…** → enter a test audiogram with a clear high-frequency slope (e.g. 20
+   dB HL up to 1 kHz, then 50, 60, 60, 60 at 2, 4, 6, 8 kHz) for both ears → **Save**. With the headphone profile
+   playing, the menu plot shows **+ hearing** and the corrected curve lifts above 1 kHz; music sounds brighter and a
+   little quieter overall (the preamp drop). Toggle the switch: no click or dropout.
+2. Make the right ear's audiogram much worse than the left: the right channel gets brighter but neither side gets
+   louder overall (the balance stays centred).
+3. Bypass: the adjustment goes away with the correction. Export the profile (EQ APO): no extra filters from the layer.
+4. Switch to the speakers' profile: no **+ hearing** tag unless **Also apply on speakers** is on.
+5. Tinnitus notch on at 6 kHz: a soft dip around 4–8 kHz is audible on hi-hats/cymbals.
+6. macOS System Settings → Accessibility → Audio: turn on **Play stereo audio as mono**, move the balance slider, start
+   **Background Sounds** — check each still works with the correction running (does the process tap path keep them?).
+   Also check that the sheet's link opens that pane (the `?Audio` anchor is unverified).
+7. An output with no profile assigned: no adjustment (expected, a known gap).
+8. Hotkey **Hearing adjustment on/off** and the Shortcuts action *Toggle Hearing Adjustment*.
+
+Not built yet, needs you present: a pitch-matching tone to find the notch frequency (audible output).
+
+**Back out:** switch the hearing adjustment off, or Set up… → clear the values.
+
+---
+
 ## 9. Decide on Developer ID signing
 
 Today the app and driver are **ad-hoc signed**. That works locally, but:

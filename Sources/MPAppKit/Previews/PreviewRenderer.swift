@@ -250,6 +250,7 @@ public enum PreviewRenderer {
         save("more-monitoring-inputs", ScrollView { InputStripsSection(model: app.inputFX).padding(12) }, size: CGSize(width: 900, height: 900))
         if !app.inputFX.isRunning || app.inputFX.strips.count != 3 { problems.append("input-fx preview: strips not running") }
         save("more-settings", MoreWindowView(manager: manager, effects: effects, initialTab: "settings"), size: moreSize)
+        problems += HearingPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })   // HL3
         // Target switched without recalibrating (T28): the measured profile refitted to B&K 1974, the original target one click away.
         await manager.retargetSelected(to: "room.bk-1974")
         if let e = manager.error { problems.append("retarget: \(e.title): \(e.message)") }

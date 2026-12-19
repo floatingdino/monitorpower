@@ -468,7 +468,28 @@ public final class AppModel {
     /// Plot for the profile active on the current output.
     public var activePlot: PlotModel? {
         guard let p = activeProfile?.profile else { return nil }
-        return Self.plot(for: p)
+        guard hearing.isActive(for: p) else { return Self.plot(for: p) }
+        let hs = hearing.settings
+        // HL3: the corrected curve includes the listener's hearing layer (left channel, like the rest of the plot).
+        let layer = HearingLayering.filters(for: hs, kind: p.kind, sampleRate: p.fitRecipe?.sampleRate ?? HearingLayer.defaultSampleRate).left
+        return Self.plot(for: p, adding: layer)
+    }
+
+    /// `plot(for:)` with extra filters (the hearing layer) added to the predicted / correction curve.
+    static func plot(for p: Profile, adding extra: [PEQFilter]) -> PlotModel {
+        guard !extra.isEmpty else { return plot(for: p) }
+        let fs = p.fitRecipe?.sampleRate ?? HearingLayer.defaultSampleRate
+        func plus(_ r: FrequencyResponse) -> FrequencyResponse {
+            let e = FilterCascade.response(filters: extra, frequencies: r.frequencies, sampleRate: fs)
+            return FrequencyResponse(frequencies: r.frequencies, magnitudeDB: zip(r.magnitudeDB, e.magnitudeDB).map(+))
+        }
+        if let m = p.measurements.first {
+            let freqs = m.raw.frequencies
+            let predicted = plus(m.predictedCorrected ?? Self.predicted(raw: m.raw, profile: p))
+            return .response(raw: m.raw, target: p.targetCurve?.resampled(to: freqs) ?? p.targetCurve, predicted: predicted)
+        }
+        let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
+        return .correctionOnly(plus(p.response(on: grid)))
     }
 
     /// Raw vs target vs predicted when the profile has a measurement, else the EQ curve.

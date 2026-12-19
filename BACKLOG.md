@@ -190,6 +190,19 @@ From `docs/hearing-exposure-research.md`. Phase 1 (H1–H4) works with no calibr
 | H13 | todo | H12,H10 | `RTAppKit` settings | (S) Per-output policy and guest / child mode (H.870 mode 2 + locked cap, unlocked with Touch ID or password). Decision: in scope at all? |
 | H14 | todo | H3–H12 | `docs/user-guide.md`, `docs/app.md`, `README.md` | (S) Docs and wording review: measured vs estimated, uncertainty, the analog-knob limitation, coverage gaps, privacy, no medical claims. Needs the user's sign-off on wording. |
 
+### Wave 7 — phase correction (2026-12-19; design in docs/phase-correction.md)
+
+Opt-in only, per profile; the default path stays bit-identical. Competitors: autoREQ (optional phase), Flatroom
+(linear-phase FIR), SoundID Reference and Dirac (paid).
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| T78 | done | T30 | `docs/phase-correction.md` | Design note: weigh L/R sub-sample alignment, low-frequency excess-phase correction and linear-/mixed-phase FIR (latency, pre-ringing, what the sweeps support); pick the smallest defensible set. Picked: excess-phase only. |
+| T79 | todo | T78,T43 | new `Sources/RTCore/PhaseFIR.swift`, `Sources/RTFit`, `Sources/RTProfile`, `Sources/RTEngine`, their tests, `Tests/ConformanceTests`, `docs/engine.md` | Low-frequency excess-phase correction, core: fitter from multi-position sweep phase that refuses with a reason (no phase, < 3 positions, positions disagree, nothing to correct, latency cap); backward-compatible profile field; all-pass FIR in the engine (Accelerate, no allocation, crossfaded swaps, reported latency, never in sidetone/passthrough renderers); export warnings for formats that cannot carry it; test that the off path is bit-identical. |
+| T80 | todo | T79 | `Sources/rtcal`, fit step in `Sources/RTAppKit`, `docs/user-guide.md`, `docs/cli.md`, `CHANGELOG.md` | Surfaces for T79: one `rtcal fit` flag and one control in the wizard's fit step, each showing the added latency or the refusal reason. |
+| T81 | rejected (docs/phase-correction.md) | T43 | — | Sub-sample L/R delay. The whole-sample delay is within 10.4 µs at 48 kHz; mic placement is ≈ 3× worse, so it cannot be verified and would cost the bit-exact delay path. |
+| T82 | rejected (docs/phase-correction.md; docs/discovery.md §b) | — | — | Linear-/mixed-phase FIR correction in the engine. Latency (40 ms and up), pre-ringing on room modes, position-specific phase above the transition. FIR WAV export stays. |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

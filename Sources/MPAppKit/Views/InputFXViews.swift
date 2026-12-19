@@ -274,14 +274,6 @@ struct InputStripCard: View {
                     .buttonStyle(.plain).help("Remove this input").accessibilityLabel("Remove input \(strip.name)")
             }
             destinations
-            HStack(spacing: 8) {
-                Text("Level").font(.caption).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                Slider(value: Binding(get: { strip.gainDB }, set: { model.setGain(strip.id, $0.rounded()) }), in: -60...24).frame(width: 150)
-                    .accessibilityLabel("Input level").accessibilityValue("\(Int(strip.gainDB)) dB")
-                Text("\(Int(strip.gainDB)) dB").font(.caption.monospacedDigit()).frame(width: 46, alignment: .trailing)
-                Spacer()
-                if let l = model.latencyText(strip.id) { Text(l).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
-            }
             effects
         }
         .padding(8)
@@ -291,46 +283,65 @@ struct InputStripCard: View {
 
     // MARK: Where it goes
 
+    /// One line per destination, like the effect rows: a switch and the name, then that destination's fields.
+    /// Switched off, the kept choices stay visible but dimmed (as a bypassed effect).
     @ViewBuilder
     private var destinations: some View {
         let toApps = model.sends(strip.id, to: .otherApps)
         let toPhones = model.sends(strip.id, to: .headphones)
+        let appsRoute = model.otherAppsRoute(strip.id)
+        let phoneRoutes = model.headphoneRoutes(strip.id)
+        let shown = toPhones ? phoneRoutes.filter(\.enabled) : phoneRoutes
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 14) {
-                Text("Goes to").font(.caption).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                if model.isProcessedMicAvailable || model.otherAppsRoute(strip.id) != nil {
-                    Toggle("Other apps (MonitorPower Mic)", isOn: Binding(get: { toApps }, set: { model.setSends(strip.id, to: .otherApps, $0) }))
-                        .toggleStyle(.checkbox).font(.caption)
+            HStack(spacing: 8) {
+                Text("Goes to").font(.caption.weight(.semibold))
+                Spacer()
+                if let l = model.latencyText(strip.id) { Text(l).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            if model.isProcessedMicAvailable || appsRoute != nil {
+                HStack(spacing: 8) {
+                    destinationSwitch("Other apps", isOn: toApps) { model.setSends(strip.id, to: .otherApps, $0) }
+                    destinationName("Other apps", detail: "MonitorPower Mic", isOn: toApps)
+                    Spacer()
+                    if let r = appsRoute {
+                        routeLevel(r, label: "Other apps").disabled(!toApps).opacity(toApps ? 1 : 0.5)
+                    }
                 }
-                Toggle("My headphones", isOn: Binding(get: { toPhones }, set: { model.setSends(strip.id, to: .headphones, $0) }))
-                    .toggleStyle(.checkbox).font(.caption)
+            }
+            HStack(spacing: 8) {
+                destinationSwitch("My headphones", isOn: toPhones) { model.setSends(strip.id, to: .headphones, $0) }
+                destinationName("My headphones", detail: "Never speakers", isOn: toPhones)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(shown) { r in HeadphoneRouteRow(model: model, stripID: strip.id, route: r) }
+                }
+                .disabled(!toPhones).opacity(toPhones ? 1 : 0.5)
             }
             if !toApps && !toPhones {
-                Text("Not going anywhere yet: tick where this input should go.").font(.caption2).foregroundStyle(.orange)
+                Text("Not going anywhere yet: switch on where this input should go.").font(.caption2).foregroundStyle(.orange)
             }
-            if toApps, let r = model.otherAppsRoute(strip.id) {
-                if !model.isProcessedMicAvailable {
-                    Text("The MonitorPower audio driver is not installed, so this input can't reach other apps.").font(.caption2).foregroundStyle(.orange)
-                }
-                sendLevel(r, label: "Other apps")
-            }
-            if toPhones {
-                ForEach(model.headphoneRoutes(strip.id).filter(\.enabled)) { r in HeadphoneRouteRow(model: model, stripID: strip.id, route: r) }
-                HStack(spacing: 8) {
-                    Text(strip.layout.isStereo ? "Balance" : "Pan").font(.caption).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                    Slider(value: Binding(get: { strip.pan }, set: { model.setPan(strip.id, ($0 * 20).rounded() / 20) }), in: -1...1).frame(width: 110)
-                        .accessibilityLabel(strip.layout.isStereo ? "Balance" : "Pan").accessibilityValue(Self.panLabel(strip.pan))
-                    Text(Self.panLabel(strip.pan)).font(.caption.monospacedDigit()).frame(width: 34, alignment: .leading)
-                    Text("(headphones only)").font(.caption2).foregroundStyle(.secondary)
-                }
+            if toApps, appsRoute != nil, !model.isProcessedMicAvailable {
+                Text("The MonitorPower audio driver is not installed, so this input can't reach other apps.").font(.caption2).foregroundStyle(.orange)
             }
         }
     }
 
-    private func sendLevel(_ r: InputStripRoute, label: String) -> some View {
+    private func destinationSwitch(_ name: String, isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Toggle("", isOn: Binding(get: { isOn }, set: set))
+            .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+            .help(isOn ? "On" : "Off").accessibilityLabel("Goes to \(name)")
+    }
+
+    private func destinationName(_ name: String, detail: String, isOn: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(name).fontWeight(.medium).foregroundStyle(isOn ? .primary : .secondary)
+            Text(detail).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(minWidth: 110, alignment: .leading)
+    }
+
+    private func routeLevel(_ r: InputStripRoute, label: String) -> some View {
         HStack(spacing: 8) {
-            Text("").frame(width: 48)
-            Label(label, systemImage: "app.connected.to.app.below.fill").font(.caption).frame(width: 186, alignment: .leading)
             Slider(value: Binding(get: { r.levelDB }, set: { model.setRouteLevel(r.id, in: strip.id, $0.rounded()) }), in: -60...12)
                 .frame(width: 90).accessibilityLabel("\(label) level").accessibilityValue("\(Int(r.levelDB)) dB")
             Text("\(Int(r.levelDB)) dB").font(.caption.monospacedDigit()).frame(width: 46, alignment: .trailing)
@@ -373,10 +384,6 @@ struct InputStripCard: View {
             }
         }
         .opacity(strip.fxBypassed && !rows.isEmpty ? 0.6 : 1)
-    }
-
-    static func panLabel(_ p: Double) -> String {
-        abs(p) < 0.025 ? "C" : String(format: "%@%.0f", p < 0 ? "L" : "R", abs(p) * 100)
     }
 
     @MainActor
@@ -436,7 +443,6 @@ struct HeadphoneRouteRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("").frame(width: 48)
             Picker("", selection: Binding(get: { route.destination.deviceUID }, set: { model.setRouteDevice(route.id, in: stripID, $0) })) {
                 if !model.outputs.contains(where: { $0.uid == route.destination.deviceUID }) {
                     Text("\(route.destination.deviceUID) (not connected)").tag(route.destination.deviceUID)

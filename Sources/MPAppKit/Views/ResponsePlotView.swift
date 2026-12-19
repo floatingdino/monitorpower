@@ -109,6 +109,9 @@ public struct ResponsePlotView: View {
     var overlayAllowsDeviation = false
     /// Previews and tests (T74): draw the hover crosshair at this frequency and level, as if the pointer were there.
     var previewHover: (frequency: Double, db: Double)?
+    /// HL3: a small tag at the end of the legend (the popover's "+ hearing"), with what VoiceOver appends to the
+    /// chart's label. Set with `legendTag(_:accessibility:)`.
+    var legendTag: (text: String, accessibility: String)?
 
     @Environment(PlotDisplayPreferences.self) private var preferences: PlotDisplayPreferences?
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -170,7 +173,8 @@ public struct ResponsePlotView: View {
             }
             chart(drawn, styles)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Self.accessibilityLabel(shown) + (deviation ? ", shown as difference from target" : ""))
+                .accessibilityLabel(Self.accessibilityLabel(shown) + (deviation ? ", shown as difference from target" : "")
+                                    + (legendTag.map { ", " + $0.accessibility } ?? ""))
                 .accessibilityValue(PlotSummary.text(for: shown))
                 .accessibilityChartDescriptor(ResponsePlotChartDescriptor(model: shown))
             if !compact, showLegend, !shown.regions.isEmpty {
@@ -186,6 +190,14 @@ public struct ResponsePlotView: View {
                 }
             }
         }
+    }
+
+    /// HL3: this plot with a small tag at the end of its legend (nil: none). `accessibility` is appended to the chart's
+    /// VoiceOver label (the legend itself is hidden from VoiceOver).
+    func legendTag(_ text: String?, accessibility: String) -> ResponsePlotView {
+        var v = self
+        v.legendTag = text.map { ($0, accessibility) }
+        return v
     }
 
     static func accessibilityLabel(_ m: PlotModel) -> String {
@@ -480,6 +492,16 @@ public struct ResponsePlotView: View {
                     RoundedRectangle(cornerRadius: 1.5).fill(Self.untrustedColor.opacity(0.28)).frame(width: 12, height: 8)
                     Text(drawn.shadeUntrusted ? "Not trustworthy" : "Outside trusted range").font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            if let tag = legendTag {
+                Text(tag.text)
+                    .font(compact ? .system(size: 10, weight: .medium) : .caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                    .fixedSize()
             }
             Spacer(minLength: 0)
         }

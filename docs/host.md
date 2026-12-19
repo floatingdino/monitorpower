@@ -273,7 +273,7 @@ input device ── InputFXSession (one per input device; diffs InputDeviceStrip
 (−1…+1), `fxBypassed`, `routes: [InputStripRoute]` (destination, `levelDB` −60…+12, `enabled`). Destinations:
 `.monitor(deviceUID:channels:)` (1 channel or a pair; follows pan/balance), `.sidetone(deviceUID:channels:)`
 (no pan: mono → both ears at unity), `.processedMic` (= hidden Mic Feed `[0, 1]`, no pan; needs the T18 driver).
-`InputDeviceStrips` = device UID + last name/channel count + strips + `ioBufferFrames` (default 128) + `enabled`.
+`InputDeviceStrips` = device UID + last name/channel count + strips + `ioBufferFrames` (default 64; schema-1 files at the old default 128 are migrated, see the input-FX benchmark below) + `enabled`.
 Everything for all input devices is one `InputStripsDocument` (schema 1) in **`input-strips.json`** in the support
 directory (`InputStripStore`, atomic JSON) — next to but separate from the profile store; no profile entry is
 written. Decoding is tolerant (missing fields → defaults, unknown keys ignored).
@@ -331,6 +331,24 @@ the strip's non-bypassed slots, 0 while FX-bypassed; `pathFrames` = ioDelta + in
 `Options.policy`); refusals come back as `Issue`s (`needsConfirmation(traits)`, `refused`, `missingDevice`, `failed`)
 and other destinations keep running. The engine re-checks the policy on data-source changes and auto-mutes. The app
 is stricter still (physical outputs only after an explicit confirmation, docs/app.md).
+
+**Benchmark** (`Tests/MPHostTests/InputFXBenchmarkTests.swift`, opt-in; numbers from an M4 Max,
+release build, 48 kHz). Renderer DSP (`MP_BENCH=1`): one mono strip with headphones + processed-mic sends costs
+0.3 µs per 64-frame cycle without plug-ins, 0.75 µs with AUNBandEQ + AUPeakLimiter (≤ 0.07 % of the cycle budget at
+any buffer); eight mono strips 0.6 µs (was 0.6 / 1.0 / 1.1 µs before clearing only used frames and vDSP meters). The renderer adds 0 frames; a chain adds its reported AU latency (AUPeakLimiter
+96 frames = 2 ms). Live HAL path (`MP_BENCH_LIVE=<device>`, silent) on a Scarlett 2i4, mic → own headphone out:
+`ioDelta` = 2 × buffer + 88 frames, plus 74 + 14 frames device latency:
+
+| buffer | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|
+| Scarlett → own outputs | 5.00 ms | **6.33 ms** | 9.00 ms | 14.33 ms |
+| Scarlett → MonitorPower Mic (aggregate) | 5.00 ms | 6.33 ms | 9.00 ms | 14.33 ms |
+
+The buffer, not the DSP, sets listen-back latency, so the default is 64 frames (was 128). Through a private aggregate
+the input device's latency is already inside the aggregate's safety offset (so inside `ioDelta`):
+`DuplexIOSession.deviceLatencies` reads the aggregate's own latency, not the sub-devices' (the readout used to add the
+Scarlett's 74 frames twice, 1.5 ms too high). The aggregate's clock main and drift-compensation quality made no
+difference to the path (tried output/input as main, quality min/low/default).
 
 **T55 additions.** Each strip also has an **input meter** (`InputStripProcessor.inputMeters`, raw input before trim and
 plug-ins; `InputFXSession.inputMeters(stripID:)`) next to the post-chain meter, so the app can show "signal arrives" vs

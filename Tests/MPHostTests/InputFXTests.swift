@@ -112,9 +112,16 @@ final class InputFXTests: XCTestCase {
         let minimal = #"{"devices":[{"deviceUID":"u","strips":[{"layout":{"stereo":{"left":0,"right":1}}}]}]}"#
         let m = try JSONDecoder().decode(InputStripsDocument.self, from: Data(minimal.utf8))
         XCTAssertEqual(m.devices[0].strips[0].name, "In 1–2")
-        XCTAssertEqual(m.devices[0].ioBufferFrames, 128)
+        XCTAssertEqual(m.devices[0].ioBufferFrames, 64)
         XCTAssertEqual(m.devices[0].strips[0].routes, [])
         XCTAssertEqual(m.schemaVersion, InputStripsDocument.currentSchemaVersion)
+
+        // Schema 1 saved the old 128-frame default (no UI sets it): migrated to 64; other values and schema-2 files kept.
+        func decode(_ json: String) throws -> InputStripsDocument { try JSONDecoder().decode(InputStripsDocument.self, from: Data(json.utf8)) }
+        let v1 = try decode(#"{"schemaVersion":1,"devices":[{"deviceUID":"a","ioBufferFrames":128},{"deviceUID":"b","ioBufferFrames":256}]}"#)
+        XCTAssertEqual(v1.devices.map(\.ioBufferFrames), [64, 256])
+        XCTAssertEqual(v1.schemaVersion, 2)
+        XCTAssertEqual(try decode(#"{"schemaVersion":2,"devices":[{"deviceUID":"a","ioBufferFrames":128}]}"#).devices[0].ioBufferFrames, 128)
     }
 
     // MARK: Offline render
@@ -338,7 +345,7 @@ final class InputFXTests: XCTestCase {
         XCTAssertEqual(feed.strips.map(\.stripID), [vocal.id])
         XCTAssertEqual(s.processors(stripID: vocal.id).count, 2, "one chain instance per destination device")
         XCTAssertFalse(s.processors(stripID: vocal.id)[0].chain === s.processors(stripID: vocal.id)[1].chain)
-        XCTAssertEqual(phones.configuration.ioBufferFrames, 128)
+        XCTAssertEqual(phones.configuration.ioBufferFrames, 64)
         XCTAssertNotNil(phones.configuration.outputPolicy, "loudspeaker policy re-checked by the engine on device events")
         let lat = s.latency(stripID: vocal.id)
         XCTAssertEqual(lat.count, 2)

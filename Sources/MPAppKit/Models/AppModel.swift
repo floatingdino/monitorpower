@@ -46,6 +46,9 @@ public final class AppModel {
     public let micCals: MicCalLibrary
     public let settings: SettingsStore
     public let catalog: AutoEqCatalog
+    /// The listener's "My hearing" layer (HL2): settings, switch, preview. Owns the resolver's render transform
+    /// (tone trims, then the hearing layer).
+    public let hearing: HearingModel
 
     public private(set) var engineStatus: EngineStatus = .stopped
     /// The engine is wanted running (set by a successful start, cleared by a failed start or a stop). Not persisted
@@ -68,6 +71,9 @@ public final class AppModel {
     public private(set) var assignments = AssignmentTable()
     public private(set) var outputs: [DeviceSummary] = []
     public var error: UserFacingError?
+    /// What raised `error`, so it clears by itself once the problem is gone (the engine runs, a save succeeds).
+    enum ErrorCondition: Hashable { case engine, assignments }
+    @ObservationIgnored private var conditionalErrors = ConditionalErrors<ErrorCondition>()
     /// Bumped on every store change so dependent views refresh.
     public private(set) var storeRevision = 0
 
@@ -97,10 +103,13 @@ public final class AppModel {
         let trash = environment.trash
         store = ProfileStore(directory: paths.support, now: environment.now, trash: { try trash.trash($0) })
         resolver = ProfileResolver(store: store)
-        ToneTrimming.install(on: resolver)   // T35: engines play fitted EQ + tone trims
         targets = TargetLibrary(directory: paths.targets)
         micCals = MicCalLibrary(directory: paths.micCalibrations)
-        settings = SettingsStore(url: paths.settingsFile)
+        let settingsStore = SettingsStore(url: paths.settingsFile)
+        settings = settingsStore
+        // T35 + HL2: engines play fitted EQ + tone trims + the hearing layer (installed now, re-installed on every
+        // hearing change).
+        hearing = HearingModel(settings: settingsStore, resolver: resolver)
         catalog = AutoEqCatalog(configuration: AutoEqConfiguration(cacheDirectory: paths.autoEqCache),
                                 transport: environment.autoEqTransport, now: environment.now)
         levelMatchedBypass = settings.settings.levelMatchedBypass
@@ -199,7 +208,7 @@ public final class AppModel {
         if let d = environment.devices.defaultOutput(), Self.isUncorrectableVirtualOutput(uid: d.uid) {
             engineEnabled = false
             startWhenRealOutputAppears = true
-            error = ErrorMapper.virtualOutputSelected(name: d.name)
+            conditionalErrors.raise(ErrorMapper.virtualOutputSelected(name: d.name), for: .engine, in: &error)
             refreshCurrentOutput()
             return
         }
@@ -219,7 +228,7 @@ public final class AppModel {
         case .failure(let e):
             engineEnabled = false
             // The banner offers the fix (retry / settings); the menu switch retries too.
-            error = ErrorMapper.map(e, context: "Correction couldn't start")
+            conditionalErrors.raise(ErrorMapper.map(e, context: "Correction couldn't start"), for: .engine, in: &error)
         }
         apply(status: engine.status)
     }
@@ -281,9 +290,16 @@ public final class AppModel {
     public func liveEngineStatus() -> EngineStatus { environment.engine.status }
 
     func apply(status s: EngineStatus) {
+        let previous = engineStatus.phase
         engineStatus = s
-        if case .failed(let f) = s.phase, engineEnabled {
-            error = ErrorMapper.map(f)
+        switch s.phase {
+        case .failed(let f) where engineEnabled:
+            // Only on entering the failure (or a different one), so a dismissed banner stays dismissed.
+            if previous != s.phase { conditionalErrors.raise(ErrorMapper.map(f), for: .engine, in: &error) }
+        case .running:
+            // Correction is back (device returned, restart succeeded): the engine's error no longer applies.
+            conditionalErrors.resolve(.engine, in: &error)
+        default: break
         }
         refreshCurrentOutput()
     }
@@ -416,8 +432,9 @@ public final class AppModel {
     public func assign(_ profileID: UUID?, to output: OutputIdentity, dataSourceOnly: Bool = true) {
         do {
             try store.updateAssignments { $0.assign(profileID, to: output.match(dataSourceOnly: dataSourceOnly && output.dataSource != nil)) }
+            conditionalErrors.resolve(.assignments, in: &self.error)
         } catch {
-            self.error = ErrorMapper.map(error, context: "Couldn't save the assignment")
+            conditionalErrors.raise(ErrorMapper.map(error, context: "Couldn't save the assignment"), for: .assignments, in: &self.error)
         }
         reloadStoreState()
     }
@@ -429,8 +446,11 @@ public final class AppModel {
     }
 
     public func updateAssignments(_ body: (inout AssignmentTable) -> Void) {
-        do { try store.updateAssignments { body(&$0) } } catch {
-            self.error = ErrorMapper.map(error, context: "Couldn't save assignments")
+        do {
+            try store.updateAssignments { body(&$0) }
+            conditionalErrors.resolve(.assignments, in: &self.error)
+        } catch {
+            conditionalErrors.raise(ErrorMapper.map(error, context: "Couldn't save assignments"), for: .assignments, in: &self.error)
         }
         reloadStoreState()
     }
@@ -462,7 +482,28 @@ public final class AppModel {
     /// Plot for the profile active on the current output.
     public var activePlot: PlotModel? {
         guard let p = activeProfile?.profile else { return nil }
-        return Self.plot(for: p)
+        guard hearing.isActive(for: p) else { return Self.plot(for: p) }
+        let hs = hearing.settings
+        // HL3: the corrected curve includes the listener's hearing layer (left channel, like the rest of the plot).
+        let layer = HearingLayering.filters(for: hs, kind: p.kind, sampleRate: p.fitRecipe?.sampleRate ?? HearingLayer.defaultSampleRate).left
+        return Self.plot(for: p, adding: layer)
+    }
+
+    /// `plot(for:)` with extra filters (the hearing layer) added to the predicted / correction curve.
+    static func plot(for p: Profile, adding extra: [PEQFilter]) -> PlotModel {
+        guard !extra.isEmpty else { return plot(for: p) }
+        let fs = p.fitRecipe?.sampleRate ?? HearingLayer.defaultSampleRate
+        func plus(_ r: FrequencyResponse) -> FrequencyResponse {
+            let e = FilterCascade.response(filters: extra, frequencies: r.frequencies, sampleRate: fs)
+            return FrequencyResponse(frequencies: r.frequencies, magnitudeDB: zip(r.magnitudeDB, e.magnitudeDB).map(+))
+        }
+        if let m = p.measurements.first {
+            let freqs = m.raw.frequencies
+            let predicted = plus(m.predictedCorrected ?? Self.predicted(raw: m.raw, profile: p))
+            return .response(raw: m.raw, target: p.targetCurve?.resampled(to: freqs) ?? p.targetCurve, predicted: predicted)
+        }
+        let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 24)
+        return .correctionOnly(plus(p.response(on: grid)))
     }
 
     /// Raw vs target vs predicted when the profile has a measurement, else the EQ curve.

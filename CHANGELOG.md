@@ -19,6 +19,16 @@ All notable changes to MonitorPower are listed here. The format follows
   See `docs/targets.md`.
 - An ⓘ button next to every target picker that explains targets: why speakers in a room aren't flat, and why
   headphones need "ear gain" (with a chart of how the head, outer ear and ear canal shape sound at the eardrum).
+- Tone: a Tilt slider next to Bass and Treble. It leans the whole range around 1 kHz, up to ±6 dB from the lowest to
+  the highest frequencies (left is warmer, right is brighter).
+
+### Changed
+
+- Tone: the Bass slider's shelf moved from 105 Hz to 160 Hz, so it reaches the upper bass too. Profiles with a bass
+  trim will sound slightly different.
+- Messages no longer linger: a correction error (output disconnected, failed start) disappears once correction runs
+  again, a failed assignment save clears when the next save works, and confirmations such as "Saved" or "Imported"
+  fade after a few seconds.
 
 ### Removed
 

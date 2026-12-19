@@ -44,8 +44,11 @@ public final class TargetEditorModel {
     public var name: String
     /// Bumped on every curve change (drives the debounced prediction).
     public private(set) var revision = 0
-    /// Last save / use result for the sheet's status line.
-    public private(set) var notice: String?
+    /// Last save / use result for the sheet's status line; clears itself after a few seconds (`NoticeTimer`).
+    public private(set) var notice: String? {
+        didSet { noticeTimer.shown(notice) { [weak self] in self?.notice = nil } }
+    }
+    @ObservationIgnored private let noticeTimer = NoticeTimer()
     public var error: UserFacingError?
     /// Fitting for "Use for this profile" is running.
     public private(set) var busy = false

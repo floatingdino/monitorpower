@@ -1,6 +1,12 @@
 # Build and test on every push and pull request to main. Hardware, live-engine and network tests stay off
 # (MP_HW_TESTS, MP_LIVE_ENGINE_TEST, MP_NETWORK_TESTS are never set here); tests that need the Wing/X32 simulators,
 # a physical output or a permission skip themselves on a runner.
+#
+# The suite is split over five concurrent jobs (a runner has 3 cores; one job ran ~16 min end to end):
+#   three shards of the parallel pass, by test target, balanced on measured test time;
+#   the timing-sensitive tests alone on a runner (then the driver, which needs no Swift build);
+#   the shared preview render (one ~3 min test process), then the app bundle check.
+# A test target added later lands in the last parallel shard (--except), so nothing is left out.
 name: CI
 
 on:
@@ -17,14 +23,37 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  CACHE_PREFIX: ci-macOS-ARM64-xcode26.6
+
 jobs:
-  build-and-test:
+  test:
+    name: ${{ matrix.name }}
     runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Tests (app)
+            args: --part parallel --only MPAppKitTests
+            save-cache: true
+          - name: Tests (conformance, mpcal, sim)
+            args: --part parallel --only 'ConformanceTests|mpcalTests|MPSimTests'
+          - name: Tests (core and the rest)
+            args: --part parallel --except 'MPAppKitTests|ConformanceTests|mpcalTests|MPSimTests'
+          - name: Tests (timing) + driver
+            args: --part timing
+            driver: true
+          - name: Tests (previews) + app bundle
+            args: --part previews
+            bundle: true
     steps:
+      # Full history so scripts/ci-restore-mtimes.sh can stamp files with their commit times (the repo is small).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Toolchain
         run: |
@@ -32,30 +61,56 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Cache SwiftPM
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Without this a restored .build is recompiled from scratch: checkout stamps every file "now".
+      - name: Stamp files with their commit times
+        run: scripts/ci-restore-mtimes.sh
+
+      - name: Restore the build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build
             ~/Library/Caches/org.swift.swiftpm
             ~/Library/org.swift.swiftpm
-          key: ci-${{ runner.os }}-${{ runner.arch }}-xcode26.6-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          key: ${{ env.CACHE_PREFIX }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
           restore-keys: |
-            ci-${{ runner.os }}-${{ runner.arch }}-xcode26.6-${{ hashFiles('Package.resolved', 'Package.swift') }}-
-            ci-${{ runner.os }}-${{ runner.arch }}-xcode26.6-
+            ${{ env.CACHE_PREFIX }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+            ${{ env.CACHE_PREFIX }}-
 
       - name: Build
         run: swift build --build-tests
 
+      # One job saves (they all build the same thing), before the bundle step builds with other flags.
+      - name: Save the build cache
+        if: matrix.save-cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/org.swift.swiftpm
+          key: ${{ env.CACHE_PREFIX }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+
       - name: Test
-        timeout-minutes: 40
-        # Parallel pass, then timing-sensitive and shared-render tests serially (see the script).
-        run: scripts/test.sh
+        timeout-minutes: 30
+        run: scripts/test.sh ${{ matrix.args }}
 
       - name: Driver (build + CTest, ad-hoc signed, not installed)
+        if: matrix.driver
         run: Driver/build.sh
 
       - name: App bundle (ad-hoc, debug) and structural check
+        if: matrix.bundle
         run: |
           scripts/bundle.sh --scratch-path .build
           scripts/verify-bundle.sh
+
+  # One stable check name for branch protection, whatever the matrix above is called.
+  ci:
+    name: CI
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All test jobs passed
+        run: test "${{ needs.test.result }}" = success

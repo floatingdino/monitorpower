@@ -49,7 +49,7 @@ final class T35ToneTrimAppTests: XCTestCase {
         XCTAssertEqual(app.activeProfile?.profile?.trims.bassDB, 3, "menu shows the stored trims")
         let rendered = try XCTUnwrap(h.engine.renderedProfiles.last ?? nil)
         XCTAssertEqual(rendered.id, p.id)
-        XCTAssertEqual(rendered.filters.last, PEQFilter(kind: .lowShelf, frequency: 105, gainDB: 3, q: 0.71))
+        XCTAssertEqual(rendered.filters.last, PEQFilter(kind: .lowShelf, frequency: 160, gainDB: 3, q: 0.71))
         XCTAssertEqual(rendered.preampDB, ToneTrimming.effective(stored).preampDB)
         XCTAssertLessThan(rendered.preampDB, -3.5)
         XCTAssertTrue(rendered.trims.isZero)
@@ -73,6 +73,9 @@ final class T35ToneTrimAppTests: XCTestCase {
         m.selectedProfileID = p.id
         m.setPreamp(-8)   // an unsaved edit stays unsaved
         XCTAssertTrue(m.isDirty)
+        m.setTrim(tilt: -1.7)   // snapped to the 0.5 dB slider step
+        XCTAssertEqual(app.profile(id: p.id)?.trims.tiltDB, -1.5)
+        m.setTrim(tilt: 0)
         m.setTrim(treble: 2)
         XCTAssertEqual(m.selectedTrims.trebleDB, 2)
         XCTAssertEqual(app.profile(id: p.id)?.trims.trebleDB, 2, "saved at once")
@@ -108,7 +111,7 @@ final class T35ToneTrimAppTests: XCTestCase {
         let speaker = try app.save(measuredSpeaker())
         let edge = try XCTUnwrap(ToneTrimming.protectionEdge(for: speaker), "a measured roll-off is protected")
         XCTAssertGreaterThan(edge, 40)
-        XCTAssertLessThan(edge, 105)
+        XCTAssertLessThan(edge, 160)
         let saved = try XCTUnwrap(app.setTrims(ToneTrims(bassDB: 6), forProfile: speaker.id))
         XCTAssertEqual(saved.trims.bassProtectionEdgeHz, edge)
         let shelves = saved.trimShelves
@@ -122,7 +125,7 @@ final class T35ToneTrimAppTests: XCTestCase {
         XCTAssertNil(ToneTrimming.protectionEdge(for: imported))
         let t = try XCTUnwrap(app.setTrims(ToneTrims(bassDB: 6), forProfile: imported.id))
         XCTAssertNil(t.trims.bassProtectionEdgeHz)
-        XCTAssertEqual(t.trimShelves.filters, [PEQFilter(kind: .lowShelf, frequency: 105, gainDB: 6, q: 0.71)])
+        XCTAssertEqual(t.trimShelves.filters, [PEQFilter(kind: .lowShelf, frequency: 160, gainDB: 6, q: 0.71)])
     }
 
     func testRetargetKeepsTheTrims() async throws {
@@ -154,7 +157,7 @@ final class T35ToneTrimAppTests: XCTestCase {
         let apo = dir.appendingPathComponent("a.txt")
         try ProfileIO.export(p, as: .equalizerAPO, to: apo)
         let text = try String(contentsOf: apo, encoding: .utf8)
-        XCTAssertTrue(text.contains("LSC Fc 105 Hz Gain 4 dB"), text)
+        XCTAssertTrue(text.contains("LSC Fc 160 Hz Gain 4 dB"), text)
         XCTAssertTrue(text.contains("HSC Fc 2500 Hz Gain -2 dB"), text)
         let parsed = try EqualizerAPOCodec.parse(text)
         XCTAssertEqual(parsed.eq.left.preampDB, eff.preampDB, accuracy: 0.006, "MPFit's preamp, not the fallback's")

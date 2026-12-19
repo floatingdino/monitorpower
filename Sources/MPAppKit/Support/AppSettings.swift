@@ -1,5 +1,6 @@
 import Foundation
 import MPHost
+import MPProfile
 
 /// Small persisted app preferences (not profiles or assignments: those live in the `ProfileStore`).
 public struct AppSettings: Codable, Equatable, Sendable {
@@ -38,6 +39,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var levelMatchedBypass = true
     /// Display smoothing of response plots (T40). Display only: never changes what is fitted or stored.
     public var plotSmoothing: DisplaySmoothing = .default
+    /// The listener's "My hearing" layer (HL2; docs/hearing-support.md). nil = never set up. Applied by the render
+    /// transform only (never stored in a profile, never exported). Lenient: an unreadable value decodes as nil.
+    public var hearing: HearingSettings?
 
     public init() {}
 
@@ -62,6 +66,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         hotkeys = (try? c.decodeIfPresent([String: KeyCombo].self, forKey: .hotkeys)) ?? [:]
         levelMatchedBypass = (try? c.decodeIfPresent(Bool.self, forKey: .levelMatchedBypass)) ?? d.levelMatchedBypass
         plotSmoothing = (try? c.decodeIfPresent(DisplaySmoothing.self, forKey: .plotSmoothing)) ?? d.plotSmoothing
+        hearing = (try? c.decodeIfPresent(HearingSettings.self, forKey: .hearing)) ?? nil
     }
 }
 

@@ -4,7 +4,7 @@ import MPCore
 // T35: preference ("tone") trims. Two shelves layered on top of a profile's fitted correction, applied live and
 // stored per profile, never part of a fit: retargeting (T28) replaces the fitted filters and keeps the trims.
 //
-// * Bass: low shelf at 105 Hz, Q 0.71, ±6 dB (the corner of the Harman-style bass shelf used by AutoEq).
+// * Bass: low shelf at 160 Hz, Q 0.71, ±6 dB.
 // * Treble: high shelf at 2.5 kHz, Q 0.71, ±3 dB. A shelf this low acts like a gentle tilt of the top two octaves
 //   and a half (half its gain at 2.5 kHz, full gain from ~8 kHz) rather than an "air" control.
 //
@@ -27,7 +27,7 @@ public struct ToneTrims: Codable, Equatable, Sendable {
     public static let bassRange: ClosedRange<Double> = -6...6
     public static let trebleRange: ClosedRange<Double> = -3...3
     /// Bass low shelf corner (Hz) and Q.
-    public static let bassFrequency = 105.0
+    public static let bassFrequency = 160.0
     public static let bassQ = 0.71
     /// Treble high shelf corner (Hz) and Q.
     public static let trebleFrequency = 2_500.0
@@ -93,9 +93,9 @@ public enum ToneTrimComposer {
     /// Grid the roll-off check and the delivered-boost figure use.
     static let checkSampleRate = 48_000.0
 
-    /// The trim shelves: a low shelf (`bassDB`, 105 Hz) and a high shelf (`trebleDB`, 2.5 kHz), zero-gain ones left
+    /// The trim shelves: a low shelf (`bassDB`, 160 Hz) and a high shelf (`trebleDB`, 2.5 kHz), zero-gain ones left
     /// out. With a protected low roll-off edge E and a positive bass trim, a second low shelf of −`bassDB` is added at
-    /// the lowest corner in [E, 105 Hz] that holds the trim's own gain at or below `rolloffAllowanceDB` everywhere
+    /// the lowest corner in [E, 160 Hz] that holds the trim's own gain at or below `rolloffAllowanceDB` everywhere
     /// below E: the boost then fades out above the speaker's natural roll-off instead of feeding it (the same rule the
     /// fitter applies to its own boosts, T32). When E is at or above the bass corner nothing of the boost is left and
     /// the bass shelf is dropped.

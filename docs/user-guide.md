@@ -404,7 +404,7 @@ month vs today" or "before vs after moving the speaker":
 Want a bit more bass or a little less treble than the target gives? Use the **Bass** and **Treble** sliders (Options →
 Profiles, on the profile that is playing) instead of a new target: no refit, no measuring.
 
-- Bass is a low shelf at 105 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
+- Bass is a low shelf at 160 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
 - Each profile keeps its own trims. They are a layer on top of the fitted filters, so switching targets keeps them.
 - MonitorPower lowers the preamp by exactly the headroom a boost needs, so trims never clip more than the correction
   alone. Turning something down never makes the rest louder.

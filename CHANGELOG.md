@@ -13,6 +13,11 @@ All notable changes to MonitorPower are listed here. The format follows
   when you turn on "Allow a tilt filter" in the wizard or pass `mpcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
 
+### Changed
+
+- Tone: the Bass slider's shelf moved from 105 Hz to 160 Hz, so it reaches the upper bass too. Profiles with a bass
+  trim will sound slightly different.
+
 ## [0.1.0] - TBD
 
 First public build. MonitorPower is a personal project in development: much of it has been tested offline and on

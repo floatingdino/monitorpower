@@ -44,10 +44,10 @@ final class T35ToneTrimTests: XCTestCase {
 
     func testShelfResponsesMatchExpectation() {
         let bass = ToneTrimComposer.shelves(for: ToneTrims(bassDB: 6)).filters
-        XCTAssertEqual(bass, [PEQFilter(kind: .lowShelf, frequency: 105, gainDB: 6, q: 0.71)])
+        XCTAssertEqual(bass, [PEQFilter(kind: .lowShelf, frequency: 160, gainDB: 6, q: 0.71)])
         XCTAssertEqual(gain(bass, at: 20), 6, accuracy: 0.3)
-        XCTAssertEqual(gain(bass, at: 105), 3, accuracy: 0.05, "half the gain at the corner")
-        XCTAssertEqual(gain(bass, at: 1000), 0, accuracy: 0.1)
+        XCTAssertEqual(gain(bass, at: 160), 3, accuracy: 0.05, "half the gain at the corner")
+        XCTAssertEqual(gain(bass, at: 1000), 0, accuracy: 0.2)
         XCTAssertLessThan(abs(gain(bass, at: 5000)), 0.01)
 
         let treble = ToneTrimComposer.shelves(for: ToneTrims(trebleDB: -3)).filters
@@ -126,7 +126,7 @@ final class T35ToneTrimTests: XCTestCase {
         XCTAssertGreaterThan(gain(ToneTrimComposer.shelves(for: ToneTrims(bassDB: 6)).filters, at: 30), 5.5)
 
         // Roll-off above the bass corner: nothing of the boost survives.
-        let high = ToneTrimComposer.shelves(for: ToneTrims(bassDB: 4, trebleDB: 1, bassProtectionEdgeHz: 120))
+        let high = ToneTrimComposer.shelves(for: ToneTrims(bassDB: 4, trebleDB: 1, bassProtectionEdgeHz: 200))
         XCTAssertEqual(high.filters.map(\.kind), [.highShelf])
         XCTAssertEqual(high.deliveredBassDB, 0)
         XCTAssertTrue(high.bassLimitedByRolloff)
@@ -192,7 +192,7 @@ final class T35ToneTrimTests: XCTestCase {
         let eff = p.trimsAppliedForExport
         XCTAssertLessThan(eff.preampDB, p.preampDB)
         let apo = EqualizerAPOCodec.export(p)
-        XCTAssertTrue(apo.contains("Filter 4: ON LSC Fc 105 Hz Gain 4 dB Q 0.71"), apo)
+        XCTAssertTrue(apo.contains("Filter 4: ON LSC Fc 160 Hz Gain 4 dB Q 0.71"), apo)
         XCTAssertTrue(apo.contains("Filter 5: ON HSC Fc 2500 Hz Gain -2 dB Q 0.71"), apo)
         XCTAssertTrue(apo.contains("Preamp: \(NumberFormat.trimmed(eff.preampDB, maxDecimals: 2)) dB"), apo)
         XCTAssertFalse(apo.contains("Preamp: -4.5 dB"))

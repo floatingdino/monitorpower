@@ -23,7 +23,7 @@ struct ToneTrimControls: View {
                 }
             }
             row("Bass", value: trims.bassDB, range: ToneTrims.bassRange,
-                help: "Low shelf at 105 Hz, ±6 dB") { onChange($0, nil) }
+                help: "Low shelf at 160 Hz, ±6 dB") { onChange($0, nil) }
             row("Treble", value: trims.trebleDB, range: ToneTrims.trebleRange,
                 help: "High shelf at 2.5 kHz, ±3 dB") { onChange(nil, $0) }
             if let note {

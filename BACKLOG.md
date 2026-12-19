@@ -173,6 +173,8 @@ Added by the user later on 2026-12-04 (agent D = T57+T58 in new files, coordinat
 
 | T79 | review (CSVs, loader and resource checks removed; retired ids kept as a name + replacement map for old profiles and `mpcal`; bundle not rebuilt, so `scripts/verify-bundle.sh` changes unrun) | T78 | `Sources/MPCurves` (`BuiltInTargets`, `Resources+Bundle`, `Resources/`), `Sources/mpcal/Support/Context.swift`, `ProfileTargetModel` name fallback, tests naming the Harman ids, `scripts/verify-bundle.sh`, `scripts/plot-targets.py`, `LICENSES.md`, docs | Remove the unlicensed Harman headphone CSVs from the bundle; the T78 targets replace them. |
 
+| T80 | review (content + chart from `TargetPrimer`, tested; button in Profiles, wizard, headphone library and Targets tab; offscreen renders of the explainer only, popover not opened on screen) | T78,T79 | new `Sources/MPAppKit/Models/TargetPrimer.swift`, `Views/TargetPrimerViews.swift`, `EardrumModel.buildUp` in `MPCurves/ModelledTargets.swift`, the four picker views, `DevicesTargetsPreviews`, `Tests/MPAppKitTests/T80TargetPrimerTests.swift` | Info button where targets are selected, teaching the basics: what a target is, speakers in a room, ear gain and the diffuse field (why flat isn't flat in headphones), neutral vs preference. |
+
 ### Wave 6 — hearing exposure (proposed 2026-12-04, not started)
 
 From `docs/hearing-exposure-research.md`. Phase 1 (H1–H4) works with no calibration; phase 2 (H5–H9) adds calibration paths; phase 3 (H10–H14) adds dose tracking and protection. True ear SPL is not knowable from software when the output level is set by an analog knob, so SPL figures are estimates under a stated assumption. Open decisions are listed in the research doc; nothing here starts until the user answers them.

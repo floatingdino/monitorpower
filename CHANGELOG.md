@@ -16,6 +16,8 @@ All notable changes to MonitorPower are listed here. The format follows
   ear canal rather than copied from published curves: near-field and far-field speaker targets, over-ear and
   in-ear headphone targets, and "perceptually flat" headphone targets (diffuse field, and speakers in a room).
   See `docs/targets.md`.
+- An ⓘ button next to every target picker that explains targets: why speakers in a room aren't flat, and why
+  headphones need "ear gain" (with a chart of how the head, outer ear and ear canal shape sound at the eardrum).
 
 ### Removed
 

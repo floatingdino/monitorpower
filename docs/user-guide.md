@@ -372,6 +372,11 @@ use them again, import the CSV yourself (Options → Targets → Import).
 
 Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so only their *shape* matters.
 
+The ⓘ button next to each target picker (Profiles, the calibration wizard, the headphone library and Options →
+Targets) opens a short explainer. It covers what a target is, why speakers in a room measure with a downward tilt,
+and why "flat" isn't flat for headphones: your head, outer ear and ear canal add 12–15 dB around 3 kHz at the
+eardrum, and a neutral headphone has to reproduce that.
+
 ### Switching targets without measuring again
 
 Changed your mind about the target? You don't need to measure again. A measured profile keeps its measurement (per

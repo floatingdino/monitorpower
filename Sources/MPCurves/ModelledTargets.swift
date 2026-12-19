@@ -118,6 +118,24 @@ public struct EardrumModel: Codable, Equatable, Hashable, Sendable {
         return 10 * log10(power)
     }
 
+    /// How the field's sound is shaped on its way to the eardrum, stage by stage, as cumulative levels (dB, re the
+    /// free field without a listener), each averaged over the population like ``level(frequency:)``: the head alone,
+    /// head + outer ear (at the blocked ear-canal entrance), and head + outer ear + ear canal (at the eardrum).
+    /// Used to explain why a headphone that sounds neutral does not measure flat (T80).
+    public func buildUp(frequency f: Double) -> (head: Double, outerEar: Double, eardrum: Double) {
+        let scales = populationSpread > 0 ? [-1.0, -0.5, 0, 0.5, 1].map { 1 + $0 * populationSpread } : [1.0]
+        var sums = (0.0, 0.0, 0.0)
+        for s in scales {
+            let m = populationSpread > 0 ? scaled(by: s) : self
+            let head = m.headLevel(frequency: f)
+            let outer = head + m.pinna.level(frequency: f)
+            let drum = outer + m.canal.level(frequency: f)
+            sums.0 += pow(10, head / 10); sums.1 += pow(10, outer / 10); sums.2 += pow(10, drum / 10)
+        }
+        let n = Double(scales.count)
+        return (10 * log10(sums.0 / n), 10 * log10(sums.1 / n), 10 * log10(sums.2 / n))
+    }
+
     /// Level at the eardrum of one listener with exactly these dimensions, dB.
     public func singleEarLevel(frequency f: Double) -> Double {
         headLevel(frequency: f) + pinna.level(frequency: f) + canal.level(frequency: f)

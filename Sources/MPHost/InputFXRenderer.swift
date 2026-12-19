@@ -529,7 +529,12 @@ public final class InputFXRenderer: @unchecked Sendable {
     private func slice(_ prog: FXProgramData, _ inList: UnsafeMutableAudioBufferListPointer,
                        _ outList: UnsafeMutableAudioBufferListPointer, offset: Int, frames n: Int) {
         let plane = sliceFrames
-        for b in 0..<prog.busCount { prog.buses[b].buffer.update(repeating: 0, count: 2 * plane) }
+        // Clear only the frames and channels this slice uses (not whole 1024-frame planes: at 64-frame IO that was
+        // most of the renderer's cost).
+        for b in 0..<prog.busCount {
+            let bus = prog.buses[b]
+            for c in 0..<bus.width { (bus.buffer + c * plane).update(repeating: 0, count: n) }
+        }
         for k in 0..<prog.stripCount { strip(prog.strips[k], prog, inList, offset: offset, frames: n) }
         // Master mute ramp (shared by every bus).
         let target: Float = master.pointee.muted ? 0 : 1
@@ -589,7 +594,7 @@ public final class InputFXRenderer: @unchecked Sendable {
             let b0 = rt.pointee.bypass
             if !(b0 >= 1 && target >= 1) {
                 let crossfade = b0 > 0 || target > 0
-                if crossfade { s.dry.update(from: s.work, count: 2 * plane) }
+                if crossfade { for c in 0..<w { (s.dry + c * plane).update(from: s.work + c * plane, count: n) } }
                 fn(ctx, UnsafeRawPointer(s.workPtrs), w, n)
                 if crossfade {
                     var b = b0

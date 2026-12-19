@@ -46,7 +46,12 @@ public struct ToneTrims: Codable, Equatable, Sendable {
 
     public static let zero = ToneTrims()
 
-    public init(bassDB: Double = 0, trebleDB: Double = 0, tiltDB: Double = 0, bassProtectionEdgeHz: Double? = nil) {
+    public init(bassDB: Double = 0, trebleDB: Double = 0, bassProtectionEdgeHz: Double? = nil) {
+        self.init(bassDB: bassDB, trebleDB: trebleDB, tiltDB: 0, bassProtectionEdgeHz: bassProtectionEdgeHz)
+    }
+
+    /// With a tilt. `tiltDB` has no default so that calls without it keep resolving to the initializer above.
+    public init(bassDB: Double = 0, trebleDB: Double = 0, tiltDB: Double, bassProtectionEdgeHz: Double? = nil) {
         self.bassDB = Self.clamp(bassDB, Self.bassRange)
         self.trebleDB = Self.clamp(trebleDB, Self.trebleRange)
         self.tiltDB = Self.clamp(tiltDB, Self.tiltRange)

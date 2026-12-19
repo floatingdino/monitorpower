@@ -1,7 +1,7 @@
 import Foundation
 import MPCore
 
-/// Finds MPCurves' bundled resources (the Harman headphone CSVs + attribution) without trapping.
+/// Finds MPCurves' bundled resources (attribution notes; any future data tables) without trapping.
 ///
 /// SwiftPM's generated `Bundle.module` accessor only looks at `Bundle.main.bundleURL/<name>.bundle` (for an
 /// `.app` that is the bundle root, where code signing forbids extra content) and at an absolute build-tree path,
@@ -39,12 +39,12 @@ public enum MPCurvesResources {
         return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
-    /// The first candidate that holds `harman-over-ear-2018.csv`, or nil.
+    /// The first candidate that holds `ATTRIBUTION.md`, or nil.
     public static func bundleURL(main: Bundle = .main) -> URL? {
         let fm = FileManager.default
         return candidateBundleURLs(main: main).first {
-            fm.fileExists(atPath: $0.appendingPathComponent("harman-over-ear-2018.csv").path)
-                || fm.fileExists(atPath: $0.appendingPathComponent("Contents/Resources/harman-over-ear-2018.csv").path)
+            fm.fileExists(atPath: $0.appendingPathComponent("ATTRIBUTION.md").path)
+                || fm.fileExists(atPath: $0.appendingPathComponent("Contents/Resources/ATTRIBUTION.md").path)
         }
     }
 
@@ -83,46 +83,9 @@ public enum MPCurvesResources {
 private final class BundleToken {}
 
 extension TargetCurve {
-    /// Every built-in target that can be built right now, without trapping, in picker order, plus a description of
-    /// anything missing. The parametric and modelled targets never fail; the two tabulated headphone targets need the bundled
-    /// CSVs (found via ``MPCurvesResources``, which also works inside a signed, relocated `.app`).
-    ///
-    /// Prefer this over ``builtIns`` in apps: `builtIns` (and `harmanOverEar2018` / `harmanInEar2019`) stop the
-    /// process if the resource bundle is missing, which is a packaging bug but should not crash a user's app.
+    /// Every built-in target, in picker order, plus a description of anything missing. Since T79 every built-in is
+    /// computed in code, so `problems` is always empty and `main` is unused; the signature stays for callers.
     public static func availableBuiltIns(main: Bundle = .main) -> (targets: [TargetCurve], problems: [String]) {
-        var out: [TargetCurve] = parametricBuiltIns
-        var problems: [String] = []
-        for spec in headphoneSpecs {
-            do { out.append(spec.make(try MPCurvesResources.table(spec.file, main: main))) }
-            catch { problems.append("\(spec.name): \(error)") }
-        }
-        return (out, problems)
+        (builtIns, [])
     }
-
-    struct HeadphoneSpec {
-        let file: String
-        let name: String
-        let make: (FrequencyResponse) -> TargetCurve
-    }
-
-    static let headphoneSpecs: [HeadphoneSpec] = [
-        HeadphoneSpec(file: "harman-over-ear-2018", name: "Harman over-ear 2018") { t in
-            TargetCurve(
-                id: "headphone.harman-oe-2018",
-                displayName: "Harman over-ear 2018",
-                category: .headphoneOverEar,
-                description: "Harman's 2018 over-ear headphone target, normalised to 0 dB at 1 kHz.",
-                attribution: "Harman International (Olive, Welti et al.). Data: AutoEq targets/Harman over-ear 2018.csv, © Jaakko Pasanen, MIT License. See ATTRIBUTION.md.",
-                shape: .tabulated(t))
-        },
-        HeadphoneSpec(file: "harman-in-ear-2019", name: "Harman in-ear 2019") { t in
-            TargetCurve(
-                id: "headphone.harman-ie-2019",
-                displayName: "Harman in-ear 2019",
-                category: .headphoneInEar,
-                description: "Harman's 2019 in-ear target, normalised to 0 dB at 1 kHz.",
-                attribution: "Harman International (Olive, Welti et al.). Data: AutoEq targets/Harman in-ear 2019.csv, © Jaakko Pasanen, MIT License. See ATTRIBUTION.md.",
-                shape: .tabulated(t))
-        },
-    ]
 }

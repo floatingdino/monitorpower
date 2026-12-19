@@ -334,7 +334,6 @@ final class LiveMeterAndT20Tests: XCTestCase {
         let r = BuiltInTargets.load()
         XCTAssertNil(r.problem)
         XCTAssertEqual(r.targets.map(\.id), TargetCurve.builtIns.map(\.id))
-        XCTAssertEqual(r.targets.last?.id, "headphone.harman-ie-2019", "both bundled Harman CSVs load")
     }
 
     func testSavedProfileKeepsTheQualityReport() async throws {

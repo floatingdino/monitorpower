@@ -3,9 +3,10 @@
 
 Usage (from the repo root):  swift build --product mpcal && python3 scripts/plot-targets.py
 The MonitorPower curves come from `mpcal targets export`, so the chart always shows what the code computes.
-Standard library only.
+The Harman comparison curves are no longer bundled (T79): they are downloaded once from AutoEq's pinned commit into
+~/Library/Caches/MonitorPower/harman-targets and never committed. Pass --no-harman to skip them. Standard library only.
 """
-import csv, io, math, os, subprocess, sys
+import csv, io, math, os, subprocess, sys, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MPCAL = os.environ.get("MPCAL", os.path.join(ROOT, ".build", "debug", "mpcal"))
@@ -44,8 +45,17 @@ def mp(target_id):
     return normalised(parse(out))
 
 
-def bundled(name):
-    with open(os.path.join(ROOT, "Sources", "MPCurves", "Resources", name + ".csv")) as f:
+AUTOEQ = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/targets/"
+CACHE = os.path.expanduser("~/Library/Caches/MonitorPower/harman-targets")
+
+
+def harman(name):
+    """A Harman target from AutoEq's pinned commit, cached locally (not redistributed)."""
+    path = os.path.join(CACHE, name + ".csv")
+    if not os.path.exists(path):
+        os.makedirs(CACHE, exist_ok=True)
+        urllib.request.urlretrieve(AUTOEQ + urllib.parse.quote(name + ".csv"), path)
+    with open(path) as f:
         return normalised(parse(f.read()))
 
 
@@ -90,19 +100,24 @@ def main():
         sys.exit(f"{MPCAL} not found: run `swift build --product mpcal` first (or set MPCAL).")
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 840" '
            'font-family="-apple-system,Helvetica,sans-serif"><rect width="900" height="840" fill="#fff"/>']
+    compare = "--no-harman" not in sys.argv
     svg += panel([
         (mp("room.mp-near-field"), "Near-field (1 m)", "#0072B2", False),
         (mp("room.mp-far-field"), "Far-field (2.7 m)", "#E69F00", False),
-        (harman_style_room(), "Harman-style in-room (bundled approx.)", "#555555", True),
+        (harman_style_room(), "Harman-style in-room (built-in approx.)", "#555555", True),
     ], -8, 10, "Speaker targets (dB re 1 kHz)", 0)
-    svg += panel([
+    headphones = [
         (mp("headphone.mp-flat-diffuse"), "Perceptually flat: diffuse field", "#999999", False),
         (mp("headphone.mp-flat-room"), "Perceptually flat: speakers in room", "#009E73", False),
         (mp("headphone.mp-over-ear"), "Over-ear", "#0072B2", False),
         (mp("headphone.mp-in-ear"), "In-ear", "#D55E00", False),
-        (bundled("harman-over-ear-2018"), "Harman over-ear 2018 (bundled)", "#0072B2", True),
-        (bundled("harman-in-ear-2019"), "Harman in-ear 2019 (bundled)", "#D55E00", True),
-    ], -15, 15, "Headphone targets at the eardrum (dB re 1 kHz)", 420, ("left", "bottom"))
+    ]
+    if compare:
+        headphones += [
+            (harman("Harman over-ear 2018"), "Harman over-ear 2018 (for comparison)", "#0072B2", True),
+            (harman("Harman in-ear 2019"), "Harman in-ear 2019 (for comparison)", "#D55E00", True),
+        ]
+    svg += panel(headphones, -15, 15, "Headphone targets at the eardrum (dB re 1 kHz)", 420, ("left", "bottom"))
     svg.append("</svg>")
     with open(OUT, "w") as f:
         f.write("\n".join(svg) + "\n")

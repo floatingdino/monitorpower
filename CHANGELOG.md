@@ -17,6 +17,12 @@ All notable changes to MonitorPower are listed here. The format follows
   in-ear headphone targets, and "perceptually flat" headphone targets (diffuse field, and speakers in a room).
   See `docs/targets.md`.
 
+### Removed
+
+- The bundled Harman over-ear 2018 and in-ear 2019 headphone targets. Harman has not licensed these curves. The
+  MonitorPower over-ear and in-ear targets replace them. Profiles fitted to them keep their filters, and you can
+  still import the CSVs yourself.
+
 ## [0.1.0] - TBD
 
 First public build. MonitorPower is a personal project in development: much of it has been tested offline and on

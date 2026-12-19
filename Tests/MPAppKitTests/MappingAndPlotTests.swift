@@ -109,6 +109,5 @@ final class PlotModelTests: XCTestCase {
         let (targets, problem) = BuiltInTargets.load()
         XCTAssertNil(problem)
         XCTAssertEqual(targets.map(\.id), TargetCurve.builtIns.map(\.id))
-        XCTAssertEqual(targets.last?.id, "headphone.harman-ie-2019", "both bundled Harman CSVs load")
     }
 }

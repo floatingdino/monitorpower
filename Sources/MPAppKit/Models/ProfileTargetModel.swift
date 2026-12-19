@@ -42,7 +42,7 @@ extension AppModel {
                                     isAvailable: true))
         }
         if !out.contains(where: { $0.id == active }), let id = profile.targetID {
-            out.insert(TargetChoice(id: id, name: targets.curve(id: id)?.displayName ?? id, isActive: true, isInstant: true,
+            out.insert(TargetChoice(id: id, name: targets.curve(id: id)?.displayName ?? TargetCurve.retiredBuiltIns[id]?.name ?? id, isActive: true, isInstant: true,
                                     edited: false, isAvailable: true), at: 0)
         }
         let seen = Set(out.map(\.id))

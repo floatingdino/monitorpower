@@ -8,8 +8,7 @@ every number are in [target-research.md](target-research.md).
 
 Why: no well-known target is openly licensed (Harman, ISO 11904-2, Rtings, Crinacle, SoundGuys, the 5128 DF
 curves). AutoEq's code is MIT, but the Harman CSVs it carries are third-party data its licence cannot relicense
-(target-research.md §5). The two bundled Harman CSVs stay for now as a reference, but they are a redistribution
-risk. These curves are the replacement.
+(target-research.md §5). These curves replace the two Harman CSVs that earlier builds bundled (removed in T79).
 
 | Id | Name | For | What it models |
 |---|---|---|---|
@@ -21,11 +20,12 @@ risk. These curves are the replacement.
 | `headphone.mp-in-ear` | MonitorPower in-ear | In-ear | Speakers-in-a-room at the eardrum, plus a larger bass lift for sealed IEMs |
 | `headphone.mp-flat-room-in-ear` | MonitorPower perceptually flat in-ear (speakers in a room) | In-ear | Same eardrum pressure as the over-ear version |
 
-![MonitorPower targets, with the bundled Harman curves dashed for comparison](targets.svg)
+![MonitorPower targets, with the Harman curves dashed for comparison](targets.svg)
 
-Solid lines are MonitorPower's targets. Dashed lines are the currently bundled Harman curves, for comparison only:
-the parametric Harman-style in-room approximation, and AutoEq's Harman over-ear 2018 and in-ear 2019 CSVs, both
-normalised at 1 kHz and clipped at −15 dB. Regenerate the chart with `scripts/plot-targets.py`.
+Solid lines are MonitorPower's targets. Dashed lines are for comparison only: the built-in parametric Harman-style
+in-room approximation, and the Harman over-ear 2018 and in-ear 2019 curves (AutoEq's CSVs, normalised at 1 kHz and
+clipped at −15 dB). The Harman CSVs are no longer bundled (T79); `scripts/plot-targets.py` downloads them to a local
+cache when it redraws the chart.
 
 Levels relative to 1 kHz, dB (from the shipped tables):
 
@@ -132,7 +132,7 @@ The in-ear targets use the same eardrum pressure as the over-ear ones. Physicall
 make the same pressure at the eardrum to sound the same. What differs is the measurement rig (the 711 coupler is
 valid to about 8–10 kHz) and taste.
 
-## Against the bundled Harman curves
+## Against the Harman curves
 
 These comparisons are a sanity check, not a fit: no parameter was tuned towards a Harman curve.
 

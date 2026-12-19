@@ -343,8 +343,8 @@ starts on the new output. The menu should update within about 0.5 s (unverified 
 jack that mirrors its main outputs (the Scarlett 2i4) look identical to the speakers, so pick the profile manually in
 the menu there.
 
-CLI equivalent of the refit: `mpcal profile autoeq import "<Model>" --refit-target headphone.harman-oe-2018`. Or fit
-a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> --target headphone.harman-oe-2018`.
+CLI equivalent of the refit: `mpcal profile autoeq import "<Model>" --refit-target headphone.mp-over-ear`. Or fit
+a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> --target headphone.mp-over-ear`.
 
 ---
 
@@ -365,8 +365,10 @@ Built-in targets (Options → Targets; `mpcal targets list`):
 | `headphone.mp-flat-room` | MonitorPower perceptually flat (speakers in a room) | Sounds like well-calibrated speakers. No added bass. |
 | `headphone.mp-in-ear` | MonitorPower in-ear | As over-ear, with the larger bass lift preferred from sealed IEMs. |
 | `headphone.mp-flat-room-in-ear` | MonitorPower perceptually flat in-ear (speakers in a room) | The flat speakers-in-a-room target, listed for in-ear profiles. |
-| `headphone.harman-oe-2018` | Harman over-ear 2018 | AutoEq's digitisation of Harman's published curve (bundled CSV; see [LICENSES.md](../LICENSES.md) for the caveat). |
-| `headphone.harman-ie-2019` | Harman in-ear 2019 | Same, in-ear. |
+
+Earlier versions also shipped the Harman over-ear 2018 and in-ear 2019 curves. They are no longer included because
+Harman has not licensed them (see [LICENSES.md](../LICENSES.md)). Profiles fitted to them keep their filters. To
+use them again, import the CSV yourself (Options → Targets → Import).
 
 Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so only their *shape* matters.
 

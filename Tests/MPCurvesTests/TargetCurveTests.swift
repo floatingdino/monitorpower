@@ -67,26 +67,16 @@ final class TargetCurveTests: XCTestCase {
         XCTAssertEqual(c.level(at: 20000), -3 * log2(5) - 6, accuracy: 1e-12)
     }
 
-    func testHarmanHeadphoneTablesLoadAndMatchPublishedShape() {
-        let oe = TargetCurve.harmanOverEar2018
-        let ie = TargetCurve.harmanInEar2019
-        XCTAssertEqual(oe.category, .headphoneOverEar)
-        XCTAssertEqual(ie.category, .headphoneInEar)
-        XCTAssertFalse(oe.isApproximation)
-        guard case .tabulated(let t) = oe.shape else { return XCTFail("expected tabulated") }
-        XCTAssertEqual(t.count, 695)
-        XCTAssertEqual(t.frequencies.first, 20)
-        // Values from the AutoEq CSV.
-        XCTAssertEqual(oe.level(at: 20), 3.86, accuracy: 1e-9)
-        XCTAssertEqual(ie.level(at: 20), 7.61, accuracy: 1e-9)
-        XCTAssertEqual(oe.level(at: 1000), 0, accuracy: 0.05)
-        XCTAssertEqual(ie.level(at: 1000), 0, accuracy: 0.05)
-        // Ear-gain peak around 3 kHz.
-        XCTAssertEqual(oe.level(at: 3013.02), 8.33, accuracy: 1e-9)
-        XCTAssertEqual(ie.level(at: 3013.02), 9.32, accuracy: 1e-9)
-        // Held flat outside the table.
-        XCTAssertEqual(oe.level(at: 5), 3.86, accuracy: 1e-9)
-        XCTAssertEqual(oe.level(at: 24000), -22.92, accuracy: 1e-9)
+    /// T79: the Harman CSVs are no longer bundled; their ids are retired, each with a current replacement.
+    func testRetiredHarmanHeadphoneIDs() {
+        let reg = TargetRegistry()
+        for (id, retired) in TargetCurve.retiredBuiltIns {
+            XCTAssertNil(reg.curve(id: id), id)
+            XCTAssertNotNil(reg.curve(id: retired.replacement), retired.replacement)
+            XCTAssertTrue(retired.name.hasPrefix("Harman"), retired.name)
+        }
+        XCTAssertFalse(TargetCurve.builtIns.contains { if case .tabulated = $0.shape { return !$0.id.contains(".mp-") }; return false },
+                       "every tabulated built-in is a MonitorPower model")
     }
 
     func testTabulatedInterpolatesInLogFrequency() {
@@ -113,7 +103,7 @@ final class TargetCurveTests: XCTestCase {
         XCTAssertEqual(reg.all.count, builtInCount)
         XCTAssertEqual(Set(reg.all.map(\.id)).count, builtInCount, "ids unique")
         XCTAssertEqual(reg.curve(id: "flat"), .flat)
-        XCTAssertEqual(reg.curve(id: "headphone.harman-ie-2019")?.displayName, "Harman in-ear 2019")
+        XCTAssertEqual(reg.curve(id: "headphone.mp-in-ear")?.displayName, "MonitorPower in-ear")
         XCTAssertNil(reg.curve(id: "nope"))
         XCTAssertEqual(reg.curves(in: .room).map(\.id), ["flat", "room.mp-near-field", "room.mp-far-field", "room.harman-style", "room.bk-1974"])
 

@@ -148,13 +148,18 @@ public struct InputDeviceStrips: Codable, Equatable, Sendable {
     /// Input channel count when last configured (validation uses the live count when present).
     public var channelCount: Int
     public var strips: [InputStrip]
-    /// IO buffer request for the input-effects engines of this device.
+    /// IO buffer request for the input-effects engines of this device. Default 64 frames: listen-back on a
+    /// Scarlett 2i4 measured 6.3 ms at 64 vs 9.0 ms at 128 (HAL path, 48 kHz) for ≤ 0.1 % callback load.
     public var ioBufferFrames: Int
     /// The user turned input effects on for this device (restored only on explicit app logic, never in safe mode).
     public var enabled: Bool
 
+    public static let defaultIOBufferFrames = 64
+    /// The default before schema 2; saved schema-1 documents carrying it move to ``defaultIOBufferFrames``.
+    static let legacyDefaultIOBufferFrames = 128
+
     public init(deviceUID: String, deviceName: String, channelCount: Int, strips: [InputStrip] = [],
-                ioBufferFrames: Int = 128, enabled: Bool = false) {
+                ioBufferFrames: Int = InputDeviceStrips.defaultIOBufferFrames, enabled: Bool = false) {
         self.deviceUID = deviceUID; self.deviceName = deviceName; self.channelCount = channelCount
         self.strips = strips; self.ioBufferFrames = ioBufferFrames; self.enabled = enabled
     }
@@ -166,7 +171,7 @@ public struct InputDeviceStrips: Codable, Equatable, Sendable {
         deviceName = (try? c.decodeIfPresent(String.self, forKey: .deviceName)) ?? deviceUID
         channelCount = (try? c.decodeIfPresent(Int.self, forKey: .channelCount)) ?? 0
         strips = (try? c.decodeIfPresent([InputStrip].self, forKey: .strips)) ?? []
-        ioBufferFrames = (try? c.decodeIfPresent(Int.self, forKey: .ioBufferFrames)) ?? 128
+        ioBufferFrames = (try? c.decodeIfPresent(Int.self, forKey: .ioBufferFrames)) ?? Self.defaultIOBufferFrames
         enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
     }
 
@@ -175,7 +180,9 @@ public struct InputDeviceStrips: Codable, Equatable, Sendable {
 
 /// Everything in `input-strips.json`.
 public struct InputStripsDocument: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    /// 2: the input-effects IO buffer default went from 128 to 64 frames (schema-1 devices at 128 are migrated; the
+    /// buffer has no UI, so 128 there was always the old default).
+    public static let currentSchemaVersion = 2
     public var schemaVersion: Int
     public var devices: [InputDeviceStrips]
 
@@ -189,6 +196,12 @@ public struct InputStripsDocument: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
         devices = (try? c.decodeIfPresent([InputDeviceStrips].self, forKey: .devices)) ?? []
+        if schemaVersion < 2 {
+            for i in devices.indices where devices[i].ioBufferFrames == InputDeviceStrips.legacyDefaultIOBufferFrames {
+                devices[i].ioBufferFrames = InputDeviceStrips.defaultIOBufferFrames
+            }
+        }
+        schemaVersion = max(schemaVersion, Self.currentSchemaVersion)
     }
 
     /// The configuration of one input device (nil = none yet). Setting nil removes it.

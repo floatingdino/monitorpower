@@ -118,6 +118,7 @@ public final class InputFXModel {
         deviceUID = document.devices.first { d in ins.contains { $0.uid == d.deviceUID } }?.deviceUID
             ?? ins.first(where: \.isDefaultInput)?.uid ?? ins.first?.uid
         migrateLegacyProcessedMic()
+        resetStripLevelAndPan()
     }
 
     // MARK: Devices
@@ -213,9 +214,7 @@ public final class InputFXModel {
 
     // MARK: Strip controls
 
-    public func setGain(_ id: UUID, _ db: Double) { editStrip(id) { $0.gainDB = max(-60, min(24, db)) } }
     public func setMuted(_ id: UUID, _ on: Bool) { editStrip(id) { $0.muted = on } }
-    public func setPan(_ id: UUID, _ p: Double) { editStrip(id) { $0.pan = max(-1, min(1, p)) } }
     public func setFXBypassed(_ id: UUID, _ on: Bool) { editStrip(id) { $0.fxBypassed = on } }
 
     // MARK: Chains (persisted state; nothing is loaded to edit the list)
@@ -930,6 +929,24 @@ public final class InputFXModel {
     /// The old "Processed microphone" (`AppSettings.processedMic`: mic, channel(s), plug-ins) becomes an input of
     /// the same device sending to Other apps. Runs once: afterwards `processedMic.inputUID` is cleared (the old chain
     /// stays in the settings file as a backup). Never starts anything.
+    /// The inputs have no level or pan control any more (each send has its own level): a level or pan saved
+    /// earlier would keep applying with no way to change it, so every input is put back to 0 dB, centre.
+    func resetStripLevelAndPan() {
+        var doc = document
+        for i in doc.devices.indices {
+            for j in doc.devices[i].strips.indices {
+                doc.devices[i].strips[j].gainDB = 0
+                doc.devices[i].strips[j].pan = 0
+            }
+        }
+        guard doc != document else { return }
+        do { try store.save(doc) } catch {
+            loadProblem = "Couldn't reset the inputs' level and pan (\(error.localizedDescription)); tried again next time."
+            return
+        }
+        document = doc
+    }
+
     func migrateLegacyProcessedMic() {
         let pm = app.settings.settings.processedMic
         guard let uid = pm.inputUID, !uid.isEmpty else { return }

@@ -91,3 +91,37 @@ TinnitusNotch { enabled: Bool, frequencyHz: Double }   // clamped 1 000…12 000
 - Stein A. et al. (2016) *Clinical trial on tonal tinnitus with tailor-made notched music training.* BMC Neurology 16:38.
 - Half-gain rule: Lybarger (1944), the classic starting point for linear amplification prescriptions. NAL-R and
   later rules refine it. This is deliberately the simplest rule, capped low.
+
+## Apple Health import (HL4 spike)
+
+**Answer: no.** A macOS app can compile and link HealthKit code, but it can't read any Health data on the Mac.
+
+- **The framework is on macOS 13+, but the store is not.** The local SDK (MacOSX 26.5) marks `HKHealthStore`,
+  `HKAudiogramSample` and `HKAudiogramSensitivityPoint` `API_AVAILABLE(… macos(13.0))`. Apple's
+  [About the HealthKit framework](https://developer.apple.com/documentation/healthkit/about-the-healthkit-framework)
+  says macOS 13 and later has no copy of the HealthKit store, so apps there can't read or write data. HealthKit
+  syncs only between iPhone, Apple Watch, Vision Pro and iPad (iPadOS 17+).
+- **`HKHealthStore.isHealthDataAvailable()` returns `false` on macOS**
+  ([docs](https://developer.apple.com/documentation/healthkit/hkhealthstore/ishealthdataavailable())). Other calls
+  fail with `errorHealthDataUnavailable`
+  ([Setting up HealthKit](https://developer.apple.com/documentation/healthkit/setting-up-healthkit)).
+- **No Mac entitlement.** [`com.apple.developer.healthkit`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit)
+  lists only iOS, iPadOS and visionOS. Whether a Developer ID, non-sandboxed app could get it doesn't matter:
+  the Mac has no store to authorise against. Whether Apple would grant it to a Developer ID app is *unverified*.
+- **The data model would have fit.** On iPhone, a third-party app that has read permission can read per-ear,
+  per-frequency points. These are `sensitivityPoints` (max 30, frequency-ascending). Each point has `tests`
+  (macOS 15.1+/iOS 18.1+ in the SDK) carrying `side` left/right, `sensitivity` in dB, `masked`, conduction type
+  `air` and an optional clamping range. `leftEarSensitivity`/`rightEarSensitivity` are deprecated as of iOS
+  18.1. That AirPods Pro Hearing Test results show up as `HKAudiogramSample` with both ears filled in is
+  *unverified* (Apple docs say only that the Hearing Test saves to Health).
+- **Routes that would work** (all out of scope): (a) an iOS companion app that reads the audiogram and hands it
+  to the Mac, via iCloud/CloudKit or a file. This needs App Store or TestFlight provisioning with the HealthKit
+  capability, plus a second product to maintain. (b) Parsing the Health app's "Export All Health Data" zip,
+  which the user exports from iPhone and opens on the Mac. Whether that export includes audiogram per-ear
+  points, and in what schema, is *unverified*.
+
+**Recommendation: don't build HL4 now.** Manual entry in the setup sheet stays the plan. It takes about 8
+frequencies × 2 ears read off the Health app's audiogram screen, and the sheet should link to that screen as a
+hint. Look at this again only if (1) a future macOS SDK documents a HealthKit store on Mac
+(`isHealthDataAvailable()` true), or (2) users ask for it. If (2), spike the Health-export-file parser first,
+because it needs no entitlement and no iOS app.

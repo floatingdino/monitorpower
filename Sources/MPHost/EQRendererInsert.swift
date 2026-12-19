@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import MPEngine
 import MPProfile
@@ -65,7 +66,9 @@ public final class LevelMeters: @unchecked Sendable {
     func accumulate(channel c: Int, _ p: EQChannelPointer, frames: Int) {
         guard c < channelCount, frames > 0 else { return }
         var pk: Float = 0, sum: Float = 0
-        for i in 0..<frames { let v = p.base[i * p.stride]; pk = max(pk, abs(v)); sum += v * v }
+        let n = vDSP_Length(frames), st = vDSP_Stride(p.stride)
+        vDSP_maxmgv(p.base, st, &pk, n)
+        vDSP_svesq(p.base, st, &sum, n)
         if pk > peakHold[c] { peakHold[c] = pk }
         rms[c] = (sum / Float(frames)).squareRoot()
     }

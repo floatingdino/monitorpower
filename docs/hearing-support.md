@@ -30,15 +30,17 @@ because bypass means "hear the uncorrected device".
      interpolated on log frequency. Gain tapers to 0 dB from 250 Hz down to 125 Hz (bass boost wastes headroom and
      isn't what the half-gain rule is for), holds the 8 kHz value up to 10 kHz, and tapers to 0 dB at 16 kHz (keeps
      hiss and sibilance down).
-   - **Filters:** a fixed bank of peaking filters at the audiogram frequencies (Q ≈ 1.4, ⅔ octave), with gains
-     solved by a small least-squares iteration so the bank's response matches the gain curve within 1 dB from
-     250 Hz to 8 kHz. This is deterministic and dependency-free (MPProfile only), and it doesn't need MPFit.
+   - **Filters:** a fixed bank of peaking filters at the audiogram frequencies (Q 1.3), with gains solved by a
+     reweighted least-squares (towards minimax) iteration so the bank's response matches the gain curve within
+     1 dB from 250 Hz to 8 kHz. Very steep audiograms (gain slope over ~15 dB/octave) can't be followed that
+     closely: up to ~3.7 dB at the corner. This is deterministic and dependency-free (MPProfile only), and it doesn't need MPFit.
      Bands with ~0 dB gain are dropped.
    - **Per ear:** on headphones the left ear's layer goes on the left channel and the right ear's on the right.
      On speakers (opt-in) both ears hear both speakers, so the layer is the power average of the two ears' gain
      curves and is applied to both channels.
    - **Headroom:** the preamp is lowered by the headroom the extra filters need, using the same rule as tone trims
-     (`ToneTrimComposer.effective`). The layer never raises the peak level, so it can't add clipping or raise
+     (`ToneTrimComposer.effective`). With different ears, both channels take the larger of the two drops, so
+     the layer never shifts the left/right balance. The layer never raises the peak level, so it can't add clipping or raise
      the maximum output. (It does change the tonal balance, and the listener may turn the volume up. The docs say
      so, and the Wave 6 exposure work is where that gets measured.)
 2. **Tinnitus notch (experimental, off by default).** One notch, one octave wide, centred on a frequency the user

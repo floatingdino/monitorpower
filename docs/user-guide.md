@@ -413,6 +413,31 @@ Profiles, on the profile that is playing) instead of a new target: no refit, no 
 - Exports (Equalizer APO, REW, CamillaDSP, FIR) include the trims as extra shelf filters with the adjusted preamp;
   a `.mpprofile` keeps them as trims.
 
+### My hearing (hearing adjustment)
+
+If you have a hearing test result (an audiogram), MonitorPower can lift the frequencies you hear less well. It
+**adjusts the sound to the audiogram you enter; it isn't a hearing aid or a treatment**. Set it up once in
+Options → Settings → **Hearing** → **Set up…**. It then applies on top of whichever profile is playing.
+
+- Enter your thresholds in dB HL for each ear at 250 Hz–8 kHz (from your audiologist's report, or iPhone Health →
+  Hearing → Audiogram; a Mac app can't read Health data, so type them in). Leave a frequency blank if it wasn't tested.
+  Tick **Same for both ears** to enter one row.
+- The lift is deliberately gentle: half of the loss above 20 dB HL, at most +10 dB at any frequency, nothing below
+  ~250 Hz, and it fades out above 10 kHz. Nothing is ever cut. The sheet shows the resulting gain for each ear.
+- On headphones each ear gets its own adjustment. **Also apply on speakers** uses the average of both ears, because on
+  speakers both ears hear both channels.
+- MonitorPower lowers the overall level by the headroom the lift needs (the same amount on both channels, so the
+  balance doesn't move), so it never clips more than the correction alone. Turning the volume back up is up to you:
+  louder listening is still louder for your ears.
+- **Tinnitus notch (experimental):** removes about one octave of sound around a frequency you enter (1–12 kHz), e.g.
+  the pitch your audiologist matched. The evidence that this helps is mixed: try it if you like, don't expect much.
+- **Bypass** removes it along with the correction. **Exports never include it**: it describes you, not the device.
+- In the menu, the plot shows **+ hearing** when it is on for the current output, and its curve includes the lift.
+  Toggle it with a keyboard shortcut or the *Toggle Hearing Adjustment* action in Shortcuts.
+- Mono audio, left/right balance and Background Sounds (masking noise) are built into macOS: System Settings →
+  Accessibility → Audio (there's a link in the sheet).
+- It needs a profile playing on the output: an output with no profile gets no adjustment.
+
 ### Channels: level, delay and polarity
 
 Options → Profiles → **Channels** has, per speaker: **Level** (±6 dB, 0.5 dB steps), **Delay** in ms (0–10 ms, with the
@@ -731,15 +756,15 @@ unverified.
 
 ## Keyboard shortcuts and the Shortcuts app
 
-**Keyboard shortcuts** work in any app: Options → Settings → **Keyboard shortcuts**. There are three: **Correction
+**Keyboard shortcuts** work in any app: Options → Settings → **Keyboard shortcuts**. There are four: **Correction
 on/off (bypass)** (corrected ↔ bypassed; "on" also restarts the correction if it stopped), **Bypass (A/B)** (the same
-switch, but only while correction runs) and **Next profile** (steps the current
-output through your profiles). None is set until you choose one. Click a field and press the keys: use ⌘, ⌥ or ⌃ with
-a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the three, or by another
+switch, but only while correction runs) **Next profile** (steps the current
+output through your profiles) and **Hearing adjustment on/off**. None is set until you choose one. Click a field and press the keys: use ⌘, ⌥ or ⌃ with
+a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the four, or by another
 app, is refused with a note. No special permission is needed.
 
 **Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on = corrected, off = bypassed; MonitorPower keeps running — quit it to stop it), *Toggle Bypass*, *Set Profile* (for the
-current output) and *Get Current Profile*. Use them in shortcuts, Focus automations or from Spotlight. If MonitorPower
+current output), *Get Current Profile* and *Toggle Hearing Adjustment*. Use them in shortcuts, Focus automations or from Spotlight. If MonitorPower
 isn't running, macOS starts it in the background first. The first time, open the menu and click **Continue** yourself
 (macOS asks for System Audio Recording); until then the actions say so instead of starting it.
 

@@ -103,7 +103,7 @@ final class TargetCurveTests: XCTestCase {
         XCTAssertEqual(reg.all.count, builtInCount)
         XCTAssertEqual(Set(reg.all.map(\.id)).count, builtInCount, "ids unique")
         XCTAssertEqual(reg.curve(id: "flat"), .flat)
-        XCTAssertEqual(reg.curve(id: "headphone.mp-in-ear")?.displayName, "MonitorPower in-ear")
+        XCTAssertEqual(reg.curve(id: "headphone.mp-in-ear")?.displayName, "MP In-Ear")
         XCTAssertNil(reg.curve(id: "nope"))
         XCTAssertEqual(reg.curves(in: .room).map(\.id), ["flat", "room.mp-near-field", "room.mp-far-field", "room.harman-style", "room.bk-1974"])
 

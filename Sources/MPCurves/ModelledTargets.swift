@@ -205,7 +205,7 @@ extension TargetCurve {
     /// Near-field monitors (~1 m) in a small treated room.
     public static let monitorPowerNearField = TargetCurve(
         id: "room.mp-near-field",
-        displayName: "MonitorPower near-field",
+        displayName: "MP Near-Field",
         category: .room,
         description: "What a neutral two-way monitor measures about 1 m away in a small, treated room: nearly flat, "
             + "a little boundary lift in the bass and a gentle fall in the treble as the room's share of the sound shrinks.",
@@ -215,7 +215,7 @@ extension TargetCurve {
     /// Far-field loudspeakers (~2.7 m) in a typical living room.
     public static let monitorPowerFarField = TargetCurve(
         id: "room.mp-far-field",
-        displayName: "MonitorPower far-field",
+        displayName: "MP Far-Field",
         category: .room,
         description: "What a neutral loudspeaker measures from the sofa, about 2.7 m away in a furnished room: room "
             + "gain in the bass and a steady treble roll-off as reflected sound, which falls with the speaker's "
@@ -240,7 +240,7 @@ extension TargetCurve {
     /// Over-ear headphones, tuned for listening pleasure.
     public static let monitorPowerOverEar = TargetCurve(
         id: "headphone.mp-over-ear",
-        displayName: "MonitorPower over-ear",
+        displayName: "MP Over-Ear",
         category: .headphoneOverEar,
         description: "Speakers-in-a-room at the eardrum, plus the modest extra bass most listeners prefer from "
             + "over-ear headphones.",
@@ -250,7 +250,7 @@ extension TargetCurve {
     /// In-ear monitors, tuned for listening pleasure.
     public static let monitorPowerInEar = TargetCurve(
         id: "headphone.mp-in-ear",
-        displayName: "MonitorPower in-ear",
+        displayName: "MP In-Ear",
         category: .headphoneInEar,
         description: "Speakers-in-a-room at the eardrum, plus the larger bass lift listeners prefer from sealed in-ear "
             + "monitors.",
@@ -260,7 +260,7 @@ extension TargetCurve {
     /// Perceptually flat over-ear headphones: diffuse field.
     public static let monitorPowerDiffuseFieldOverEar = TargetCurve(
         id: "headphone.mp-flat-diffuse",
-        displayName: "MonitorPower perceptually flat (diffuse field)",
+        displayName: "MP Over-Ear Flat (Diffuse)",
         category: .headphoneOverEar,
         description: "The eardrum response to sound arriving equally from every direction: the classic reference for a "
             + "neutral, uncoloured headphone. No preference adjustments.",
@@ -270,7 +270,7 @@ extension TargetCurve {
     /// Perceptually flat over-ear headphones: room-equivalent.
     public static let monitorPowerRoomEquivalentOverEar = TargetCurve(
         id: "headphone.mp-flat-room",
-        displayName: "MonitorPower perceptually flat (speakers in a room)",
+        displayName: "MP Over-Ear Flat (Room)",
         category: .headphoneOverEar,
         description: "The eardrum response to a neutral stereo pair in a typical room — sounds like well-calibrated "
             + "speakers. No preference adjustments.",
@@ -280,7 +280,7 @@ extension TargetCurve {
     /// Perceptually flat in-ear monitors: room-equivalent (same eardrum pressure as the over-ear version).
     public static let monitorPowerRoomEquivalentInEar = TargetCurve(
         id: "headphone.mp-flat-room-in-ear",
-        displayName: "MonitorPower perceptually flat in-ear (speakers in a room)",
+        displayName: "MP In-Ear Flat",
         category: .headphoneInEar,
         description: "The eardrum response to a neutral stereo pair in a typical room, for in-ear monitors. No "
             + "preference adjustments.",

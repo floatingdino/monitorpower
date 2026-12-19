@@ -12,13 +12,13 @@ curves). AutoEq's code is MIT, but the Harman CSVs it carries are third-party da
 
 | Id | Name | For | What it models |
 |---|---|---|---|
-| `room.mp-near-field` | MonitorPower near-field | Speakers | A neutral two-way monitor 1 m away in a small treated room |
-| `room.mp-far-field` | MonitorPower far-field | Speakers | A neutral loudspeaker 2.7 m away in a furnished living room |
-| `headphone.mp-over-ear` | MonitorPower over-ear | Over-ear | Speakers-in-a-room at the eardrum, plus the modest extra bass listeners prefer |
-| `headphone.mp-flat-diffuse` | MonitorPower perceptually flat (diffuse field) | Over-ear | Eardrum response to sound from every direction: the classic neutral reference |
-| `headphone.mp-flat-room` | MonitorPower perceptually flat (speakers in a room) | Over-ear | Eardrum response to a neutral stereo pair in a typical room |
-| `headphone.mp-in-ear` | MonitorPower in-ear | In-ear | Speakers-in-a-room at the eardrum, plus a larger bass lift for sealed IEMs |
-| `headphone.mp-flat-room-in-ear` | MonitorPower perceptually flat in-ear (speakers in a room) | In-ear | Same eardrum pressure as the over-ear version |
+| `room.mp-near-field` | MP Near-Field | Speakers | A neutral two-way monitor 1 m away in a small treated room |
+| `room.mp-far-field` | MP Far-Field | Speakers | A neutral loudspeaker 2.7 m away in a furnished living room |
+| `headphone.mp-over-ear` | MP Over-Ear | Over-ear | Speakers-in-a-room at the eardrum, plus the modest extra bass listeners prefer |
+| `headphone.mp-flat-diffuse` | MP Over-Ear Flat (Diffuse) | Over-ear | Eardrum response to sound from every direction: the classic neutral reference |
+| `headphone.mp-flat-room` | MP Over-Ear Flat (Room) | Over-ear | Eardrum response to a neutral stereo pair in a typical room |
+| `headphone.mp-in-ear` | MP In-Ear | In-ear | Speakers-in-a-room at the eardrum, plus a larger bass lift for sealed IEMs |
+| `headphone.mp-flat-room-in-ear` | MP In-Ear Flat | In-ear | Same eardrum pressure as the over-ear version |
 
 ![MonitorPower targets, with the Harman curves dashed for comparison](targets.svg)
 
@@ -113,9 +113,9 @@ re 1 kHz at about 3 kHz (published ≈ +12 dB at 2.5–3 kHz); diffuse field at 
   ear (130°). The room's reflected energy arrives as a diffuse field. The headphone then sounds like the calibrated
   far-field speakers above, room gain and gentle treble roll-off included.
 
-### Perceptually flat vs preference
+### Flat vs preference
 
-The "perceptually flat" targets add nothing to the physics. Rudmose (1982) found the famous "missing 6 dB" of
+The Flat targets add nothing to the physics. Rudmose (1982) found the famous "missing 6 dB" of
 headphone bass to be under 0.2 dB once artefacts are controlled. So any extra bass is taste, not a correction, and
 is kept out of the flat targets.
 
@@ -140,8 +140,8 @@ These comparisons are a sanity check, not a fit: no parameter was tuned towards 
   2–8 kHz region, where a good two-way's directivity index plateaus above the crossover, and a steeper fall above
   10 kHz, where the dome beams. Harman-style is a straight −0.8 dB/oct line.
 - **Near-field:** about half the bass lift and treble fall of far-field. No Harman equivalent exists.
-- **Headphone bass:** "perceptually flat (speakers in a room)" lands within about 0.5 dB of Harman over-ear 2018
-  below 100 Hz, and "in-ear" within about 1 dB of Harman in-ear 2019. The room physics alone reproduces Harman's
+- **Headphone bass:** MP Over-Ear Flat (Room) lands within about 0.5 dB of Harman over-ear 2018
+  below 100 Hz, and MP In-Ear within about 1 dB of Harman in-ear 2019. The room physics alone reproduces Harman's
   bass shelf: it is mostly the room's own bass, not an added preference.
 - **Headphone 2–10 kHz:** ours is about 2.5 dB higher at the 3 kHz peak, and 3–5 dB higher from 8 to 12 kHz, than
   Harman over-ear. Harman's curves were measured on a GRAS 45CA / 711 rig. Ours models a human ear, whose canal

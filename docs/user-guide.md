@@ -355,16 +355,16 @@ Built-in targets (Options → Targets; `mpcal targets list`):
 | Id | Name | What it is |
 |---|---|---|
 | `flat` | Flat | 0 dB everywhere. Exact. |
-| `room.mp-near-field` | MonitorPower near-field | What a neutral monitor measures about 1 m away in a small treated room. MonitorPower's own, computed from physical models ([targets.md](targets.md)). |
-| `room.mp-far-field` | MonitorPower far-field | The same speaker from about 2.7 m in a furnished room: more room gain, a gentle treble roll-off. MonitorPower's own. |
+| `room.mp-near-field` | MP Near-Field | What a neutral monitor measures about 1 m away in a small treated room. MonitorPower's own, computed from physical models ([targets.md](targets.md)). |
+| `room.mp-far-field` | MP Far-Field | The same speaker from about 2.7 m in a furnished room: more room gain, a gentle treble roll-off. MonitorPower's own. |
 | `room.harman-style` | Harman-style in-room (approx.) | Bass shelf + gentle downward tilt. **Approximation**, a parametric curve after Olive et al., not Harman data. Shelf and tilt are adjustable in the wizard. |
 | `room.bk-1974` | B&K 1974 house curve (approx.) | Flat to 1 kHz, then −1 dB/octave. **Approximation**. |
 | `cinema.x-curve` | X-curve (SMPTE ST 202) (approx.) | Flat to 2 kHz, −3 dB/oct to 10 kHz, −6 dB/oct above. **Approximation**, not checked against the standard. |
-| `headphone.mp-over-ear` | MonitorPower over-ear | Speakers-in-a-room at the eardrum plus a little extra bass. MonitorPower's own. |
-| `headphone.mp-flat-diffuse` | MonitorPower perceptually flat (diffuse field) | Eardrum response to sound from every direction: the neutral reference. No added bass. |
-| `headphone.mp-flat-room` | MonitorPower perceptually flat (speakers in a room) | Sounds like well-calibrated speakers. No added bass. |
-| `headphone.mp-in-ear` | MonitorPower in-ear | As over-ear, with the larger bass lift preferred from sealed IEMs. |
-| `headphone.mp-flat-room-in-ear` | MonitorPower perceptually flat in-ear (speakers in a room) | The flat speakers-in-a-room target, listed for in-ear profiles. |
+| `headphone.mp-over-ear` | MP Over-Ear | Speakers-in-a-room at the eardrum plus a little extra bass. MonitorPower's own. |
+| `headphone.mp-flat-diffuse` | MP Over-Ear Flat (Diffuse) | Eardrum response to sound from every direction: the neutral reference. No added bass. |
+| `headphone.mp-flat-room` | MP Over-Ear Flat (Room) | Sounds like well-calibrated speakers. No added bass. |
+| `headphone.mp-in-ear` | MP In-Ear | As over-ear, with the larger bass lift preferred from sealed IEMs. |
+| `headphone.mp-flat-room-in-ear` | MP In-Ear Flat | The Over-Ear Flat (Room) curve, listed for in-ear profiles. No added bass. |
 
 Earlier versions also shipped the Harman over-ear 2018 and in-ear 2019 curves. They are no longer included because
 Harman has not licensed them (see [LICENSES.md](../LICENSES.md)). Profiles fitted to them keep their filters. To

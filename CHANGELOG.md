@@ -13,8 +13,9 @@ All notable changes to MonitorPower are listed here. The format follows
   when you turn on "Allow a tilt filter" in the wizard or pass `mpcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
 - MonitorPower's own target curves, computed from physical models of the room, loudspeaker, head, outer ear and
-  ear canal rather than copied from published curves: near-field and far-field speaker targets, over-ear and
-  in-ear headphone targets, and "perceptually flat" headphone targets (diffuse field, and speakers in a room).
+  ear canal rather than copied from published curves: MP Near-Field and MP Far-Field for speakers, MP Over-Ear and
+  MP In-Ear for headphones, and the flat headphone targets MP Over-Ear Flat (Diffuse), MP Over-Ear Flat (Room) and
+  MP In-Ear Flat.
   See `docs/targets.md`.
 - An ⓘ button next to every target picker that explains targets: why speakers in a room aren't flat, and why
   headphones need "ear gain" (with a chart of how the head, outer ear and ear canal shape sound at the eardrum).
@@ -22,7 +23,7 @@ All notable changes to MonitorPower are listed here. The format follows
 ### Removed
 
 - The bundled Harman over-ear 2018 and in-ear 2019 headphone targets. Harman has not licensed these curves. The
-  MonitorPower over-ear and in-ear targets replace them. Profiles fitted to them keep their filters, and you can
+  MP Over-Ear and MP In-Ear targets replace them. Profiles fitted to them keep their filters, and you can
   still import the CSVs yourself.
 
 ## [0.1.0] - TBD

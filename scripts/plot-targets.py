@@ -102,15 +102,15 @@ def main():
            'font-family="-apple-system,Helvetica,sans-serif"><rect width="900" height="840" fill="#fff"/>']
     compare = "--no-harman" not in sys.argv
     svg += panel([
-        (mp("room.mp-near-field"), "Near-field (1 m)", "#0072B2", False),
-        (mp("room.mp-far-field"), "Far-field (2.7 m)", "#E69F00", False),
+        (mp("room.mp-near-field"), "MP Near-Field (1 m)", "#0072B2", False),
+        (mp("room.mp-far-field"), "MP Far-Field (2.7 m)", "#E69F00", False),
         (harman_style_room(), "Harman-style in-room (built-in approx.)", "#555555", True),
     ], -8, 10, "Speaker targets (dB re 1 kHz)", 0)
     headphones = [
-        (mp("headphone.mp-flat-diffuse"), "Perceptually flat: diffuse field", "#999999", False),
-        (mp("headphone.mp-flat-room"), "Perceptually flat: speakers in room", "#009E73", False),
-        (mp("headphone.mp-over-ear"), "Over-ear", "#0072B2", False),
-        (mp("headphone.mp-in-ear"), "In-ear", "#D55E00", False),
+        (mp("headphone.mp-flat-diffuse"), "MP Over-Ear Flat (Diffuse)", "#999999", False),
+        (mp("headphone.mp-flat-room"), "MP Over-Ear Flat (Room)", "#009E73", False),
+        (mp("headphone.mp-over-ear"), "MP Over-Ear", "#0072B2", False),
+        (mp("headphone.mp-in-ear"), "MP In-Ear", "#D55E00", False),
     ]
     if compare:
         headphones += [

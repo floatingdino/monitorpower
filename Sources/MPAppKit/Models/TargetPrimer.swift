@@ -94,15 +94,16 @@ public enum TargetPrimer {
                 + "means sound arriving equally from every direction: the classic reference for an uncoloured "
                 + "headphone. Speakers in a room means a calibrated stereo pair in a typical room: the headphone then "
                 + "sounds like those speakers, including the room's natural bass.",
-            "MonitorPower's two \"perceptually flat\" targets are these references with nothing added.",
+            "MP Over-Ear Flat (Diffuse) and MP Over-Ear Flat (Room) are these two references with nothing added; MP In-Ear "
+                + "Flat is the room one for in-ear monitors.",
         ])
 
     static let preferenceSection = Section(
         id: .preference, title: "Taste: extra bass",
         paragraphs: [
             "Listening tests find most people like a little more bass from headphones than a neutral reference gives, "
-                + "and more again from sealed in-ear monitors. The MonitorPower over-ear and in-ear targets add a bass "
-                + "shelf for that; the perceptually flat ones don't. About a fifth of listeners prefer less bass, so "
+                + "and more again from sealed in-ear monitors. MP Over-Ear and MP In-Ear add a bass shelf for that; the "
+                + "Flat ones don't. About a fifth of listeners prefer less bass, so "
                 + "trust your ears.",
             "Above about 8 kHz, ears and measurement rigs differ the most, from person to person and rig to rig. "
                 + "Treat the top octave of any headphone target as approximate.",
@@ -111,9 +112,8 @@ public enum TargetPrimer {
     static let choosing = Section(
         id: .choosing, title: "Choosing",
         paragraphs: [
-            "Speakers: MonitorPower near-field for a desk or small studio, far-field for a living room. Headphones: "
-                + "start with MonitorPower over-ear or in-ear; choose a perceptually flat one for mixing or if the "
-                + "bass feels heavy. You can switch targets at any time without measuring again.",
+            "Speakers: MP Near-Field for a desk or small studio, MP Far-Field for a living room. Headphones: start "
+                + "with MP Over-Ear or MP In-Ear; choose a Flat one for mixing or if the bass feels heavy. You can switch targets at any time without measuring again.",
         ])
 
     // MARK: Ear-gain chart

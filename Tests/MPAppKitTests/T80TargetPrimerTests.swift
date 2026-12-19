@@ -30,9 +30,10 @@ final class T80TargetPrimerTests: XCTestCase {
     /// The explainer names targets that exist, and no retired ones.
     func testNamesMatchTheLibrary() {
         let text = TargetPrimer.sections(for: .all).flatMap(\.paragraphs).joined(separator: " ")
-        for name in ["near-field", "far-field", "over-ear", "in-ear", "perceptually flat"] {
+        for name in ["MP Near-Field", "MP Far-Field", "MP Over-Ear", "MP In-Ear", "MP Over-Ear Flat (Diffuse)",
+                     "MP Over-Ear Flat (Room)", "MP In-Ear Flat"] {
             XCTAssertTrue(text.contains(name), name)
-            XCTAssertTrue(TargetCurve.builtIns.contains { $0.displayName.contains(name) }, "a built-in is called \(name)")
+            XCTAssertTrue(TargetCurve.builtIns.contains { $0.displayName == name }, "a built-in is called \(name)")
         }
         XCTAssertFalse(text.contains("Harman"))
     }

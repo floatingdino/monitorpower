@@ -190,6 +190,19 @@ From `docs/hearing-exposure-research.md`. Phase 1 (H1–H4) works with no calibr
 | H13 | todo | H12,H10 | `MPAppKit` settings | (S) Per-output policy and guest / child mode (H.870 mode 2 + locked cap, unlocked with Touch ID or password). Decision: in scope at all? |
 | H14 | todo | H3–H12 | `docs/user-guide.md`, `docs/app.md`, `README.md` | (S) Docs and wording review: measured vs estimated, uncertainty, the analog-knob limitation, coverage gaps, privacy, no medical claims. Needs the user's sign-off on wording. |
 
+### Wave 7 — hearing support (user asked to build, 2026-12-19)
+
+Design and defaults: `docs/hearing-support.md`. One per-listener "My hearing" layer (audiogram → capped half-gain EQ, per ear on headphones; optional experimental tinnitus notch) composed after the tone trims through `ProfileResolver.renderTransform`; never stored in or exported with a profile; never raises the peak level. Independent of Wave 6.
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| HL1 | todo | T35 | new `Sources/MPProfile/HearingSettings.swift`, new `Sources/MPProfile/HearingLayer.swift`, new `Tests/MPProfileTests/HearingLayerTests.swift` | (M) Pure logic: `HearingSettings` / `Audiogram` / `TinnitusNotch` (lenient Codable, clamped); gain rule (half-gain over 20 dB HL, cap +10 dB, tapers per the doc); fixed peaking-bank solver (≤ 1 dB error 250 Hz–8 kHz); notch filter; `Profile.applyingHearing(_:headroom:)` per ear (headphones) or averaged (speakers), preamp lowered like trims, never raised. |
+| HL2 | todo | HL1 | new `Sources/MPAppKit/Library/HearingLayering.swift`, new `Sources/MPAppKit/Models/HearingModel.swift`, `Support/AppSettings.swift` (field), `Models/AppModel.swift` (install line + model), `Library/ToneTrimming.swift` (install), `Models/HotkeyModel.swift` + `Intents/*` (toggle), tests | (M) App wiring: persist `AppSettings.hearing`; render transform = trims then hearing, scoped by profile kind and `applyToSpeakers`; exports unchanged; `HearingModel` (observable: enabled, edits, `isActive(for:)` for the current output, preview gain curves per ear); hotkey + App Intent "Toggle hearing adjustment". |
+| HL3 | todo | HL2 | new `Sources/MPAppKit/Views/HearingViews.swift`, `Views/MoreWindowView.swift` (Settings section), the plot legend in `Views/MenuBarView.swift` / `ResponsePlotView.swift`, new `Previews/HearingPreviews.swift`, preview tests | (M) UI per the doc's UI budget: one Settings row, setup sheet (audiogram grid, same-for-both, gain preview, speakers toggle, notch marked experimental, link to macOS Accessibility → Audio), "+ hearing" legend tag. Offscreen renders. |
+| HL4 | todo | — | `docs/hearing-support.md` (Health section only) | (S) Spike, research only: can a macOS 14.4+ app read `HKAudiogramSample` (AirPods hearing test) — framework availability, `isHealthDataAvailable` on Mac, entitlement, sandbox/signing implications. Recommend build / don't build; no code. |
+| HL5 | todo | HL3 | `docs/user-guide.md`, `docs/app.md`, `README.md` status table | (S) Docs: what the layer does and doesn't do, no medical claims, exports exclude it, bypass removes it. |
+| HL6 | todo | HL3 | `docs/first-run-checklist.md` | (S) Live verification items (needs the user): the layer heard on headphones; macOS Mono Audio / balance / Background Sounds survive the tap; notch pitch-matcher tone (audible, so not built until the user is present); outputs with no profile get no layer. |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

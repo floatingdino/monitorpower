@@ -274,14 +274,6 @@ struct InputStripCard: View {
                     .buttonStyle(.plain).help("Remove this input").accessibilityLabel("Remove input \(strip.name)")
             }
             destinations
-            HStack(spacing: 8) {
-                Text("Level").font(.caption).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
-                Slider(value: Binding(get: { strip.gainDB }, set: { model.setGain(strip.id, $0.rounded()) }), in: -60...24).frame(width: 150)
-                    .accessibilityLabel("Input level").accessibilityValue("\(Int(strip.gainDB)) dB")
-                Text("\(Int(strip.gainDB)) dB").font(.caption.monospacedDigit()).frame(width: 46, alignment: .trailing)
-                Spacer()
-                if let l = model.latencyText(strip.id) { Text(l).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
-            }
             effects
         }
         .padding(8)
@@ -299,51 +291,31 @@ struct InputStripCard: View {
         let toPhones = model.sends(strip.id, to: .headphones)
         let appsRoute = model.otherAppsRoute(strip.id)
         let phoneRoutes = model.headphoneRoutes(strip.id)
+        let shown = toPhones ? phoneRoutes.filter(\.enabled) : phoneRoutes
         VStack(alignment: .leading, spacing: 4) {
-            Text("Goes to").font(.caption.weight(.semibold))
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
-                if model.isProcessedMicAvailable || appsRoute != nil {
-                    GridRow {
-                        destinationSwitch("Other apps", isOn: toApps) { model.setSends(strip.id, to: .otherApps, $0) }
-                        destinationName("Other apps", detail: "MonitorPower Mic", isOn: toApps)
-                        HStack(spacing: 8) {
-                            if let r = appsRoute {
-                                Spacer(minLength: 0)
-                                routeLevel(r, label: "Other apps")
-                            }
-                        }
-                        .disabled(!toApps).opacity(toApps ? 1 : 0.5)
+            HStack(spacing: 8) {
+                Text("Goes to").font(.caption.weight(.semibold))
+                Spacer()
+                if let l = model.latencyText(strip.id) { Text(l).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            if model.isProcessedMicAvailable || appsRoute != nil {
+                HStack(spacing: 8) {
+                    destinationSwitch("Other apps", isOn: toApps) { model.setSends(strip.id, to: .otherApps, $0) }
+                    destinationName("Other apps", detail: "MonitorPower Mic", isOn: toApps)
+                    Spacer()
+                    if let r = appsRoute {
+                        routeLevel(r, label: "Other apps").disabled(!toApps).opacity(toApps ? 1 : 0.5)
                     }
                 }
-                let shown = toPhones ? phoneRoutes.filter(\.enabled) : phoneRoutes
-                GridRow {
-                    destinationSwitch("My headphones", isOn: toPhones) { model.setSends(strip.id, to: .headphones, $0) }
-                    destinationName("My headphones", detail: "Never speakers", isOn: toPhones)
-                    Group {
-                        if let r = shown.first { HeadphoneRouteRow(model: model, stripID: strip.id, route: r) } else { Color.clear.frame(height: 1) }
-                    }
-                    .disabled(!toPhones).opacity(toPhones ? 1 : 0.5)
+            }
+            HStack(spacing: 8) {
+                destinationSwitch("My headphones", isOn: toPhones) { model.setSends(strip.id, to: .headphones, $0) }
+                destinationName("My headphones", detail: "Never speakers", isOn: toPhones)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(shown) { r in HeadphoneRouteRow(model: model, stripID: strip.id, route: r) }
                 }
-                ForEach(shown.dropFirst()) { r in
-                    GridRow {
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        HeadphoneRouteRow(model: model, stripID: strip.id, route: r).disabled(!toPhones).opacity(toPhones ? 1 : 0.5)
-                    }
-                }
-                if !shown.isEmpty {
-                    GridRow {
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        Text(strip.layout.isStereo ? "Balance" : "Pan").font(.caption).foregroundStyle(.secondary)
-                            .gridColumnAlignment(.leading)
-                        HStack(spacing: 8) {
-                            Slider(value: Binding(get: { strip.pan }, set: { model.setPan(strip.id, ($0 * 20).rounded() / 20) }), in: -1...1).frame(width: 110)
-                                .accessibilityLabel(strip.layout.isStereo ? "Balance" : "Pan").accessibilityValue(Self.panLabel(strip.pan))
-                            Text(Self.panLabel(strip.pan)).font(.caption.monospacedDigit()).frame(width: 34, alignment: .leading)
-                        }
-                        .disabled(!toPhones).opacity(toPhones ? 1 : 0.5)
-                    }
-                }
+                .disabled(!toPhones).opacity(toPhones ? 1 : 0.5)
             }
             if !toApps && !toPhones {
                 Text("Not going anywhere yet: switch on where this input should go.").font(.caption2).foregroundStyle(.orange)
@@ -412,10 +384,6 @@ struct InputStripCard: View {
             }
         }
         .opacity(strip.fxBypassed && !rows.isEmpty ? 0.6 : 1)
-    }
-
-    static func panLabel(_ p: Double) -> String {
-        abs(p) < 0.025 ? "C" : String(format: "%@%.0f", p < 0 ? "L" : "R", abs(p) * 100)
     }
 
     @MainActor
@@ -488,7 +456,6 @@ struct HeadphoneRouteRow: View {
                 }
             }
             .labelsHidden().frame(width: 96).accessibilityLabel("Headphone channels")
-            Spacer(minLength: 0)
             Slider(value: Binding(get: { route.levelDB }, set: { model.setRouteLevel(route.id, in: stripID, $0.rounded()) }), in: -60...12)
                 .frame(width: 90).accessibilityLabel("Headphone level").accessibilityValue("\(Int(route.levelDB)) dB")
             Text("\(Int(route.levelDB)) dB").font(.caption.monospacedDigit()).frame(width: 46, alignment: .trailing)

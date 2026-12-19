@@ -18,7 +18,11 @@ public final class ProfileManagerModel {
     public private(set) var isDirty = false
     public private(set) var auditioning = false
     public var error: UserFacingError?
-    public private(set) var notice: String?
+    /// A confirmation; clears itself after a few seconds (`NoticeTimer`).
+    public private(set) var notice: String? {
+        didSet { noticeTimer.shown(notice) { [weak self] in self?.notice = nil } }
+    }
+    @ObservationIgnored private let noticeTimer = NoticeTimer()
     public private(set) var loginItemMessage: String?
 
     public init(app: AppModel) {

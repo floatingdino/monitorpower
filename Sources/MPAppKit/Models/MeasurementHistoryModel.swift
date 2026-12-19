@@ -65,7 +65,11 @@ public final class MeasurementHistoryModel {
     /// Selected entries in selection order: A (older pick) then B. At most two.
     public private(set) var selection: [UUID] = []
     public var error: UserFacingError?
-    public private(set) var notice: String?
+    /// A confirmation; clears itself after a few seconds (`NoticeTimer`).
+    public private(set) var notice: String? {
+        didSet { noticeTimer.shown(notice) { [weak self] in self?.notice = nil } }
+    }
+    @ObservationIgnored private let noticeTimer = NoticeTimer()
     public private(set) var busy = false
 
     public init(app: AppModel, store: MeasurementHistoryStore? = nil) {

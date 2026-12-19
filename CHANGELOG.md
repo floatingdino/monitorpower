@@ -13,6 +13,12 @@ All notable changes to MonitorPower are listed here. The format follows
   when you turn on "Allow a tilt filter" in the wizard or pass `mpcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
 
+### Changed
+
+- Messages no longer linger: a correction error (output disconnected, failed start) disappears once correction runs
+  again, a failed assignment save clears when the next save works, and confirmations such as "Saved" or "Imported"
+  fade after a few seconds.
+
 ## [0.1.0] - TBD
 
 First public build. MonitorPower is a personal project in development: much of it has been tested offline and on

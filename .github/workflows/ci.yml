@@ -25,7 +25,9 @@ concurrency:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-  CACHE_PREFIX: ci-macOS-ARM64-xcode26.6
+  # The repository name is in the key because .build holds absolute paths (the Swift module cache refuses a cache
+  # built under another checkout folder): renaming the repository moves the folder and must start a fresh cache.
+  CACHE_PREFIX: ci-macOS-ARM64-xcode26.6-${{ github.event.repository.name }}
 
 jobs:
   test:

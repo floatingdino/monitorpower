@@ -365,7 +365,7 @@ struct InputStripCard: View {
                 Menu("Add effect") {
                     if model.catalogue.isEmpty { Text("No effect plug-ins found") }
                     ForEach(model.catalogueGroups, id: \.manufacturer) { g in
-                        Section(g.manufacturer + (g.plugins.first?.identifier.isApple == true ? "" : " — runs isolated")) {
+                        Section(g.manufacturer + ChainStateEditing.sectionNote(g.plugins.first)) {
                             ForEach(g.plugins) { d in Button(d.name) { model.addEffect(d, to: strip.id) } }
                         }
                     }

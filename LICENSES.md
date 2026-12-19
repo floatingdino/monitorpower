@@ -29,6 +29,25 @@ All three notices must accompany any binary distribution of the driver. The driv
 `RoomtoneDevice.driver/Contents/Resources/Licenses/libASPL/` (confirmed in the local build output
 `Driver/build/`). Full texts: `Driver/third_party/libASPL/LICENSE`, `LICENSE.apple2012`, `LICENSE.apple2020`.
 
+### Steinberg VST 3 SDK (vendored subset, app and helper)
+
+| | |
+|---|---|
+| Used by | `RTVST3Shim` → `RTHost`, so it is linked into the app, the `rtvst3scan` helper and every tool that links `RTHost`. The test suite also compiles a fixture plug-in against it. |
+| Location | `Sources/RTVST3Shim/vst3sdk/` (`pluginterfaces/` and the hosting sources of `public.sdk/`; file list in `VENDORED.md`) |
+| Upstream | https://github.com/steinbergmedia/vst3sdk |
+| Version | **3.8.1**, tag `v3.8.1_build_84`: vst3sdk `3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96`, vst3_pluginterfaces `4f547e8e102b47de4a8b8aaf343c73b700786372`, vst3_public_sdk `586dc5e6c8012c3e4b01c79389375cbe96bdb1da` |
+| Licence | **MIT**, "Copyright (c) 2026, Steinberg Media Technologies GmbH" (`vst3sdk/LICENSE.txt`; identical copies in `pluginterfaces/` and `public.sdk/`). Versions before 3.8.0 were GPLv3 / proprietary and are not used. |
+| Provenance record | `Sources/RTVST3Shim/VENDORED.md` (fetched and licence-checked 2026-12-19; copied unmodified) |
+
+The MIT notice must accompany binary distributions: `scripts/bundle.sh` copies it to
+`Roomtone.app/Contents/Resources/Licenses/VST3SDK/LICENSE.txt` and `scripts/verify-bundle.sh` checks it is there.
+Standalone command-line binaries that link `RTHost` would need it alongside too. "VST" is a trademark of Steinberg Media
+Technologies GmbH; the MIT licence does not grant its use, and Steinberg's trademark and logo usage guidelines apply
+to any use of the name or the "VST Compatible" logo in marketing (**unverified** whether describing the feature as
+"VST3 effects" in the app and docs needs anything further). VSTGUI, the SDK's samples and its AU/AAX wrappers are not
+included. No third-party plug-in is bundled or redistributed.
+
 ### swift-argument-parser (SwiftPM dependency, CLI only)
 
 | | |
@@ -87,7 +106,7 @@ standard text". The app labels them "Harman-style" and "(approx.)" and makes no 
 
 ## Platform
 
-Apart from the items above, Roomtone links only Apple system frameworks: Foundation, CoreAudio, AudioToolbox,
+Apart from the items above, Roomtone links only Apple system frameworks (and the C++ standard library, for the VST3 shim): Foundation, CoreAudio, AudioToolbox,
 CoreAudioKit, AVFoundation, Accelerate, SwiftUI, AppKit, Charts, Observation, UniformTypeIdentifiers,
 ServiceManagement and os (from the `import` statements in `Sources/`). The driver links only CoreFoundation, libc++ and libSystem
 (docs/driver.md, static checks). No other vendored code or bundled data was found. The search covered every

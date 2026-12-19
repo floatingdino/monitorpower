@@ -22,12 +22,26 @@ extension PluginSlot {
     /// `timeout` seconds (a view that fails to load). The completion runs once, on the main queue.
     public func requestUserInterface(preferGeneric: Bool = false, timeout: TimeInterval = 5,
                                      completion: @escaping @MainActor (UserInterface) -> Void) {
-        guard let au = audioUnit else {
+        guard audioUnit != nil || vst3 != nil else {
             let reason: String
             if case let .unavailable(r) = availability { reason = r } else { reason = "unavailable" }
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(.unavailable(reason)) } }
             return
         }
+        if let vst3 {
+            // S04: the plug-in's own NSView editor; the slider list when it has none or `preferGeneric` is set.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if !preferGeneric, let view = try? vst3.openEditor() {
+                        completion(.custom(VST3EditorViewController(instance: vst3, editor: view, title: self.name)))
+                    } else {
+                        completion(.custom(GenericParameterViewController(model: GenericParameterViewModel(slot: self))))
+                    }
+                }
+            }
+            return
+        }
+        guard let au = audioUnit else { return }
         let model = GenericParameterViewModel(slot: self)
         // T59: ask before requesting a view — once a view was requested out of process, the remote container
         // claims to provide one. Units without a view (e.g. Airwindows) report false here.

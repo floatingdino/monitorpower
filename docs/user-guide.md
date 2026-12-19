@@ -616,12 +616,12 @@ Roomtone's own parsers. **None has been opened in Equalizer APO, REW or CamillaD
 
 ---
 
-## Effects (Audio Units)
+## Effects (Audio Units and VST3)
 
 Options → **Effects** (`more-effects.png`): per profile, two rows of effects, **before** and **after** the correction EQ.
 Each effect has on/off, a mix control, move up/down, move before/after EQ, **Edit…** (the plug-in's own window or a
 generic parameter list, opened only when you click), and remove. **Add effect** lists the installed effect Audio Units
-grouped by manufacturer, Apple first. Third-party units are marked "runs isolated": they load out of process, so a
+(and VST3 effects once scanned, see below) grouped by manufacturer, Apple first. Third-party units are marked "runs isolated": they load out of process, so a
 crashing plug-in can't take the app or your audio down.
 
 - Chains are saved in the profile and follow it when the profile switches. The EQ switches first and the plug-ins
@@ -629,8 +629,32 @@ crashing plug-in can't take the app or your audio down.
 - A plug-in that is no longer installed shows "Missing plug-in — settings kept".
 - Effects add their own latency, shown in the menu. Bypassing a latent effect changes the timing slightly.
 
-**Verified** only with Apple's built-in effects (AUNBandEQ, AUPeakLimiter, …) on virtual devices. **Third-party plug-ins
-have never been loaded**, AUv3 effects are untested, and commercial plug-ins may show licence dialogs on first load.
+### VST3 effects
+
+**Scan VST3** in the Effects tab looks in `~/Library/Audio/Plug-Ins/VST3` and `/Library/Audio/Plug-Ins/VST3`. Nothing is
+scanned until you press it. Each plug-in is opened in a separate helper program, so one that crashes or hangs while
+being scanned can't hurt Roomtone; it is listed under the button with the reason and left out. The effects found
+appear in **Add effect** (and in the input-strip effect picker) marked "VST3, runs inside Roomtone". Press Scan VST3
+again after installing a plug-in.
+
+VST3 effects work like Audio Units in the chain: on/off, mix, reorder, **Edit…** (the plug-in's own window, or a
+generic parameter list), remove, and their settings are saved in the profile.
+
+- **A VST3 effect runs inside Roomtone, not isolated.** Roomtone test-runs each one in the helper before loading it,
+  refuses plug-ins that fail there, and passes audio through unprocessed if an effect reports an error or produces
+  invalid output. But a plug-in that crashes outright after it has loaded takes Roomtone with it, and your audio
+  stops until you reopen the app. If you have the choice, the Audio Unit version of a plug-in is the safer one.
+- If Roomtone quits while loading a VST3 effect or opening its window, that effect is switched off the next time and
+  listed in the Effects tab with the reason. Its settings are kept. **Allow again** turns it back on.
+- Mono and stereo effects only. No instruments, side-chain inputs, MIDI or VST3 preset files.
+- To load other companies' plug-ins at all, Roomtone is signed so that macOS lets it load code signed by anyone
+  (the "disable library validation" entitlement).
+
+**Verified**: Audio Units only with Apple's built-in effects (AUNBandEQ, AUPeakLimiter, …) on virtual devices; third-party
+Audio Units have never been loaded, AUv3 effects are untested. VST3: automated tests with a test plug-in, plus four
+installed plug-ins (TONEX, THE SMOOTHER, LX480 Essentials, TONE3000) loaded, run on test noise and saved/restored
+without sound. **Nobody has listened to a VST3 effect through Roomtone or used this part of the window in the running
+app.** Commercial plug-ins may show licence dialogs on first load.
 
 ---
 

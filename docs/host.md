@@ -1,6 +1,6 @@
-# RTHost — Audio Unit host, passthrough and sidetone (S01–S03)
+# RTHost — Audio Unit and VST3 host, passthrough and sidetone (S01–S04)
 
-Code: `Sources/RTHost/`. Tests: `Tests/RTHostTests/` (66 tests). Background: [research §5](research.md#5-plugin-hosting),
+Code: `Sources/RTHost/`, `Sources/RTVST3Shim/` (VST3, S04), `Sources/rtvst3scan/`. Tests: `Tests/RTHostTests/`. Background: [research §5](research.md#5-plugin-hosting),
 [engine.md](engine.md) (the correction path and its lock-free hand-off), [driver.md](driver.md) (the virtual mic).
 
 ## What is here
@@ -24,6 +24,9 @@ Code: `Sources/RTHost/`. Tests: `Tests/RTHostTests/` (66 tests). Background: [re
 | `makeRenderInsert()`, `OutputEffects` | `EngineInserts.swift` | Any `AudioInsert` as RTEngine's `RenderInsert`; the per-profile pre/post-EQ chains, persisted in `Profile.pluginChain`, installed with `CorrectionEngine.setInserts`. |
 | `DeviceEventSource` | `DeviceEvents.swift` | The injectable device-event seam. (`HostHAL.swift` was deleted in T22: the passthrough's device/aggregate/IOProc handling is RTAudio's public `DuplexIOSession`.) |
 | `BlockABI` | `BlockABI.swift` | Calling AU render blocks from the audio thread without Swift bridging. |
+| `VST3Catalogue`, `VST3ScanIssue`, `VST3QuarantineEntry` | `VST3Catalogue.swift` | S04: VST3 scan and probe through the `rtvst3scan` helper process, disk cache, quarantine. See "VST3". |
+| `VST3Instance`, `VST3EditorViewController` | `VST3Instance.swift` | S04: one loaded VST3 effect behind a `PluginSlot`; its render entry point; its editor. |
+| `RTVST3Module`, `RTVST3Plugin`, `RTVST3Process` | `Sources/RTVST3Shim/` | S04: Objective-C++ shim over the vendored Steinberg SDK. |
 
 ```
                        ┌─────────────────────────── PluginChain (AudioInsert) ──────────────────────────┐
@@ -143,6 +146,11 @@ Payload (schema 1):
   skipped in the audio path; re-saving writes the same blob back (tested). `PluginChainRestoreReport` lists unavailable
   slots and state blobs the unit rejected (unit then keeps defaults).
 * `version` is informational (a newer plugin version is still given the old state; AUs are expected to migrate).
+* VST3 slots (S04) use the same slot shape: `"plugin": "vst3.<32 hex digits of the class ID>"`,
+  `"stateEncoding": "vst3-base64"`, and `state` = base64 of `"RTV3"`, u32 LE version (1), u32 LE length + the
+  component's `getState` stream, u32 LE length + the edit controller's `getState` stream. Schema version stays 1: a
+  build without VST3 support shows such a slot as a missing plug-in and writes the blob back unchanged. Nothing in
+  `Sources/RTProfile` changed.
 * API: `chain.state(role:)`, `PluginChain.restore(_:policy:format:)` (async) / `restoreSync`, and on `Profile`:
   `pluginChainState(role:)`, `setPluginChainState(_:)`, `removePluginChainState(role:)`.
 
@@ -442,22 +450,143 @@ Verified (`T59GenericEditorTests`): mapping rules; AUNBandEQ (log Hz slider, typ
 display); AUDelay sync both ways, clamping, and `stateData` → fresh unit round trip; Airwindows BassDrive generic
 path and state round trip. Preview PNGs: `T59GenericEditorPreviewTests` (`RT_T59_PREVIEW_DIR`).
 
-## VST3 (deferred, S04)
+## VST3 (S04)
 
-The SDK is MIT since 3.8.0 (research §5). Smallest path, without implementing it now:
+**Status: built, tested offline. Not verified with real audio: nobody has listened to a VST3 effect through Roomtone,
+and the UI has not been exercised in the running app.** VST3 effects sit in the same `PluginChain` as Audio Units,
+with the same bypass, wet/dry, latency compensation, persistence and missing-plug-in handling.
 
-1. A C++/ObjC++ target `RTVST3Shim` (SwiftPM `cxxSettings`, the SDK's `pluginterfaces/` + `public.sdk/source/vst/hosting/`
-   sources vendored at a pinned tag; no CMake) exposing a C API: `vst3_scan(dir)`, `vst3_load(path, classID)`,
-   `vst3_setup(rate, maxFrames, channels)`, `vst3_process(ctx, float** channels, frames)`, `vst3_get_state/set_state`
-   (component + controller `IBStream` blobs), `vst3_param_count/info/get/set`, `vst3_create_view(nsview)`.
-2. A Swift `VST3Insert: AudioInsert` wrapping it; `makeRenderCallback()` points straight at `vst3_process` (already a C
-   function) — the rest of RTHost (chain persistence role entries, engines, RTEngine hook) is unchanged. State goes in the
-   same `PluginChainState` slot with `plugin: "vst3:<classID>"` and two blobs.
-3. Crash isolation: AU gets it free from the OS; VST3 would need our own XPC helper process hosting the shim with a
-   shared-memory ring (that is most of the effort).
+### Parts
 
-Estimate (unverified): in-process stereo effects with editor + state ~2–3 dev-weeks; robust scanning in a helper
-process, bus arrangements, latency/tail, edge-case plugins, out-of-process rendering +3–5 weeks.
+| Part | Where | What |
+|---|---|---|
+| Steinberg VST 3 SDK 3.8.1 (MIT) | `Sources/RTVST3Shim/vst3sdk/` | Vendored subset: `pluginterfaces/` and the hosting sources of `public.sdk`. Provenance: `Sources/RTVST3Shim/VENDORED.md`. No CMake, no JUCE, no GPL code. |
+| `RTVST3Shim` | `Sources/RTVST3Shim/RTVST3Shim.mm`, `include/RTVST3Shim.h` | Objective-C++ target. `RTVST3Module` (load a bundle, list classes), `RTVST3Plugin` (component + edit controller, prepare, state, parameters, editor `NSView`), and the C function `RTVST3Process` for the audio thread. |
+| `rtvst3scan` | `Sources/rtvst3scan/main.swift` | Helper executable. `scan <bundle>` lists a bundle's classes; `probe <bundle> <classID>` instantiates one, prepares it at 48 kHz stereo, renders 8 blocks and round-trips its state. Prints one line `RTVST3-RESULT:<json>`; exit 0 ok, 1 failed, 64 usage. Shipped in `Roomtone.app/Contents/MacOS/`. |
+| `VST3Catalogue` | `Sources/RTHost/VST3Catalogue.swift` | Runs the helper with a timeout (30 s each for scan and probe, the helper is killed after that), caches results, keeps the quarantine list. |
+| `VST3Instance` | `Sources/RTHost/VST3Instance.swift` | The Swift side of one loaded plug-in; `PluginSlot` holds either an `AUAudioUnit` or a `VST3Instance`. |
+
+### Scanning
+
+`VST3Catalogue.scan()` walks `~/Library/Audio/Plug-Ins/VST3`, `/Library/Audio/Plug-Ins/VST3` and any directories in
+`RT_VST3_PATH` (colon-separated). **No plug-in code runs in Roomtone during a scan**: each bundle is opened by a
+separate `rtvst3scan` process, so a bundle that crashes, hangs or fails to load only costs that process. Such a bundle
+is listed in `issues()` with the reason ("crashed while being scanned", "timed out", the loader's error) and the scan
+carries on. Only classes with category `Audio Module Class` whose sub-categories do not say `Instrument` are listed.
+
+Results are cached per bundle, keyed by the bundle's modification time, in `~/Library/Caches/Roomtone/VST3Catalogue.json`.
+`plugins()` reads the cache only; a scan happens only when asked for (in the app: the **Scan VST3** button). The helper
+is found at `RT_VST3_HELPER`, else next to the running executable, else next to the test bundle. Without a helper the
+scan reports that and lists nothing; nothing is loaded.
+
+### Loading and fail-safe rules
+
+VST3 has no system-provided out-of-process hosting, so **a loaded VST3 effect runs inside the Roomtone process**. The
+guards around that, in order:
+
+1. **Probe first.** Before a class is loaded in process for the first time (per bundle modification time), the helper
+   instantiates and runs it. A crash, hang or failure there means the slot becomes an unavailable placeholder with
+   the reason; a crash also quarantines the plug-in.
+2. **In-flight marker.** While Roomtone itself loads, prepares or opens the editor of a VST3 plug-in, a marker naming
+   the plug-in is written to `~/Library/Application Support/Roomtone/vst3-quarantine.json` and removed afterwards. If
+   Roomtone dies in between, the next launch finds the stale marker (its process no longer exists) and quarantines the
+   plug-in. A quarantined plug-in is never loaded; its slot shows the reason and passes audio through, with its saved
+   state kept. `clearQuarantine` ("Allow again" in the app) lifts it.
+3. **Every plug-in call is checked.** Failed results from `initialize`, `setupProcessing`, `setActive`, bus
+   arrangement, state calls and so on become errors with a readable reason. C++ exceptions are caught.
+4. **The audio thread never trusts the output.** `RTVST3Process` returns a status: plug-in error, non-finite output
+   (NaN/Inf anywhere in the block), exception, or not prepared. On any non-zero status the chain copies the dry signal
+   for that slot and counts a render error, the same path as a failing Audio Unit.
+5. **A slot that cannot load is skipped**, like a missing Audio Unit: placeholder, state blob preserved, audio passes.
+
+What this does **not** cover: a plug-in that crashes (segfault, abort) *after* it loaded — on the audio thread, on a
+timer, in its editor while open — takes Roomtone down with it, and audio stops until relaunch. Only a crash during
+load, prepare or editor opening leads to quarantine at the next launch. A plug-in that is merely slow on the audio
+thread causes dropouts; nothing measures or limits its CPU time. Out-of-process rendering (an XPC helper with a
+shared-memory ring) would close this gap and is not built.
+
+### Realtime path
+
+`PluginSlot.renderTarget` returns, for a VST3 slot, a C function with the same signature as an `AURenderBlock`
+invoke, so `ChainProgram` treats both formats alike. The function reads the chain's pull context for the input and
+calls `RTVST3Process`. Inside, everything is preallocated in `prepare`: `ProcessData`, bus buffers, a fixed-capacity
+`IParameterChanges` (128 parameters per block), an empty event list, scratch buffers. Parameter changes from the UI
+reach the audio thread through a lock-free single-producer ring and are applied at the start of the block; output
+parameter changes go back the same way and are forwarded to the controller on the main thread (only while the editor
+is open). No locks, no allocation, no Objective-C or Swift runtime calls on the audio thread (tested with the
+allocation probe, see below). Processing is 32-bit float, realtime mode.
+
+Bus layout: the main input and output bus are asked for mono or stereo to match the chain. A stereo-only plug-in on a
+mono chain is fed the mono signal on both channels and its left output is used; a mono-only plug-in on a stereo
+chain gets the left channel only and its output goes to both (so the right input is dropped; untested, the fixture
+has no mono-only class). Chains wider than two channels refuse VST3 slots with a reason and pass audio. Auxiliary
+(side-chain) buses are deactivated. `getLatencySamples` and `getTailSamples`, read when the slot is prepared, feed
+the chain's latency compensation and tail.
+
+### Threading
+
+VST3 expects controller, state and setup calls on the UI thread. `VST3Main.run` hops to the main thread; if the main
+thread does not answer within the given patience (it may be blocked waiting on this very load) the call runs on the
+calling thread instead of deadlocking. `restartComponent` requests from the plug-in are handled on the main thread
+by dropping the cached parameter infos. A latency change announced that way (`kLatencyChanged`) is **not** acted on:
+the chain keeps the latency it read at prepare until the chain is next rebuilt, so wet/dry alignment can be off for a
+plug-in that changes its latency while running.
+
+### Editor and parameters
+
+`requestUserInterface` returns the plug-in's own `IPlugView` (`NSView`) wrapped in `VST3EditorViewController` when it
+has one, else the generic parameter editor over `IEditController` parameters (hidden parameters are left out,
+read-only ones are shown as not writable; values use the plug-in's own display strings). The editor follows resize requests from the plug-in
+(`IPlugFrame::resizeView`); the user cannot resize the window by dragging.
+
+### Signing
+
+Under the hardened runtime, library validation stops a process from loading code signed by another team, which is
+every third-party plug-in. The app and the helper therefore carry `com.apple.security.cs.disable-library-validation`
+(`scripts/bundle.sh`; checked by `scripts/verify-bundle.sh`). Confirmed here: the bundled helper scans an installed
+commercial plug-in; the same helper re-signed without the entitlement fails with "The bundle … couldn't be loaded".
+This is a real weakening: with it, Roomtone will load any dylib it is pointed at, whoever signed it. Audio Units did
+not need it, because third-party units load out of process.
+
+### Verified, and how
+
+All offline, no sound:
+
+* `VST3HostTests` (16 tests). They compile a small fixture plug-in (`Tests/RTHostTests/Fixtures/RTTestPlugin.mm`,
+  built against the vendored SDK with `clang++` into a real `.vst3` bundle in a temp directory; the tests skip if
+  there is no `clang++`), so nothing third-party needs to be installed. Covered: identifier round trip; scan lists
+  only effects and is cached; crashing, hanging and broken bundles are reported and do not stop the scan; missing
+  helper; gain in a chain with parameters, bypass and mix; a plug-in with a separate controller class; a chain mixing
+  an Audio Unit and a VST3 effect; stereo-only plug-in on a mono chain with latency; more than two channels refused;
+  state saved in a `Profile`, restored, bit-identical render; missing plug-in keeps its state; plug-ins that emit
+  NaN, throw, or return an error from `process` never reach the output; failed `initialize` reports why; a plug-in
+  that crashes in the probe is quarantined, not loaded; a stale in-flight marker quarantines on the next launch;
+  editor opens, resizes, closes; the render path does not allocate or touch Swift ARC.
+* `S04VST3EffectsTests` (3 tests, `Tests/RTAppKitTests`): catalogue grouping and notes, row and state encoding, inert
+  default host.
+* `VST3InstalledPluginTests`, opt-in with `RT_VST3_REAL_TESTS=1` (and `RT_VST3_REAL_EDITORS=1` to open editors):
+  loads every installed VST3 effect in process, renders 1 s of noise offline, round-trips state. Run once on this
+  machine, 2026-12-19, arm64: TONEX 1.13.1, THE SMOOTHER 1.0.1, LX480 Essentials 2.2.3, TONE3000 0.0.12 — all
+  loaded, 0 render errors, finite output, state round trip accepted, own editor opened off screen.
+* `scripts/bundle.sh` + `scripts/verify-bundle.sh` on an ad-hoc signed bundle: helper present, runs, entitlement on
+  both binaries.
+
+### Unverified or left out
+
+* **No listening test and no run in the live app.** Whether any VST3 effect sounds right through the tap engine,
+  input strips or sidetone, and how the Effects tab behaves with real scans, is unverified.
+* Only four third-party plug-ins were tried, all arm64. Intel-only or universal-with-Rosetta plug-ins, plug-ins with
+  licence dialogs or copy protection, and editors shown in a real window (dragging, keyboard focus, HiDPI) are
+  untested. Whether those plug-ins' restored state *sounds* the same was not checked, only that they accepted it.
+* In-process hosting, as above. No CPU-overrun guard.
+* Mono and stereo only. No side-chain input, no MIDI/note events, no parameter automation ramps (one value per
+  block), no VST3 presets or program lists (`.vstpreset`), no context menus, no `IMidiMapping`.
+* No `moduleinfo.json` fast path: every new or changed bundle is opened by the helper.
+* The scan is manual (the button). New plug-ins do not appear until it is pressed; the input-strip picker only lists
+  what the last scan found.
+* Output parameters (meters and the like) are forwarded to the controller only while the editor is open.
+* 64-bit processing and sample-accurate parameter changes are not used. Latency changes while running are not
+  followed (see Threading).
 
 ## Manual test script (user, with headphones)
 
@@ -491,6 +620,8 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
 * **Third-party AU crashes/hangs**: default loading is out of process for non-Apple units. In-process fallback is opt-in
   (`.automatic(fallbackToInProcess: true)`). An out-of-process unit that hangs blocks our render call until the OS times
   it out (render errors are counted and the slot passes audio through).
+* **VST3 effects run in process** (S04): a crash after load takes Roomtone and its audio down; see "VST3" for the
+  guards and their limits. The app and helper carry `disable-library-validation` for this.
 * **Licence dialogs / phone-home** on first instantiation of commercial plugins: only ever on a user action, never in
   scans or tests.
 * **AUv2 vs v3 differences**: verified only with Apple's v2-bridged units in and out of process; no v3 effect is installed

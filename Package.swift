@@ -29,8 +29,17 @@ let package = Package(
         .target(name: "RTFit", dependencies: ["RTCore"]),
         .target(name: "RTEngine", dependencies: ["RTCore", "RTAudio", "RTProfile"]),
         .testTarget(name: "RTEngineTests", dependencies: ["RTEngine"]),
-        .target(name: "RTHost", dependencies: ["RTCore", "RTAudio", "RTEngine", "RTProfile"]),
-        .testTarget(name: "RTHostTests", dependencies: ["RTHost"]),
+        // S04: Objective-C++ face over the vendored Steinberg VST3 SDK subset (MIT; see Sources/RTVST3Shim/VENDORED.md).
+        .target(name: "RTVST3Shim",
+                exclude: ["VENDORED.md", "vst3sdk/LICENSE.txt", "vst3sdk/pluginterfaces/LICENSE.txt", "vst3sdk/public.sdk/LICENSE.txt"],
+                publicHeadersPath: "include",
+                cxxSettings: [.headerSearchPath("vst3sdk"), .define("RELEASE", to: "1")],
+                linkerSettings: [.linkedFramework("AppKit")]),
+        // Crash-isolated VST3 scan/probe helper: third-party plug-in code runs here first, never first in the app.
+        .executableTarget(name: "rtvst3scan", dependencies: ["RTVST3Shim"]),
+        .target(name: "RTHost", dependencies: ["RTCore", "RTAudio", "RTEngine", "RTProfile", "RTVST3Shim"]),
+        // Fixtures/ holds the C++ source of a test VST3 plug-in that the tests compile into a .vst3 bundle themselves.
+        .testTarget(name: "RTHostTests", dependencies: ["RTHost"], exclude: ["Fixtures"]),
         .target(name: "RTAppKit", dependencies: ["RTCore", "RTMeasure", "RTCurves", "RTAudio", "RTFit", "RTProfile", "RTEngine", "RTHost"]),
         .testTarget(name: "RTAppKitTests", dependencies: ["RTAppKit"]),
         .executableTarget(name: "RoomtoneApp", dependencies: ["RTAppKit"]),
@@ -51,5 +60,6 @@ let package = Package(
         .testTarget(name: "ConformanceTests", dependencies: ["RTCore", "RTMeasure", "RTCurves", "RTFit", "RTSim", "RTProfile"]),
         .testTarget(name: "RTProfileTests", dependencies: ["RTProfile"]),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v5],
+    cxxLanguageStandard: .cxx17
 )

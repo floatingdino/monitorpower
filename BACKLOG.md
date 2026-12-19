@@ -197,7 +197,7 @@ From `docs/hearing-exposure-research.md`. Phase 1 (H1–H4) works with no calibr
 | S01 | done (virtual devices + Apple AUs only) | T05,T12 | `Sources/RTHost` | AU host: scan components, instantiate effect AUs into ordered chains on the output path and on an input path; state save/restore in profiles; plugin UI window. |
 | S02 | done (virtual devices only) | S01 | `Sources/RTHost/Passthrough*` | Input→output passthrough route with low-latency buffer config and its own effect chain. |
 | S03 | done (virtual devices only) | S02 | `Sources/RTHost/Sidetone*` | Sidetone: mic → headphones monitor with gain, HPF, optional delay compensation readout, mute-on-speakers safety. |
-| S04 | todo | T06,S01 | TBD | VST3 hosting, only if T06 finds a path that fits the "lightweight" goal. |
+| S04 | review (offline tests + 4 installed plug-ins without sound; not heard, not seen in the live app) | T06,S01 | `Sources/RTVST3Shim`, `Sources/rtvst3scan`, `Sources/RTHost/VST3*` | VST3 hosting: vendored Steinberg SDK 3.8.1 (MIT), ObjC++ shim, scan/probe in the `rtvst3scan` helper with quarantine, VST3 effects in the same `PluginChain` as AUs (state in profiles, own editor), Scan VST3 / Allow again in the Effects tab. Runs in process: a crash after load still takes the app down. Adds the `disable-library-validation` entitlement. Open: listen with real audio and use the UI live; out-of-process rendering. See docs/host.md "VST3 (S04)". |
 | S05 | todo | T18,S02 | TBD | Input interception: route processed mic to other apps via the T18 virtual input device (T06 verdict: impossible without a driver; apps pinned to the physical mic still get the raw signal). |
 | T18 | review (built + offline-tested; awaiting user install via `Driver/install.sh`, then post-install checklist in docs/driver.md) | T06 | `Driver/` | Optional virtual audio device (AudioServerPlugIn built on libASPL, MIT): virtual input for processed mic, and fallback virtual output if tap coverage proves insufficient. Needs admin install + coreaudiod restart. Relaxes the "no HAL driver" decision only for this optional component. |
 
@@ -258,7 +258,7 @@ See the coordinator's first report. Track answers here:
 - Run tap code from the bundled .app (a bare CLI gets its TCC prompt attributed to the terminal/host app).
 - T07 defaults to check on review: correct up to transition frequency, cut-only above, capped boosts, skip nulls.
 - REW filter text: import-only is acceptable. Mic cal: subtract by default, invert toggle for Dayton.
-- VST3 SDK is MIT since 3.8.0; still deferred (S04) — AU first.
+- VST3 SDK is MIT since 3.8.0; deferred at the time (AU first), built in S04 on 2026-12-19.
 
 ## T05 outcomes (see docs/process-tap.md)
 

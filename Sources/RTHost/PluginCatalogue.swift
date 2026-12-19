@@ -39,18 +39,45 @@ public struct FourCharCode: Hashable, Codable, Sendable, CustomStringConvertible
     }
 }
 
-/// Stable identity of an Audio Unit for persistence: component type, subtype and manufacturer.
+/// The plug-in formats RTHost can host.
+public enum PluginFormat: String, Codable, Sendable {
+    case audioUnit
+    case vst3
+}
+
+/// Stable identity of a plug-in for persistence.
 ///
-/// These three codes are what `AudioComponentFindNext` matches on and are stable across plugin versions,
-/// reinstalls and machines. String form: `"aufx.nbeq.appl"` (``stringValue``).
+/// * **Audio Unit**: component type, subtype and manufacturer. These three codes are what `AudioComponentFindNext`
+///   matches on and are stable across plugin versions, reinstalls and machines. String form: `"aufx.nbeq.appl"`.
+/// * **VST3** (S04): the processor class's 16-byte class ID (``vst3ClassID``, 32 hex digits), which the VST3
+///   specification requires to stay the same across versions. String form: `"vst3.<32 hex digits>"`. The
+///   four-char-code fields are then `VST3`/0/0 and carry no information.
 public struct PluginIdentifier: Hashable, Codable, Sendable, CustomStringConvertible {
     public var type: FourCharCode
     public var subtype: FourCharCode
     public var manufacturer: FourCharCode
+    /// VST3 class ID as 32 upper-case hex digits; nil for Audio Units.
+    public var vst3ClassID: String? = nil
+
+    /// `'VST3'`, the ``type`` of every VST3 identifier.
+    public static let vst3Type: OSType = 0x5653_5433
+    /// Prefix of a VST3 ``stringValue``.
+    public static let vst3Prefix = "vst3."
 
     public init(type: OSType, subtype: OSType, manufacturer: OSType) {
         self.type = FourCharCode(type); self.subtype = FourCharCode(subtype); self.manufacturer = FourCharCode(manufacturer)
     }
+
+    /// A VST3 class (nil unless `vst3ClassID` is exactly 32 hex digits).
+    public init?(vst3ClassID: String) {
+        guard vst3ClassID.utf8.count == 32, vst3ClassID.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 70) || ($0 >= 97 && $0 <= 102) }) else { return nil }
+        self.init(type: Self.vst3Type, subtype: 0, manufacturer: 0)
+        self.vst3ClassID = vst3ClassID.uppercased()
+    }
+
+    /// A VST3 plug-in rather than an Audio Unit.
+    public var isVST3: Bool { vst3ClassID != nil }
+    public var format: PluginFormat { isVST3 ? .vst3 : .audioUnit }
 
     public init(_ desc: AudioComponentDescription) {
         self.init(type: desc.componentType, subtype: desc.componentSubType, manufacturer: desc.componentManufacturer)
@@ -58,14 +85,22 @@ public struct PluginIdentifier: Hashable, Codable, Sendable, CustomStringConvert
 
     /// Parse ``stringValue``.
     public init?(string: String) {
+        if string.hasPrefix(Self.vst3Prefix) {
+            guard let v = PluginIdentifier(vst3ClassID: String(string.dropFirst(Self.vst3Prefix.count))) else { return nil }
+            self = v
+            return
+        }
         let parts = string.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3, let t = FourCharCode(string: parts[0]), let s = FourCharCode(string: parts[1]),
               let m = FourCharCode(string: parts[2]) else { return nil }
-        type = t; subtype = s; manufacturer = m
+        self.init(type: t.rawValue, subtype: s.rawValue, manufacturer: m.rawValue)
     }
 
-    /// `"type.subtype.manufacturer"`, e.g. `"aufx.lmtr.appl"`.
-    public var stringValue: String { "\(type).\(subtype).\(manufacturer)" }
+    /// `"type.subtype.manufacturer"`, e.g. `"aufx.lmtr.appl"`; `"vst3.<class id>"` for VST3.
+    public var stringValue: String {
+        if let vst3ClassID { return Self.vst3Prefix + vst3ClassID }
+        return "\(type).\(subtype).\(manufacturer)"
+    }
     public var description: String { stringValue }
 
     /// Matching description (flags zero) for instantiation.
@@ -76,9 +111,9 @@ public struct PluginIdentifier: Hashable, Codable, Sendable, CustomStringConvert
 
     /// Apple's built-in units (manufacturer `appl`).
     public var isApple: Bool { manufacturer.rawValue == kAudioUnitManufacturer_Apple }
-    /// `aufx` or `aumf`.
+    /// `aufx` or `aumf` (VST3 identifiers only ever name effect classes).
     public var isEffect: Bool {
-        type.rawValue == kAudioUnitType_Effect || type.rawValue == kAudioUnitType_MusicEffect
+        isVST3 || type.rawValue == kAudioUnitType_Effect || type.rawValue == kAudioUnitType_MusicEffect
     }
 
     /// Apple built-in effects used by tests and as safe defaults.
@@ -94,7 +129,8 @@ public struct PluginIdentifier: Hashable, Codable, Sendable, CustomStringConvert
     }
 }
 
-/// Metadata of one installed effect Audio Unit. Obtained without instantiating the plugin.
+/// Metadata of one installed effect plug-in. Audio Units: obtained without instantiating the plugin. VST3: read by
+/// the crash-isolated scan helper (see ``VST3Catalogue``); the AU-specific flags are then fixed values.
 public struct PluginDescriptor: Hashable, Codable, Sendable, Identifiable {
     public var identifier: PluginIdentifier
     public var id: String { identifier.stringValue }
@@ -119,20 +155,26 @@ public struct PluginDescriptor: Hashable, Codable, Sendable, Identifiable {
     public var hasCustomView: Bool
     /// Tag names (Apple: "EQ", "Dynamics", …).
     public var tags: [String]
-    /// `"Effect"` or `"Music Effect"` etc. (type name from the component manager).
+    /// `"Effect"` or `"Music Effect"` etc. (type name from the component manager); `"VST3 Effect"` for VST3.
     public var typeName: String
+    /// VST3 only: the `.vst3` bundle the class was found in.
+    public var bundlePath: String? = nil
+
+    public var format: PluginFormat { identifier.format }
 
     /// "1.6.0".
     public var versionString: String { "\(version >> 16).\((version >> 8) & 0xff).\(version & 0xff)" }
 
     public init(identifier: PluginIdentifier, name: String, manufacturerName: String, version: UInt32,
                 componentFlags: UInt32, isV3: Bool, isSandboxSafe: Bool, canLoadInProcess: Bool,
-                canLoadOutOfProcess: Bool, hasCustomView: Bool, tags: [String], typeName: String) {
+                canLoadOutOfProcess: Bool, hasCustomView: Bool, tags: [String], typeName: String,
+                bundlePath: String? = nil) {
         self.identifier = identifier; self.name = name; self.manufacturerName = manufacturerName
         self.version = version; self.componentFlags = componentFlags; self.isV3 = isV3
         self.isSandboxSafe = isSandboxSafe; self.canLoadInProcess = canLoadInProcess
         self.canLoadOutOfProcess = canLoadOutOfProcess; self.hasCustomView = hasCustomView; self.tags = tags
         self.typeName = typeName
+        self.bundlePath = bundlePath
     }
 }
 

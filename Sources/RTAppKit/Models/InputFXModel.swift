@@ -222,11 +222,7 @@ public final class InputFXModel {
     public func loadCatalogue() { catalogue = app.environment.host.effects.catalogue() }
 
     public var catalogueGroups: [(manufacturer: String, plugins: [PluginDescriptor])] {
-        let groups = Dictionary(grouping: catalogue, by: \.manufacturerName)
-        return groups.keys.sorted { a, b in
-            let aa = groups[a]?.first?.identifier.isApple ?? false, bb = groups[b]?.first?.identifier.isApple ?? false
-            return aa != bb ? aa : a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-        }.map { ($0, groups[$0]!.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) }
+        ChainStateEditing.catalogueGroups(catalogue)
     }
 
     public func effectRows(_ stripID: UUID) -> [EffectRow] {
@@ -236,7 +232,7 @@ public final class InputFXModel {
 
     public func addEffect(_ d: PluginDescriptor, to stripID: UUID) {
         editChain(stripID) { $0.slots.append(ChainStateEditing.newSlot(for: d)) }
-        notice = "Added \(d.name)" + (d.identifier.isApple ? "" : " (runs isolated, out of process)") + ". Click Edit… to set it up: most plug-ins do nothing audible at their default settings."
+        notice = "Added \(d.name)" + ChainStateEditing.addedNote(d) + ". Click Edit… to set it up: most plug-ins do nothing audible at their default settings."
     }
     public func removeEffect(_ slotID: UUID, from stripID: UUID) { editChain(stripID) { $0.slots.removeAll { $0.id == slotID } } }
     public func moveEffect(_ slotID: UUID, in stripID: UUID, by offset: Int) { editChain(stripID) { ChainStateEditing.move(&$0, slot: slotID, by: offset) } }

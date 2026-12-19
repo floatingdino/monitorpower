@@ -13,6 +13,15 @@ All notable changes to Roomtone are listed here. The format follows
   when you turn on "Allow a tilt filter" in the wizard or pass `rtcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
 
+- VST3 effects. **Scan VST3** in the Effects tab finds installed VST3 effects; they go in the same chains as Audio
+  Units (before or after the EQ, and on input strips), with on/off, mix, their own editor window, and settings saved
+  in the profile. Scanning and a test run of each plug-in happen in a separate helper, and a plug-in that fails or
+  crashes there is refused with the reason. A loaded VST3 effect runs inside Roomtone, so one that crashes later
+  still takes the app down; it is then switched off until you choose "Allow again". Mono and stereo only. Tested
+  offline; not yet verified by ear.
+- The app is now signed with the `disable-library-validation` entitlement, which VST3 hosting needs to load plug-ins
+  signed by other developers. This lets Roomtone load code that is not signed by Apple or by Roomtone's own identity.
+
 ### Changed
 
 - **Renamed from MonitorPower to Roomtone.** The app, the driver ("Roomtone Mic", "Roomtone Output"), bundle

@@ -59,6 +59,18 @@ extra="$(find "$APP" -maxdepth 1 -mindepth 1 ! -name Contents)"
 ok "nothing at the bundle root"
 codesign --verify --strict --deep "$APP" 2>/dev/null || fail "code signature invalid"
 ok "code signature"
+# S04: the VST3 scan/probe helper sits next to the app executable, runs, and both carry the entitlement that lets
+# them load third-party plug-in code under the hardened runtime.
+HELPER="$APP/Contents/MacOS/rtvst3scan"
+[[ -x "$HELPER" ]] || fail "missing VST3 helper $HELPER"
+rc=0; "$HELPER" >/dev/null 2>&1 || rc=$?
+[[ $rc == 64 ]] || fail "VST3 helper did not run (exit $rc, expected the usage exit 64)"
+for bin in "$EXE" "$HELPER"; do
+    codesign -d --entitlements - "$bin" 2>/dev/null | grep -q "com.apple.security.cs.disable-library-validation" \
+        || fail "$(basename "$bin") lacks the disable-library-validation entitlement (VST3 plug-ins could not load)"
+done
+[[ -s "$APP/Contents/Resources/Licenses/VST3SDK/LICENSE.txt" ]] || fail "VST 3 SDK licence notice missing from the bundle"
+ok "VST3 helper (rtvst3scan) present, runs, entitled; SDK licence notice bundled"
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/mp-verify.XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT

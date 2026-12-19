@@ -18,13 +18,39 @@ public struct EffectRow: Identifiable, Equatable, Sendable {
     public var isApple: Bool
     public var hasSavedSettings: Bool
 
-    /// Third-party units load out of process ("runs isolated").
-    public var runsIsolated: Bool { !isApple }
+    /// A VST3 effect (S04) rather than an Audio Unit.
+    public var isVST3: Bool { plugin.hasPrefix(PluginIdentifier.vst3Prefix) }
+    /// Third-party Audio Units load out of process ("runs isolated"). VST3 effects run inside Roomtone.
+    public var runsIsolated: Bool { !isApple && !isVST3 }
+    /// Shown after the manufacturer in a chain row ("" for Apple's units).
+    public var hostingNote: String { isVST3 ? " · VST3, runs inside Roomtone" : (runsIsolated ? " · runs isolated" : "") }
 }
 
 /// Pure edits on persisted chains (`PluginChainState` in `Profile.pluginChain`, or the mic chain in settings).
 /// Nothing here loads a plug-in.
 public enum ChainStateEditing {
+    /// The "Add effect" menu: one group per manufacturer and format, Apple first, then by name. A manufacturer's
+    /// VST3 effects are a group of their own ("… (VST3)") so each group runs one way.
+    public static func catalogueGroups(_ catalogue: [PluginDescriptor]) -> [(manufacturer: String, plugins: [PluginDescriptor])] {
+        let groups = Dictionary(grouping: catalogue) { $0.manufacturerName + ($0.identifier.isVST3 ? " (VST3)" : "") }
+        return groups.keys.sorted { a, b in
+            let aa = groups[a]?.first?.identifier.isApple ?? false, bb = groups[b]?.first?.identifier.isApple ?? false
+            return aa != bb ? aa : a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+        }.map { ($0, groups[$0]!.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) }
+    }
+
+    /// Suffix of a group's menu section title: how its plug-ins run.
+    public static func sectionNote(_ first: PluginDescriptor?) -> String {
+        guard let id = first?.identifier, !id.isApple else { return "" }
+        return id.isVST3 ? " — runs inside Roomtone" : " — runs isolated"
+    }
+
+    /// Suffix of the "Added …" confirmation.
+    public static func addedNote(_ d: PluginDescriptor) -> String {
+        if d.identifier.isApple { return "" }
+        return d.identifier.isVST3 ? " (VST3: runs inside Roomtone, checked in a separate process first)" : " (runs isolated, out of process)"
+    }
+
     public static func newSlot(for d: PluginDescriptor) -> PluginChainState.Slot {
         PluginChainState.Slot(id: UUID(), plugin: d.identifier.stringValue, name: d.name, manufacturer: d.manufacturerName,
                               version: d.version, bypassed: false, mix: 1, stateEncoding: nil, state: nil)
@@ -56,7 +82,7 @@ public enum ChainStateEditing {
     }
 
     public static func setState(_ state: inout PluginChainState, slot id: UUID, data: Data?) {
-        update(&state, slot: id) { $0.state = data?.base64EncodedString(); $0.stateEncoding = data == nil ? nil : "plist-binary-base64" }
+        update(&state, slot: id) { $0.state = data?.base64EncodedString(); $0.stateEncoding = data == nil ? nil : PluginChainState.Slot.stateEncoding(forPlugin: $0.plugin) }
     }
 }
 
@@ -85,19 +111,50 @@ public final class EffectsModel {
         refresh()
     }
 
-    /// Installed effect plug-ins (metadata only).
+    /// Installed effect plug-ins (metadata only: Audio Units from the component registry, VST3 from the last scan).
     public func loadCatalogue() {
-        catalogue = app.environment.host.effects.catalogue()
+        let host = app.environment.host.effects
+        catalogue = host.catalogue()
+        vst3Quarantined = host.vst3Quarantined()
+        vst3Skipped = host.vst3Skipped()
         refresh()
     }
 
-    /// Catalogue grouped by manufacturer, Apple first.
+    /// Catalogue grouped by manufacturer (and format), Apple first.
     public var catalogueGroups: [(manufacturer: String, plugins: [PluginDescriptor])] {
-        let groups = Dictionary(grouping: catalogue, by: \.manufacturerName)
-        return groups.keys.sorted { a, b in
-            let aa = groups[a]?.first?.identifier.isApple ?? false, bb = groups[b]?.first?.identifier.isApple ?? false
-            return aa != bb ? aa : a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-        }.map { ($0, groups[$0]!.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) }
+        ChainStateEditing.catalogueGroups(catalogue)
+    }
+
+    // MARK: VST3 (S04)
+
+    /// A VST3 scan is running (in a helper process; the app stays responsive).
+    public private(set) var isScanningVST3 = false
+    /// VST3 bundles the last scan skipped ("Name: reason").
+    public private(set) var vst3Skipped: [String] = []
+    /// VST3 plug-ins switched off after a crash, until "Allow again".
+    public private(set) var vst3Quarantined: [VST3QuarantineEntry] = []
+
+    /// Looks for VST3 effects. Only ever on this explicit user action: every bundle is opened in a separate helper
+    /// process, so a plug-in that crashes while being scanned is listed as skipped instead of taking Roomtone down.
+    public func scanVST3() {
+        guard !isScanningVST3 else { return }
+        isScanningVST3 = true
+        let host = app.environment.host.effects
+        Task { [weak self] in
+            _ = await host.scanVST3()
+            guard let self else { return }
+            self.isScanningVST3 = false
+            self.loadCatalogue()
+            let n = self.catalogue.filter { $0.identifier.isVST3 }.count
+            self.notice = "Found \(n) VST3 effect\(n == 1 ? "" : "s")" + (self.vst3Skipped.isEmpty ? "." : ", skipped \(self.vst3Skipped.count).")
+        }
+    }
+
+    /// Lifts a quarantine; the plug-in is checked again (in the helper) the next time it is loaded.
+    public func allowVST3Again(_ entry: VST3QuarantineEntry) {
+        app.environment.host.effects.allowVST3Again(entry.plugin)
+        loadCatalogue()
+        notice = "\(entry.name) is allowed again."
     }
 
     public var profile: Profile? { app.profile(id: profileID) }
@@ -118,7 +175,7 @@ public final class EffectsModel {
 
     public func add(_ d: PluginDescriptor, position: InsertPosition = .postEQ) {
         edit("Couldn't add \(d.name)", position: position) { $0.slots.append(ChainStateEditing.newSlot(for: d)) }
-        notice = d.identifier.isApple ? "Added \(d.name)." : "Added \(d.name) (runs isolated, out of process)."
+        notice = "Added \(d.name)\(ChainStateEditing.addedNote(d))."
     }
 
     public func remove(_ id: UUID) {

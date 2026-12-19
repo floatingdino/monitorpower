@@ -462,6 +462,11 @@ private struct FitStep: View {
                 Toggle("Allow a tilt filter", isOn: $wizard.allowTilt)
                     .help("One broad slope that brightens or darkens the whole band around a pivot frequency")
                 Toggle("Only correct the trustworthy range", isOn: $wizard.limitToUsableRange)
+                Toggle("Phase correction", isOn: $wizard.phaseCorrectionEnabled)
+                    .help("Also straightens the speakers' low-frequency phase (20–500 Hz). Adds latency to everything you play, so leave it off for video and live monitoring. Needs at least three measured positions.")
+                if let s = wizard.phaseCorrectionStatus {
+                    NoticeText(text: s.text, systemImage: s.correction != nil ? "clock.arrow.circlepath" : "info.circle")
+                }
                 if let c = wizard.fitConfig { Text("Correction band \(Fmt.range(c.fmin...c.fmax))").font(.caption).foregroundStyle(.secondary) }
                 if !wizard.limitToUsableRange {
                     NoticeText(text: "Correcting outside the trustworthy range fits noise, not your speakers.", systemImage: "exclamationmark.triangle")

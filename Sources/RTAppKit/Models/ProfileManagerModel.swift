@@ -249,7 +249,7 @@ public final class ProfileManagerModel {
 
     private func pushAudition() {
         guard auditioning, let d = draft else { return }
-        do { try app.environment.engine.audition(ToneTrimming.effective(d).stereoEQ, alignment: d.alignment, profileID: d.id) } catch {
+        do { try app.environment.engine.audition(ToneTrimming.effective(d).stereoEQ, alignment: d.alignment, phase: d.activePhaseCorrection, profileID: d.id) } catch {
             self.error = ErrorMapper.map(error, context: "Audition")
         }
     }

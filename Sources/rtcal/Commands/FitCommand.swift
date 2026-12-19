@@ -54,6 +54,13 @@ struct FitCommand: CalCommand {
         --level-match-band (default 300:3000 Hz; --no-level-match to skip), the measured difference \
         is reported, and the preamps share one headroom figure so neither channel can clip. The \
         band is clamped to the intersection of both usable ranges.
+
+        --phase also fits the opt-in phase correction (off unless asked for): the low-frequency excess phase \
+        (20–500 Hz) that at least three sweep positions of a speaker agree on, as an all-pass FIR. It adds \
+        latency (reported; at most 20 ms) and is stored in the profile; only .rtprofile and fir-wav exports \
+        carry it. Pass the output of `average` so the positions it was made from can be read. When the \
+        measurements cannot support it (one position, moving-mic or imported data, positions that disagree, \
+        nothing worth correcting, more latency than allowed) the reason is printed and the EQ is fitted without it.
         """)
 
     enum Preset: String, ExpressibleByArgument, CaseIterable { case room, headphone, generic }
@@ -91,6 +98,8 @@ struct FitCommand: CalCommand {
     @Option(help: "FIR length in taps for fir-wav exports.") var firLength: Int = 32_768
     @Flag(help: "Fit the full band even where the measurement's quality report says the SNR is too low.")
     var ignoreUsableRange = false
+    @Flag(help: "Also fit the opt-in phase correction (low-frequency excess phase; adds latency). Needs ≥ 3 sweep positions per speaker: pass an `average` output.")
+    var phase = false
 
     /// True for the left/right path.
     var isStereo: Bool { measurementLeft != nil || measurementRight != nil }
@@ -213,6 +222,8 @@ struct FitCommand: CalCommand {
         var correctableAfter: ErrorStats? = nil
         /// T32: plain-language change summary.
         var summary: ChangeSummary? = nil
+        /// T80: present only with --phase.
+        var phase: PhaseSupport.Output? = nil
     }
 
     /// Per-channel result of the left/right path.
@@ -341,6 +352,12 @@ struct FitCommand: CalCommand {
                                          profileName: name ?? "\(curve.displayName) L/R fit", kind: kind ?? defaultKind,
                                          settings: settings, preset: p.rawValue,
                                          usableRange: ignoreUsableRange ? nil : usableRange)
+        var phaseOut: PhaseSupport.Output?
+        if phase {
+            let (pc, o) = PhaseSupport.fit(left: (left, leftPath), right: (right, rightPath), sampleRate: sampleRate)
+            profile.phaseCorrection = pc
+            phaseOut = o
+        }
         var savedID: UUID?
         if saveProfile {
             do { profile = try ctx.profileStore.save(profile) } catch {
@@ -374,6 +391,7 @@ struct FitCommand: CalCommand {
                          before: r.left.before, after: r.left.after, warnings: r.warnings,
                          profileID: savedID, exports: exported, stereo: stereo)
         out.addHonestScoring(r.left)
+        out.phase = phaseOut
         try io.emit(out) {
             var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), "
                          + (r.mode == .linked ? "one linked correction from the left/right average" : "separate left/right corrections")
@@ -391,6 +409,7 @@ struct FitCommand: CalCommand {
             }
             lines.append("Preamp: left \(Fmt.db(r.leftPreampDB, 2)) dB, right \(Fmt.db(r.rightPreampDB, 2)) dB (shared headroom \(Fmt.db(r.sharedHeadroomDB, 2)) dB)")
             for w in r.warnings { lines.append("warning: \(w)") }
+            if let phaseOut { lines += PhaseSupport.lines(phaseOut, sampleRate: sampleRate) }
             if let savedID { lines.append("Saved profile \"\(profile.name)\" (\(savedID.uuidString))") }
             for e in exported { lines.append("Exported \(e)") }
             return lines.joined(separator: "\n")
@@ -440,6 +459,12 @@ struct FitCommand: CalCommand {
                               preset: p.rawValue, usableRange: doc.quality?.usableClosedRange)
         let result = fitted.0
         var profile = fitted.1
+        var phaseOut: PhaseSupport.Output?
+        if phase {
+            let (pc, o) = PhaseSupport.fit(left: (doc, measurement), right: nil, sampleRate: sampleRate)
+            profile.phaseCorrection = pc
+            phaseOut = o
+        }
         var savedID: UUID?
         if saveProfile {
             do { profile = try ctx.profileStore.save(profile) } catch {
@@ -461,6 +486,7 @@ struct FitCommand: CalCommand {
                          before: result.before, after: result.after, warnings: result.warnings,
                          profileID: savedID, exports: exported, stereo: nil)
         out.addHonestScoring(result)
+        out.phase = phaseOut
         try io.emit(out) {
             var lines = ["Fit to \(curve.displayName) [\(curve.id)], preset \(p.rawValue), band \(Fmt.hz(result.bandMin))–\(Fmt.hz(result.bandMax)) Hz"
                             + (clamp != nil ? " (clamped to the usable range)" : ""),
@@ -468,6 +494,7 @@ struct FitCommand: CalCommand {
                          "Preamp: \(Fmt.db(result.preampDB, 2)) dB (cascade peak \(Fmt.db(result.maxCascadeGainDB, 2)) dB at \(Fmt.hz(result.maxCascadeGainFrequency)) Hz)"]
                 + Self.scoringLines(result, indent: "")
             for w in result.warnings { lines.append("warning: \(w)") }
+            if let phaseOut { lines += PhaseSupport.lines(phaseOut, sampleRate: sampleRate) }
             if let savedID { lines.append("Saved profile \"\(profile.name)\" (\(savedID.uuidString))") }
             for e in exported { lines.append("Exported \(e)") }
             return lines.joined(separator: "\n")

@@ -151,6 +151,19 @@ public final class MeasurementWizardModel {
     public var stereoFitMode: StereoFit.Mode = .separate
     /// Left/right mode: both channels' fits, level match and shared preamp.
     public private(set) var stereoFit: StereoFit.Result?
+    /// T80: also fit the opt-in phase correction (off by default). It needs at least three sweep positions per
+    /// speaker; `phaseCorrectionStatus` says what came of it.
+    public var phaseCorrectionEnabled = false {
+        didSet {
+            guard phaseCorrectionEnabled != oldValue else { return }
+            savedProfile = nil; verification = nil; rightVerification = nil   // like a re-fit: save again to keep it
+            Task { await refreshPhaseCorrection() }
+        }
+    }
+    private var phaseStatus: PhaseCorrectionStatus?
+    /// The phase correction that will be saved with the profile, or why there is none (nil while it is off or
+    /// before the fit).
+    public var phaseCorrectionStatus: PhaseCorrectionStatus? { phaseCorrectionEnabled && fit != nil ? phaseStatus : nil }
 
     // MARK: Save
     public var profileName = ""
@@ -971,7 +984,18 @@ public final class MeasurementWizardModel {
         if profileName.isEmpty || profileName.hasSuffix(" (measured)") {
             profileName = "\(outputDevice?.name ?? "Speakers") (measured)"
         }
+        await refreshPhaseCorrection()
         if step < .fit { step = .fit }
+    }
+
+    /// T80: fits (or clears) the phase correction for the current measurement. Runs after every fit and when the
+    /// option is switched.
+    public func refreshPhaseCorrection() async {
+        guard phaseCorrectionEnabled, let o = outcome else { phaseStatus = nil; return }
+        let right = isLeftRight ? rightOutcome : nil
+        let status = await Task.detached(priority: .userInitiated) { WizardPhaseFit.fit(left: o, right: right) }.value
+        guard phaseCorrectionEnabled else { phaseStatus = nil; return }
+        phaseStatus = status
     }
 
     /// Plain-language summary of the left/right level match (nil outside left/right mode or before the fit).
@@ -1032,6 +1056,10 @@ public final class MeasurementWizardModel {
         // T28: the fitted target is the first cached fit, so switching away and back is instant.
         profile.stashActiveFit(name: target.displayName, now: app.environment.now())
         if stereoFit != nil { profile = withArrivalAlignment(profile) }   // T43: delay the nearer speaker (if chosen)
+        if let pc = phaseCorrectionStatus?.correction {                   // T80: opt-in phase correction
+            profile.phaseCorrection = pc
+            profile.notes += " Phase correction: \(pc.summary)."
+        }
         if let m = o.movingMic { profile.notes += " " + m.description }   // T38
         if let mic = app.micCals.entry(id: micCalID) {
             profile.notes += " Mic calibration: \(mic.id)\(micCalInverted ? " (inverted)" : "")."

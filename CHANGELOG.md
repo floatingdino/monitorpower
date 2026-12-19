@@ -12,6 +12,13 @@ All notable changes to Roomtone are listed here. The format follows
 - Tilt filter: a broad slope that brightens or darkens the whole band around a pivot frequency. Fits can use one
   when you turn on "Allow a tilt filter" in the wizard or pass `rtcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
+- Phase correction (off by default): a switch in the wizard's fit step and `rtcal fit --phase` add a low-frequency
+  phase correction (20–500 Hz) to a profile, fitted from at least three sweep positions per speaker. It leaves the
+  frequency response alone and adds up to 20 ms of latency, shown in the wizard, in Options → Audio and by `rtcal`. When
+  the measurement can't support it, Roomtone says why and saves the profile without it. Hear yourself (sidetone) never
+  goes through it, it is not applied above 96 kHz, and exports to Equalizer APO, REW and CamillaDSP warn that they
+  cannot hold it (`.rtprofile` and FIR WAV keep it). Checked on the simulator only; not yet verified by listening or
+  with a hardware measurement.
 
 ### Changed
 

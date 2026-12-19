@@ -446,8 +446,9 @@ submenu switch the profile's target:
 
 ## Tone trims (T35)
 
-Per-profile **Bass** (low shelf 105 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
-corner it acts as a gentle tilt of the top octaves) on top of the fitted correction, 0.5 dB steps, with a **Reset**
+Per-profile **Bass** (low shelf 160 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
+corner it acts as a gentle tilt of the top octaves) and **Tilt** (T77 tilt filter, pivot 1 kHz, Q 0.4, ±6 dB end to
+end, positive = brighter) on top of the fitted correction, 0.5 dB steps, with a **Reset**
 link. Shown in the menu under the Target submenu (`ActiveProfileToneTrims`, active profile of the current output) and
 in Options → Profiles under the Target picker (`ProfileToneTrimSection`); views in `Views/ToneTrimViews.swift`.
 

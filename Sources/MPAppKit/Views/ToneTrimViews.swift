@@ -1,12 +1,12 @@
 import MPProfile
 import SwiftUI
 
-/// Bass and Treble sliders with a "Reset" link (T35). Changes apply live (no refit) and are saved with the profile.
+/// Bass, Treble and Tilt sliders with a "Reset" link (T35). Changes apply live (no refit) and are saved with the profile.
 struct ToneTrimControls: View {
     let trims: ToneTrims
     var note: String?
     var compact = false
-    let onChange: (_ bass: Double?, _ treble: Double?) -> Void
+    let onChange: (_ bass: Double?, _ treble: Double?, _ tilt: Double?) -> Void
     let onReset: () -> Void
 
     var body: some View {
@@ -19,13 +19,15 @@ struct ToneTrimControls: View {
                     Button("Reset") { onReset() }
                         .buttonStyle(.link)
                         .font(.caption)
-                        .help("Back to the fitted correction (both trims 0 dB)")
+                        .help("Back to the fitted correction (all trims 0 dB)")
                 }
             }
             row("Bass", value: trims.bassDB, range: ToneTrims.bassRange,
-                help: "Low shelf at 105 Hz, ±6 dB") { onChange($0, nil) }
+                help: "Low shelf at 160 Hz, ±6 dB") { onChange($0, nil, nil) }
             row("Treble", value: trims.trebleDB, range: ToneTrims.trebleRange,
-                help: "High shelf at 2.5 kHz, ±3 dB") { onChange(nil, $0) }
+                help: "High shelf at 2.5 kHz, ±3 dB") { onChange(nil, $0, nil) }
+            row("Tilt", value: trims.tiltDB, range: ToneTrims.tiltRange,
+                help: "Tilt around 1 kHz, ±6 dB from the low end to the high end: left is warmer, right is brighter") { onChange(nil, nil, $0) }
             if let note {
                 Text(note).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -60,7 +62,7 @@ struct ProfileToneTrimSection: View {
 
     var body: some View {
         ToneTrimControls(trims: manager.selectedTrims, note: manager.trimNote,
-                         onChange: { b, t in manager.setTrim(bass: b, treble: t) },
+                         onChange: { b, t, tilt in manager.setTrim(bass: b, treble: t, tilt: tilt) },
                          onReset: { manager.resetTrims() })
             .frame(maxWidth: 420)
     }

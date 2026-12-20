@@ -12,11 +12,20 @@ All notable changes to Roomtone are listed here. The format follows
 - Tilt filter: a broad slope that brightens or darkens the whole band around a pivot frequency. Fits can use one
   when you turn on "Allow a tilt filter" in the wizard or pass `rtcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
+- Roomtone's own target curves, computed from physical models of the room, loudspeaker, head, outer ear and
+  ear canal rather than copied from published curves: RT Near-Field and RT Far-Field for speakers, RT Over-Ear and
+  RT In-Ear for headphones, and the flat headphone targets RT Over-Ear Flat (Diffuse), RT Over-Ear Flat (Room) and
+  RT In-Ear Flat.
+  See `docs/targets.md`.
+- An ⓘ button next to every target picker that explains targets: why speakers in a room aren't flat, and why
+  headphones need "ear gain" (with a chart of how the head, outer ear and ear canal shape sound at the eardrum).
+- Tone: a Tilt slider next to Bass and Treble. It leans the whole range around 1 kHz, up to ±6 dB from the lowest to
+  the highest frequencies (left is warmer, right is brighter).
 - Phase correction (off by default): a switch in the wizard's fit step and `rtcal fit --phase` add a low-frequency
   phase correction (20–500 Hz) to a profile, fitted from at least three sweep positions per speaker. It leaves the
   frequency response alone and adds up to 20 ms of latency, shown in the wizard, in Options → Audio and by `rtcal`. When
   the measurement can't support it, Roomtone says why and saves the profile without it. Hear yourself (sidetone) never
-  goes through it, it is not applied above 96 kHz, and exports to Equalizer APO, REW and CamillaDSP warn that they
+  goes through it, it is not applied above 96 kHz or to a profile with subwoofers, and exports to Equalizer APO, REW and CamillaDSP warn that they
   cannot hold it (`.rtprofile` and FIR WAV keep it). Checked on the simulator only; not yet verified by listening or
   with a hardware measurement.
 
@@ -32,9 +41,17 @@ All notable changes to Roomtone are listed here. The format follows
   `.rtprofile` (`.mpprofile` files still import), and environment variables start with `RT_` or `RTCAL_`
   (were `MP_` and `MPCAL_`).
 - The project's own code is now MIT-licensed.
+- Tone: the Bass slider's shelf moved from 105 Hz to 160 Hz, so it reaches the upper bass too. Profiles with a bass
+  trim will sound slightly different.
 - Messages no longer linger: a correction error (output disconnected, failed start) disappears once correction runs
   again, a failed assignment save clears when the next save works, and confirmations such as "Saved" or "Imported"
   fade after a few seconds.
+
+### Removed
+
+- The bundled Harman over-ear 2018 and in-ear 2019 headphone targets. Harman has not licensed these curves. The
+  RT Over-Ear and RT In-Ear targets replace them. Profiles fitted to them keep their filters, and you can
+  still import the CSVs yourself.
 
 ## [0.1.0] - TBD
 

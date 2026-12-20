@@ -122,6 +122,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
     case toggleCorrection
     case toggleBypass
     case nextProfile
+    case toggleHearing
 
     public var id: String { rawValue }
 
@@ -130,6 +131,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .toggleCorrection: return "Correction on/off (bypass)"
         case .toggleBypass: return "Bypass (A/B)"
         case .nextProfile: return "Next profile"
+        case .toggleHearing: return "Hearing adjustment on/off"
         }
     }
 
@@ -139,6 +141,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .toggleCorrection: return 1
         case .toggleBypass: return 2
         case .nextProfile: return 3
+        case .toggleHearing: return 4
         }
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Unity-magnitude (all-pass) FIR design from a phase curve (T79, `docs/phase-correction.md`).
+/// Unity-magnitude (all-pass) FIR design from a phase curve (T82, `docs/phase-correction.md`).
 ///
 /// The filter realises `exp(j·φ(f))` delayed by `latencySamples`, where `φ` is the requested phase. It is designed
 /// by frequency sampling on a dense FFT grid, cut to `2 · latencySamples + 1` taps centred on the delay, tapered at

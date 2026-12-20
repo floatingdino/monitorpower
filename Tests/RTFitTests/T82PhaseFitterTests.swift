@@ -2,7 +2,7 @@ import RTCore
 import XCTest
 @testable import RTFit
 
-/// Synthetic speakers with a known all-pass (excess phase) for the T79 phase fitter.
+/// Synthetic speakers with a known all-pass (excess phase) for the T82 phase fitter.
 enum PhaseFixtures {
     static let fs = 48_000.0
     static let grid = FrequencyGrid.logSpaced(fmin: 20, fmax: 20_000, pointsPerOctave: 48)
@@ -50,7 +50,7 @@ enum PhaseFixtures {
     }
 }
 
-final class T79PhaseFitterTests: XCTestCase {
+final class T82PhaseFitterTests: XCTestCase {
     typealias F = PhaseFixtures
 
     func testMinimumPhaseOfAMinimumPhaseSystemLeavesNoExcess() throws {
@@ -88,7 +88,7 @@ final class T79PhaseFitterTests: XCTestCase {
             XCTAssertEqual(F.allPassPhaseDeg(ap, at: f) - top + p, 0, accuracy: 25, "residual at \(f) Hz")
         }
         XCTAssertEqual(c.phaseDeg.last!, 0)
-        print("T79 fit: latency \(fit.latencyMS) ms, ripple \(fit.rippleDB) dB, phase error \(fit.phaseErrorDeg)°, band \(fit.left.bandMin)–\(fit.left.bandMax) Hz, max \(fit.left.maxCorrectionDeg)°, GD \(fit.left.maxGroupDelayMS) ms, coherence \(fit.left.meanCoherence)")
+        print("T82 fit: latency \(fit.latencyMS) ms, ripple \(fit.rippleDB) dB, phase error \(fit.phaseErrorDeg)°, band \(fit.left.bandMin)–\(fit.left.bandMax) Hz, max \(fit.left.maxCorrectionDeg)°, GD \(fit.left.maxGroupDelayMS) ms, coherence \(fit.left.meanCoherence)")
     }
 
     func testDeterministic() throws {

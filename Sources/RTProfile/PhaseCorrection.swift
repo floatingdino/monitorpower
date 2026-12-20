@@ -2,14 +2,14 @@ import Accelerate
 import Foundation
 import RTCore
 
-// T79: opt-in low-frequency excess-phase correction stored with a profile (docs/phase-correction.md).
+// T82: opt-in low-frequency excess-phase correction stored with a profile (docs/phase-correction.md).
 //
 // The profile stores *what* to correct, not filter taps: per channel a phase curve (the phase to add, degrees, on
 // ascending frequencies) and one latency in milliseconds shared by both channels. That is independent of the sample
 // rate; the engine and the FIR export design the all-pass FIR (`RTCore.PhaseFIR`) for the rate they run at.
 //
-// Absent from a profile (the default, and every profile written before T79) means off: the engine's path and every
-// export are exactly what they were. Builds before T79 keep the field as an unknown key and write it back unchanged.
+// Absent from a profile (the default, and every profile written before T82) means off: the engine's path and every
+// export are exactly what they were. Builds before T82 keep the field as an unknown key and write it back unchanged.
 
 /// A profile's phase correction (JSON key `phaseCorrection`; absent = none).
 public struct PhaseCorrection: Codable, Equatable, Sendable {

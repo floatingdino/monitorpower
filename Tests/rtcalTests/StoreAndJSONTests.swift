@@ -42,7 +42,7 @@ final class JSONShapeTests: RTCalTestCase {
         for key in ["id", "name", "category", "builtIn", "isApproximation", "description", "attribution"] {
             XCTAssertNotNil(flat[key], "missing \(key)")
         }
-        XCTAssertTrue(targets.contains { $0["id"] as? String == "headphone.harman-oe-2018" })
+        XCTAssertTrue(targets.contains { $0["id"] as? String == "headphone.mp-over-ear" })
         let rooms = try XCTUnwrap(try rtcal(["targets", "--category", "room", "--json"]).json()["targets"] as? [[String: Any]])
         XCTAssertTrue(rooms.allSatisfy { $0["category"] as? String == "room" })
     }

@@ -1,7 +1,7 @@
 import Foundation
 import RTCore
 
-// T79: opt-in low-frequency excess-phase correction (docs/phase-correction.md).
+// T82: opt-in low-frequency excess-phase correction (docs/phase-correction.md).
 //
 // The fitter looks at the phase of several sweep positions of one speaker. Per position it removes what a
 // magnitude EQ already accounts for (the minimum phase of the measured magnitude), a pure delay and a polarity flip.

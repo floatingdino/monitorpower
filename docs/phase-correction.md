@@ -1,4 +1,4 @@
-# Phase correction — design note (T78)
+# Phase correction — design note (T81)
 
 Decision record for opt-in phase correction. `docs/discovery.md` §b rejected full-band FIR / mixed-phase correction
 as the default (latency, video sync, sidetone, above-transition caution). That stands: everything here is **off by
@@ -71,7 +71,7 @@ biquad cascade.
 - **Rates above 96 kHz.** The direct convolution would cost too much; the engine leaves the correction out there and
   says so.
 
-## As built (T79), where it differs from the plan above
+## As built (T82), where it differs from the plan above
 
 - **Agreement is judged on phase change, not absolute phase.** The first version compared the positions' absolute
   excess phase and refused every simulated room: reflections leave each position with its own constant offset (a
@@ -88,7 +88,7 @@ biquad cascade.
   at its bottom edge is made up between DC and the lowest corrected frequency, which is what sets the filter length:
   a band cut short by disagreeing positions can need more than the 20 ms cap and is then refused as "needs more
   latency", even though the correction itself is small.
-- **Numbers on the simulator** (`T79PhaseCorrectionSimTests`: bookshelf speaker with a 100 Hz second-order all-pass,
+- **Numbers on the simulator** (`T82PhaseCorrectionSimTests`: bookshelf speaker with a 100 Hz second-order all-pass,
   five positions of the small room): band 20–349 Hz, agreement 0.99, 12 ms latency, all-pass ripple 0.27 dB; shared
   excess phase 309° before, 21° after, magnitude within 0.27 dB. The same room without the all-pass is refused
   (43° < 90°); five positions with five different all-passes are refused.

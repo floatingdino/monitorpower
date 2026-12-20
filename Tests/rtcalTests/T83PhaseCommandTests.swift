@@ -3,8 +3,8 @@ import RTProfile
 import XCTest
 @testable import rtcal
 
-/// T80: `rtcal fit --phase` — off unless asked for, positions read from an `average`, refusal reasons, export warnings.
-final class T80PhaseCommandTests: RTCalTestCase {
+/// T83: `rtcal fit --phase` — off unless asked for, positions read from an `average`, refusal reasons, export warnings.
+final class T83PhaseCommandTests: RTCalTestCase {
     static let fs = 48_000.0
 
     /// Three positions of a speaker (4th-order 45 Hz roll-off, a position-specific peak) with an optional

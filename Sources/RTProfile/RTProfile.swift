@@ -197,7 +197,10 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     /// Per-channel level, delay and polarity (T43; JSON key `alignment`, written only when not neutral; older
     /// profiles decode as `.none`). Not part of any fit: retargeting keeps it. See `ChannelAlignment`.
     public var alignment: ChannelAlignment = .none
-    /// Opt-in low-frequency excess-phase correction (T79; JSON key `phaseCorrection`, absent = none, the default).
+    /// Subwoofers and crossover (SB2; JSON key `bassManagement`, written only when set; older profiles decode as nil).
+    /// Not part of any fit: retargeting keeps it. See `BassManagement`.
+    public var bassManagement: BassManagement?
+    /// Opt-in low-frequency excess-phase correction (T82; JSON key `phaseCorrection`, absent = none, the default).
     /// Not part of the magnitude fit: retargeting keeps it. Adds latency; see `PhaseCorrection`.
     public var phaseCorrection: PhaseCorrection? = nil
 
@@ -257,7 +260,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     private static let knownKeys: [String] = [
         "schemaVersion", "id", "name", "kind", "filters", "preampDB", "channelOverrides", "targetID",
         "targetCurve", "measurements", "notes", "createdAt", "modifiedAt", "source", "pluginChain",
-        "attribution", "fitRecipe", "targetFits", "trims", "alignment", "phaseCorrection",
+        "attribution", "fitRecipe", "targetFits", "trims", "alignment", "bassManagement", "phaseCorrection",
     ]
 
     public init(from decoder: Decoder) throws {
@@ -295,6 +298,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         targetFits = try c.decodeIfPresent([TargetFit].self, forKey: k("targetFits")) ?? []
         trims = try c.decodeIfPresent(ToneTrims.self, forKey: k("trims")) ?? .zero
         alignment = try c.decodeIfPresent(ChannelAlignment.self, forKey: k("alignment")) ?? .none
+        bassManagement = try c.decodeIfPresent(BassManagement.self, forKey: k("bassManagement"))
         phaseCorrection = try c.decodeIfPresent(PhaseCorrection.self, forKey: k("phaseCorrection"))
         try validateResponses(codingPath: c.codingPath)
     }
@@ -325,6 +329,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         if !targetFits.isEmpty { try c.encode(targetFits, forKey: k("targetFits")) }
         if !trims.isZero { try c.encode(trims, forKey: k("trims")) }
         if !alignment.isNeutral { try c.encode(alignment, forKey: k("alignment")) }
+        try c.encodeIfPresent(bassManagement, forKey: k("bassManagement"))
         try c.encodeIfPresent(phaseCorrection, forKey: k("phaseCorrection"))
     }
 

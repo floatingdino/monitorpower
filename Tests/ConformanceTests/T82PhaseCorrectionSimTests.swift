@@ -7,12 +7,12 @@ import RTProfile
 import RTSim
 import XCTest
 
-/// T79: opt-in phase correction end to end on the simulator. A speaker with a 100 Hz all-pass in its signal path
+/// T82: opt-in phase correction end to end on the simulator. A speaker with a 100 Hz all-pass in its signal path
 /// (what a ported box or a crossover leaves behind: excess phase that no magnitude EQ touches) is measured at five
 /// positions of a room; the fitter must find the excess phase the positions share, the stored correction must
 /// remove it when the same positions are measured again through it, and the magnitude must not move. The refusal
 /// cases use the same measurements.
-final class T79PhaseCorrectionSimTests: XCTestCase {
+final class T82PhaseCorrectionSimTests: XCTestCase {
     static let fs = Harness.fs
 
     /// RBJ all-pass biquad coefficients (b0, b1, b2, a1, a2), normalised.

@@ -368,11 +368,11 @@ every renderer through `setProfile` (main output, `apply(profile:)`, the profile
   trims; mode switch while bypassed; engine and lanes get the profile's alignment; a lane renders it through the IO
   cycle (main pair untouched); allocation probe.
 
-## Phase correction (T79, opt-in)
+## Phase correction (T82, opt-in)
 
 Design and limits: [phase-correction.md](phase-correction.md). A profile may carry a `phaseCorrection`
 (`RTProfile.PhaseCorrection`: `latencyMS`, a `left` and optional `right` curve of frequency/phase points, `enabled`).
-Profiles without one — every profile made before T79, and every new one unless the user asks — take the code path and
+Profiles without one — every profile made before T82, and every new one unless the user asks — take the code path and
 arithmetic described above, bit for bit.
 
 * **Only the correction engine has the path.** `EQRenderer.Configuration.maxPhaseTaps` defaults to 0: such a renderer
@@ -399,7 +399,7 @@ arithmetic described above, bit for bit.
 * **Cost** (release, 512-frame stereo callback at 48 kHz, 10 biquads + the longest filter, 20 ms = 1921 taps):
   **74.4 µs = 0.70 % of the 10.67 ms period** (26.6 µs without the correction); debug build 1.55 ms (14.5 %). No Swift allocation, retain or release in 3000 callbacks while another thread swaps
   corrections in and out (`testProcessWithPhaseIsRealtimeSafe`).
-* **Tests** (`T79PhaseCorrectionEngineTests`): off path bit-identical between a renderer without the feature, one
+* **Tests** (`T82PhaseCorrectionEngineTests`): off path bit-identical between a renderer without the feature, one
   with capacity and no correction, and one whose profile carries a disabled correction (EQ + alignment, a crossfaded
   swap, a bypass toggle, odd block sizes); flat stays bit-exact; default renderer ignores a correction; the rendered
   impulse response equals the designed taps (1e-6) and follows the stored curve; phase precedes the unchanged
@@ -411,7 +411,7 @@ arithmetic described above, bit for bit.
 
 | Stage | Frames | Notes |
 |---|---|---|
-| EQRenderer | 0 (+ largest channel delay, T43; + phase correction latency, T79) | IIR, no look-ahead limiter; a channel delay of up to 10 ms adds its frames; an opt-in phase correction adds its latency (≤ 20 ms) |
+| EQRenderer | 0 (+ largest channel delay, T43; + phase correction latency, T82) | IIR, no look-ahead limiter; a channel delay of up to 10 ms adds its frames; an opt-in phase correction adds its latency (≤ 20 ms) |
 | Inserts | `insertFrames` | e.g. AUPeakLimiter 96 frames (2 ms); a bypassed latent plug-in drops its latency |
 | Tap → our IOProc → output presentation | `ioDeltaFrames` = output − input sample time of the cycle (measured live, in `status.latency`) | ≈ one IO buffer + both safety offsets |
 | Tap capture internal buffering | unknown (≤ 1 cycle expected) | unverified |

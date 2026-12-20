@@ -222,7 +222,7 @@ struct FitCommand: CalCommand {
         var correctableAfter: ErrorStats? = nil
         /// T32: plain-language change summary.
         var summary: ChangeSummary? = nil
-        /// T80: present only with --phase.
+        /// T83: present only with --phase.
         var phase: PhaseSupport.Output? = nil
     }
 

@@ -317,7 +317,7 @@ final class WizardTests: XCTestCase {
         w.roomBassShelfDB = 6
         XCTAssertEqual(w.effectiveTarget?.id, "room.custom")
         XCTAssertEqual(w.effectiveTarget?.level(at: 20) ?? 0, 6 / (1 + 0.04) + (-0.8 * log2(20.0 / 1000)), accuracy: 0.01)
-        w.targetID = "headphone.harman-oe-2018"
+        w.targetID = "headphone.mp-over-ear"
         XCTAssertEqual(w.preset, .headphone)
         XCTAssertEqual(w.profileKind, .headphones)
         XCTAssertFalse(w.isParametricRoomTarget)

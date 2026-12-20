@@ -63,7 +63,7 @@ public enum FIRExport {
     /// (rounded to whole samples at `sampleRate`, like the engine; the tail is truncated by the same amount). A
     /// profile whose channels differ in alignment is written as stereo.
     ///
-    /// An active phase correction (T79) is convolved in at rates up to `PhaseCorrection.maxSampleRate`: the impulse
+    /// An active phase correction (T82) is convolved in at rates up to `PhaseCorrection.maxSampleRate`: the impulse
     /// then starts its latency late. `Profile.phaseCorrectionFIRNote(sampleRate:)` says which happened.
     public static func writeImpulseWAV(for profile: Profile, sampleRate: Double, length: Int, to url: URL,
                                        fadeOutLength: Int = 0, forceStereo: Bool = false,
@@ -71,7 +71,7 @@ public enum FIRExport {
         let profile = profile.trimsAppliedForExport.alignmentLevelsFolded   // T35: trims; T43: levels
         func ir(_ ch: AudioChannel) throws -> [Float] {
             let raw = try impulseResponse(of: profile.eq(for: ch), sampleRate: sampleRate, length: length, fadeOutLength: fadeOutLength)
-            // T79: the phase correction's all-pass FIR (and its latency) is part of the impulse.
+            // T82: the phase correction's all-pass FIR (and its latency) is part of the impulse.
             let phased = applying(profile.activePhaseCorrection, channel: ch, to: raw, sampleRate: sampleRate)
             return aligned(phased, trim: profile.alignment[ch], sampleRate: sampleRate)
         }

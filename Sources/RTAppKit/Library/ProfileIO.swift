@@ -79,7 +79,7 @@ public enum ProfileIO {
                               sampleRate: Double = 48_000, firLength: Int = 32_768) throws -> [String] {
         let profile = format == .native ? profile : ToneTrimming.effective(profile)
         var warnings: [String] = []
-        // T79: say so when the format cannot carry the phase correction.
+        // T82: say so when the format cannot carry the phase correction.
         switch format {
         case .equalizerAPO, .rew, .camillaDSP:
             warnings += [profile.phaseCorrectionExportWarning(formatName: format.displayName)].compactMap { $0 }

@@ -4,9 +4,9 @@ import RTEngine
 import RTProfile
 import XCTest
 
-/// T79: the opt-in phase-correction FIR in `EQRenderer` — off path unchanged, latency, response, bypass, swaps,
+/// T82: the opt-in phase-correction FIR in `EQRenderer` — off path unchanged, latency, response, bypass, swaps,
 /// realtime safety and cost.
-final class T79PhaseCorrectionEngineTests: XCTestCase {
+final class T82PhaseCorrectionEngineTests: XCTestCase {
 
     // MARK: Helpers
 
@@ -177,7 +177,7 @@ final class T79PhaseCorrectionEngineTests: XCTestCase {
                 f *= pow(2, 1.0 / 6)
             }
         }
-        print(String(format: "[t79] rendered all-pass: worst magnitude error %.3f dB, worst phase error %.2f° (20 ms latency)", worstDB, worstDeg))
+        print(String(format: "[t82] rendered all-pass: worst magnitude error %.3f dB, worst phase error %.2f° (20 ms latency)", worstDB, worstDeg))
         // This hand-made curve is steeper than the fitter accepts (it holds its own fits to 0.3 dB / 15°), so the
         // design's truncation ripple is larger here; the engine itself adds nothing (taps match above).
         XCTAssertLessThan(worstDB, 0.6)
@@ -262,6 +262,23 @@ final class T79PhaseCorrectionEngineTests: XCTestCase {
         XCTAssertEqual(small.phaseLatencyFrames, 192)
     }
 
+    /// SB3 × T82: a bass-managed program never runs the phase FIR (it was fitted without the crossover) and says why;
+    /// dropping the subwoofers brings the correction back.
+    func testNotAppliedWithSubwoofers() throws {
+        var cfg = EQRenderer.Configuration(maxChannels: 4, maxPhaseTaps: EQRenderer.Configuration.enginePhaseTaps)
+        cfg.limiter.enabled = false
+        let r = EQRenderer(configuration: cfg, sampleRate: 48_000)
+        let bass = BassManagement(crossover: Crossover(frequency: 80, slope: .lr4), highPassMains: true,
+                                  subwoofers: [Subwoofer(outputChannel: 2)])
+        try r.setEQ(channels: [], phase: Self.correction(), bassManagement: bass, immediate: true)
+        XCTAssertEqual(r.phaseLatencyFrames, 0)
+        XCTAssertEqual(r.latencyFrames, 0)
+        XCTAssertTrue(r.phaseCorrectionSkippedReason?.contains("subwoofers") ?? false)
+        try r.setEQ(channels: [], phase: Self.correction(), immediate: true)
+        XCTAssertNil(r.phaseCorrectionSkippedReason)
+        XCTAssertEqual(r.phaseLatencyFrames, 768)
+    }
+
     /// Engine wiring: the correction engine's main and lane renderers hold the path and report its latency.
     func testCorrectionEngineAppliesAndReportsLatency() throws {
         var p = Profile(name: "Desk", preampDB: -3)
@@ -299,7 +316,7 @@ final class T79PhaseCorrectionEngineTests: XCTestCase {
         let steady = DSPCheck.maxSecondDifference(y, 2_000..<11_000)
         let on = DSPCheck.maxSecondDifference(y, 11_900..<16_000)
         let off = DSPCheck.maxSecondDifference(y, 29_900..<34_000)
-        print("[t79] click ratio: on \(on / steady), off \(off / steady)")
+        print("[t82] click ratio: on \(on / steady), off \(off / steady)")
         XCTAssertLessThanOrEqual(on / steady, 1.1)
         XCTAssertLessThanOrEqual(off / steady, 1.1)
         XCTAssertGreaterThanOrEqual(r.statistics().programSwaps, 2)
@@ -345,7 +362,7 @@ final class T79PhaseCorrectionEngineTests: XCTestCase {
         stop.pointee = 1
         while !control.isFinished { usleep(1_000) }
         let st = r.statistics()
-        print("[t79] process with phase FIR ×3000: swift allocs \(counts.allocs), retains \(counts.retains), releases \(counts.releases); swaps \(st.programSwaps)")
+        print("[t82] process with phase FIR ×3000: swift allocs \(counts.allocs), retains \(counts.retains), releases \(counts.releases); swaps \(st.programSwaps)")
         XCTAssertGreaterThan(st.programSwaps, 10)
         XCTAssertEqual(counts.allocs, 0)
         XCTAssertEqual(counts.retains, 0)
@@ -375,7 +392,7 @@ final class T79PhaseCorrectionEngineTests: XCTestCase {
         _ = run(100)
         let ns = run(1_000)
         let period = Double(frames) / 48_000 * 1e9
-        print(String(format: "[t79] 1921-tap stereo phase FIR + 10 biquads, 512 frames: %.1f µs per callback = %.2f %% of the buffer period (%@ build)",
+        print(String(format: "[t82] 1921-tap stereo phase FIR + 10 biquads, 512 frames: %.1f µs per callback = %.2f %% of the buffer period (%@ build)",
                      ns / 1_000, ns / period * 100, EngineTestEnv.isOptimized ? "release" : "debug"))
         XCTAssertLessThan(ns / period, EngineTestEnv.isOptimized ? 0.05 : 0.25)
     }

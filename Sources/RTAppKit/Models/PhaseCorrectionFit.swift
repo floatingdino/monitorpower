@@ -4,7 +4,7 @@ import RTFit
 import RTMeasure
 import RTProfile
 
-/// T80: the wizard's opt-in phase correction — what the fitter made of the measured positions.
+/// T83: the wizard's opt-in phase correction — what the fitter made of the measured positions.
 public enum PhaseCorrectionStatus: Equatable, Sendable {
     /// Fitted: goes into the saved profile. `agreement` is the positions' agreement over the band (0…1).
     case fitted(PhaseCorrection, agreement: Double, maxDegrees: Double)

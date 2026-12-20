@@ -3,8 +3,8 @@ import RTCore
 import XCTest
 @testable import RTProfile
 
-/// T79: phase-correction storage (backward compatible), validation, export warnings and the FIR WAV.
-final class T79PhaseCorrectionProfileTests: XCTestCase {
+/// T82: phase-correction storage (backward compatible), validation, export warnings and the FIR WAV.
+final class T82PhaseCorrectionProfileTests: XCTestCase {
     private let curve = PhaseCorrection.Curve(frequencies: [40, 80, 160, 320, 400], phaseDeg: [360, 250, 90, 10, 0])
     private var sample: PhaseCorrection {
         PhaseCorrection(latencyMS: 12, left: curve, right: nil, bandMinHz: 40, bandMaxHz: 400, positions: 5)

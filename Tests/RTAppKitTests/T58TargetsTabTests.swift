@@ -17,7 +17,7 @@ final class T58TargetsTabTests: XCTestCase {
 
     func testSharedRangeCoversAllBuiltIns() {
         let r = TargetCurveSampler.sharedRange(for: TargetCurve.builtIns)
-        XCTAssertEqual(r, -24...12, "headphone targets reach about −23 dB at 20 kHz, Harman in-room +8 dB at 20 Hz")
+        XCTAssertEqual(r, -18...12, "the X-curve and headphone targets fall furthest at 20 kHz; headphone peaks reach +11 dB")
         for t in TargetCurve.builtIns {
             for p in TargetCurveSampler.levels(of: t, count: 96) { XCTAssertTrue(r.contains(p.db), "\(t.id) at \(p.frequency)") }
         }
@@ -30,7 +30,7 @@ final class T58TargetsTabTests: XCTestCase {
     func testTags() {
         XCTAssertEqual(TargetCurveSampler.tags(for: .harmanInRoom, isBuiltIn: true, isEditorTarget: false, usedBy: 0), ["Speakers", "Approximation"])
         XCTAssertEqual(TargetCurveSampler.tags(for: .flat, isBuiltIn: true, isEditorTarget: false, usedBy: 2), ["Speakers", "Used by 2 profiles"])
-        XCTAssertEqual(TargetCurveSampler.tags(for: .harmanOverEar2018, isBuiltIn: true, isEditorTarget: false, usedBy: 1),
+        XCTAssertEqual(TargetCurveSampler.tags(for: .roomtoneOverEar, isBuiltIn: true, isEditorTarget: false, usedBy: 1),
                        ["Headphones", "Used by 1 profile"])
         let custom = TargetCurve(id: "user.x", displayName: "Mine", category: .custom, description: "", attribution: "", shape: .flat)
         XCTAssertEqual(TargetCurveSampler.tags(for: custom, isBuiltIn: false, isEditorTarget: true, usedBy: 0), ["Custom"])
@@ -41,8 +41,8 @@ final class T58TargetsTabTests: XCTestCase {
         XCTAssertEqual(TargetCurveSampler.summary(of: .flat), "Flat")
         XCTAssertEqual(TargetCurveSampler.summary(of: .harmanInRoom), "+8 dB at 20 Hz, −0.8 dB per octave above 1 kHz, relative to 1 kHz")
         XCTAssertEqual(TargetCurveSampler.summary(of: .bk1974), "−1.0 dB per octave above 1 kHz, relative to 1 kHz")
-        let oe = TargetCurveSampler.summary(of: .harmanOverEar2018)
-        XCTAssertTrue(oe.contains("peak near 3"), oe)
+        let oe = TargetCurveSampler.summary(of: .roomtoneOverEar)
+        XCTAssertTrue(oe.contains("peak near 2.9 kHz"), oe)
         XCTAssertTrue(oe.contains("at 20 kHz"), oe)
         XCTAssertFalse(TargetCurveSampler.summary(of: .xCurve).contains("per octave"), "the X-curve has a knee, not a straight slope")
     }

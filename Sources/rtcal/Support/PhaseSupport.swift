@@ -3,7 +3,7 @@ import RTCore
 import RTFit
 import RTProfile
 
-/// T80: `fit --phase` — collects the per-position sweep measurements behind a (usually averaged) measurement file,
+/// T83: `fit --phase` — collects the per-position sweep measurements behind a (usually averaged) measurement file,
 /// runs `PhaseFitter` and turns the result into the profile's `PhaseCorrection`, or into the reason it was refused.
 enum PhaseSupport {
     /// The `phase` object of `fit --json`.

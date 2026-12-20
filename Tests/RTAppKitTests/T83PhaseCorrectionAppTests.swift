@@ -7,10 +7,10 @@ import RTProfile
 import XCTest
 @testable import RTAppKit
 
-/// T80: the wizard's phase-correction option — off by default, refusal reasons shown and nothing saved, a fitted
+/// T83: the wizard's phase-correction option — off by default, refusal reasons shown and nothing saved, a fitted
 /// correction from positions that share an all-pass, engine status mapping.
 @MainActor
-final class T80PhaseCorrectionAppTests: XCTestCase {
+final class T83PhaseCorrectionAppTests: XCTestCase {
     private let clean = FakeAudioRunner.Behaviour.loopback(gainDB: 20, noiseDBFS: -90, roomMode: nil)
 
     private func measuredWizard(_ h: Harness, positions: Int) async -> MeasurementWizardModel {

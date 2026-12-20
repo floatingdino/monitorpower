@@ -151,7 +151,7 @@ public final class MeasurementWizardModel {
     public var stereoFitMode: StereoFit.Mode = .separate
     /// Left/right mode: both channels' fits, level match and shared preamp.
     public private(set) var stereoFit: StereoFit.Result?
-    /// T80: also fit the opt-in phase correction (off by default). It needs at least three sweep positions per
+    /// T83: also fit the opt-in phase correction (off by default). It needs at least three sweep positions per
     /// speaker; `phaseCorrectionStatus` says what came of it.
     public var phaseCorrectionEnabled = false {
         didSet {
@@ -988,7 +988,7 @@ public final class MeasurementWizardModel {
         if step < .fit { step = .fit }
     }
 
-    /// T80: fits (or clears) the phase correction for the current measurement. Runs after every fit and when the
+    /// T83: fits (or clears) the phase correction for the current measurement. Runs after every fit and when the
     /// option is switched.
     public func refreshPhaseCorrection() async {
         guard phaseCorrectionEnabled, let o = outcome else { phaseStatus = nil; return }
@@ -1056,7 +1056,7 @@ public final class MeasurementWizardModel {
         // T28: the fitted target is the first cached fit, so switching away and back is instant.
         profile.stashActiveFit(name: target.displayName, now: app.environment.now())
         if stereoFit != nil { profile = withArrivalAlignment(profile) }   // T43: delay the nearer speaker (if chosen)
-        if let pc = phaseCorrectionStatus?.correction {                   // T80: opt-in phase correction
+        if let pc = phaseCorrectionStatus?.correction {                   // T83: opt-in phase correction
             profile.phaseCorrection = pc
             profile.notes += " Phase correction: \(pc.summary)."
         }

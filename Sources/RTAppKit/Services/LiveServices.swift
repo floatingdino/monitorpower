@@ -45,6 +45,10 @@ public final class LiveCorrectionEngine: EngineControlling, @unchecked Sendable 
         try engine.apply(eq: eq, alignment: alignment, profileID: profileID)
     }
 
+    public func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, phase: PhaseCorrection?, profileID: UUID?) throws {
+        try engine.apply(eq: eq, alignment: alignment, phase: phase, profileID: profileID)
+    }
+
     public func endAudition() { engine.refreshProfile() }
 
     public var status: EngineStatus { EngineStatus(engine.status) }
@@ -106,6 +110,8 @@ extension EngineStatus {
                   effectsActive: s.hasPreInsert || s.hasPostInsert, effectsLatencyFrames: s.latency?.insertFrames ?? 0)
         outputFastRMSDBFS = s.outputLevel?.maxFastRMSDBFS
         outputTruePeakDBTP = s.outputLevel?.maxTruePeakDBTP
+        phaseLatencyFrames = s.latency?.phaseFrames ?? 0
+        phaseCorrectionNote = s.phaseCorrectionSkipped
         outputLoudness = s.outputLoudness
         pairs = s.pairs.compactMap { p in
             ChannelPair(channels: p.channels).map {

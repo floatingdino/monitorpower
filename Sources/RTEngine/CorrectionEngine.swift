@@ -306,6 +306,8 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var bufferFrames: Int
         /// EQ stage: the main renderer's largest per-channel alignment delay (T43); 0 without one (IIR, no look-ahead).
         public var rendererFrames: Int
+        /// The part of ``rendererFrames`` the opt-in phase correction adds (T82); 0 when it is off or not applied.
+        public var phaseFrames: Int
         /// Output device latency + safety offset + stream latency (paid by normal playback too; not added).
         public var outputDeviceFrames: Int
         /// Pre- + post-EQ inserts (``RenderInsert/latencyFrames`` of the inserts in use).
@@ -314,8 +316,9 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var addedFrames: Int { ioDeltaFrames + rendererFrames + insertFrames }
 
         public init(ioDeltaFrames: Int, bufferFrames: Int, rendererFrames: Int = 0, outputDeviceFrames: Int = 0,
-                    insertFrames: Int = 0) {
+                    insertFrames: Int = 0, phaseFrames: Int = 0) {
             self.ioDeltaFrames = ioDeltaFrames; self.bufferFrames = bufferFrames; self.rendererFrames = rendererFrames
+            self.phaseFrames = phaseFrames
             self.outputDeviceFrames = outputDeviceFrames; self.insertFrames = insertFrames
         }
     }
@@ -368,6 +371,9 @@ public final class CorrectionEngine: @unchecked Sendable {
         /// Cycles whose DSP time exceeded the buffer period.
         public var lateCycles: Int
         public var latency: LatencyEstimate?
+        /// T82: why the active profile's phase correction is not being applied (rate above 96 kHz, filter too long,
+        /// subwoofers); nil when the profile has none or it is applied.
+        public var phaseCorrectionSkipped: String?
         /// Frames the safety limiter reduced (since start).
         public var limitedFrames: Int
         /// Successful (re)builds since ``CorrectionEngine/start()``.
@@ -492,6 +498,10 @@ public final class CorrectionEngine: @unchecked Sendable {
     }
 
     public init(configuration: Configuration = Configuration()) {
+        // T82: the correction path (and only it) holds a phase-correction FIR; the capacity costs memory, not CPU,
+        // until a profile with an active phase correction is applied.
+        var configuration = configuration
+        if configuration.renderer.maxPhaseTaps == 0 { configuration.renderer.maxPhaseTaps = EQRenderer.Configuration.enginePhaseTaps }
         self.configuration = configuration
         renderer = EQRenderer(configuration: configuration.renderer, sampleRate: 48_000)
     }
@@ -557,8 +567,10 @@ public final class CorrectionEngine: @unchecked Sendable {
 
     /// Apply a raw stereo EQ (nil = flat) with an optional per-channel alignment (T43), tagged with an optional profile id.
     /// No subwoofers (SB4): a running stream that renders some is rebuilt without them.
-    public func apply(eq: StereoEQ?, alignment: ChannelAlignment = .none, profileID id: UUID? = nil) throws {
-        try renderer.setEQ(eq, alignment: alignment, profileID: id)
+    /// `phase` is the opt-in phase correction (T82; nil = none).
+    public func apply(eq: StereoEQ?, alignment: ChannelAlignment = .none, phase: PhaseCorrection? = nil,
+                      profileID id: UUID? = nil) throws {
+        try renderer.setEQ(eq, alignment: alignment, phase: phase, profileID: id)
         queue.sync {
             profileID = id
             appliedProfile = nil
@@ -754,6 +766,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         s.limitedFrames = st.limitedFrames
         s.bypassed = renderer.isBypassed
         s.bypassMode = renderer.bypassMode
+        s.phaseCorrectionSkipped = renderer.phaseCorrectionSkippedReason
         s.bypassGainDB = renderer.bypassGainDB(channel: 0)
         s.activeProfileID = renderer.activeProfileID
         if let r = statusLock.withLock({ liveRender }) {
@@ -1835,7 +1848,8 @@ final class RenderState: @unchecked Sendable {
         s.lateCycles = st.late
         s.latency = CorrectionEngine.LatencyEstimate(
             ioDeltaFrames: Int(st.ioDelta.rounded()), bufferFrames: bufferFrames > 0 ? bufferFrames : st.lastFrames,
-            rendererFrames: renderer.latencyFrames, outputDeviceFrames: outputDeviceFrames, insertFrames: insertFrames)
+            rendererFrames: renderer.latencyFrames, outputDeviceFrames: outputDeviceFrames, insertFrames: insertFrames,
+            phaseFrames: renderer.phaseLatencyFrames)
         s.outputLevel = CorrectionEngine.OutputLevel(
             peakDBFS: (0..<outCount).map { Self.dbfs(meterPeak[$0]) },
             rmsDBFS: (0..<outCount).map { Self.dbfs(meterMS[$0].squareRoot()) },

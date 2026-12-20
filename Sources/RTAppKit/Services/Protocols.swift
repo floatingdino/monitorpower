@@ -159,6 +159,10 @@ public struct EngineStatus: Equatable, Sendable {
     public var effectsActive: Bool
     /// Latency of the effects, frames (part of `addedLatencyFrames`).
     public var effectsLatencyFrames: Int
+    /// T83: latency of the active profile's phase correction, frames (part of `addedLatencyFrames`); 0 = none.
+    public var phaseLatencyFrames = 0
+    /// T83: why the active profile's phase correction is not playing (e.g. above 96 kHz); nil otherwise.
+    public var phaseCorrectionNote: String?
     /// Additional stereo pairs with a setting (T25).
     public var pairs: [EnginePairStatus] = []
     /// Bypass is level-matched (T31) and the gain it applies to the main output (dB, ≤ 0; 0 when bit-transparent).
@@ -219,6 +223,9 @@ public protocol EngineControlling: AnyObject, Sendable {
     func audition(_ eq: StereoEQ?, profileID: UUID?) throws
     /// Audition with the profile's per-channel alignment (T43). Default: `audition(_:profileID:)` (alignment ignored).
     func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, profileID: UUID?) throws
+    /// Audition that keeps the profile's phase correction (T83), so auditioning an edit does not drop it and jump the
+    /// latency. Default: `audition(_:alignment:profileID:)` (phase ignored).
+    func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, phase: PhaseCorrection?, profileID: UUID?) throws
     /// Go back to the resolver's profile for the current output.
     func endAudition()
     var status: EngineStatus { get }
@@ -238,6 +245,9 @@ public protocol EngineControlling: AnyObject, Sendable {
 extension EngineControlling {
     public func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, profileID: UUID?) throws {
         try audition(eq, profileID: profileID)
+    }
+    public func audition(_ eq: StereoEQ?, alignment: ChannelAlignment, phase: PhaseCorrection?, profileID: UUID?) throws {
+        try audition(eq, alignment: alignment, profileID: profileID)
     }
     public func installEffects(_ effects: OutputEffects?) {}
     public func setLevelMatchedBypass(_ on: Bool) {}

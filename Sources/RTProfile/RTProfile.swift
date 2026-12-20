@@ -200,6 +200,9 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     /// Subwoofers and crossover (SB2; JSON key `bassManagement`, written only when set; older profiles decode as nil).
     /// Not part of any fit: retargeting keeps it. See `BassManagement`.
     public var bassManagement: BassManagement?
+    /// Opt-in low-frequency excess-phase correction (T82; JSON key `phaseCorrection`, absent = none, the default).
+    /// Not part of the magnitude fit: retargeting keeps it. Adds latency; see `PhaseCorrection`.
+    public var phaseCorrection: PhaseCorrection? = nil
 
     public init(id: UUID = UUID(), name: String, kind: Kind = .speakers, filters: [PEQFilter] = [],
                 preampDB: Double = 0, channelOverrides: ChannelOverrides? = nil, targetID: String? = nil,
@@ -257,7 +260,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     private static let knownKeys: [String] = [
         "schemaVersion", "id", "name", "kind", "filters", "preampDB", "channelOverrides", "targetID",
         "targetCurve", "measurements", "notes", "createdAt", "modifiedAt", "source", "pluginChain",
-        "attribution", "fitRecipe", "targetFits", "trims", "alignment", "bassManagement",
+        "attribution", "fitRecipe", "targetFits", "trims", "alignment", "bassManagement", "phaseCorrection",
     ]
 
     public init(from decoder: Decoder) throws {
@@ -296,6 +299,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         trims = try c.decodeIfPresent(ToneTrims.self, forKey: k("trims")) ?? .zero
         alignment = try c.decodeIfPresent(ChannelAlignment.self, forKey: k("alignment")) ?? .none
         bassManagement = try c.decodeIfPresent(BassManagement.self, forKey: k("bassManagement"))
+        phaseCorrection = try c.decodeIfPresent(PhaseCorrection.self, forKey: k("phaseCorrection"))
         try validateResponses(codingPath: c.codingPath)
     }
 
@@ -326,6 +330,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         if !trims.isZero { try c.encode(trims, forKey: k("trims")) }
         if !alignment.isNeutral { try c.encode(alignment, forKey: k("alignment")) }
         try c.encodeIfPresent(bassManagement, forKey: k("bassManagement"))
+        try c.encodeIfPresent(phaseCorrection, forKey: k("phaseCorrection"))
     }
 
     /// Synthesized `FrequencyResponse` decoding bypasses its count preconditions; check here so a

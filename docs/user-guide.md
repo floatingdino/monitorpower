@@ -270,6 +270,23 @@ louder channel is turned down. The preamps share one headroom figure (each chann
 needs), so neither channel can clip. The saved profile stores left and right EQ separately (per-channel overrides);
 the engine and the Equalizer APO export (`Channel: L` / `Channel: R`) apply them per channel.
 
+**Phase correction** (off by default) also straightens the speakers' low-frequency phase, 20–500 Hz: the part a
+crossover or a filter adds on top of what the frequency response implies, and only where your measured positions
+agree on it. It does not change the frequency response. What it costs is **latency**: up to 20 ms added to everything you
+play while the profile is active, shown under the switch and in Options → Audio. Leave it off for video and live
+monitoring; Hear yourself (sidetone) never goes through it. It needs at least three positions per speaker, measured
+with sweeps. When your measurement can't support it the wizard says why and saves the profile without it:
+
+- *needs at least 3 microphone positions*: one or two positions can't tell the speaker from the room;
+- *magnitude only*: a moving-mic average has no phase;
+- *the positions' phase agrees over only …*: the phase belongs to the room, not the speaker;
+- *not needed*: less than a quarter turn of phase to correct;
+- *more than the 20 ms latency limit*: the correction would need a longer filter than Roomtone allows.
+
+The verification sweep (step 7) checks the frequency response only, not the phase. Phase correction is not applied
+when the output runs above 96 kHz. Whether low-frequency phase of this size is audible is debated, and this feature has
+not been checked by listening or with a hardware measurement yet: treat it as an experiment.
+
 **What the room fitter will do and won't do** (the `room` preset):
 
 - **No boosting into the speaker's roll-off.** The low-frequency −3 dB corner is detected from your measurement. At and
@@ -647,6 +664,10 @@ stereo pairs, e.g. a Scarlett with monitors on outputs 1–2 and a headphone amp
 | **CamillaDSP YAML** | yes | yes | Only `filters` + `pipeline` (Biquad peaking/shelves/passes, Gain incl. `inverted`, Delay in ms/samples/mm). `Conv`, mixers and processors are skipped with warnings. No `devices` section is written. |
 | **Roomtone `.rtprofile`** (JSON) | yes (gets a fresh id) | yes | Lossless: includes snapshots, effects chains and attribution. |
 | **FIR WAV** | no | yes | Minimum-phase impulse response, float WAV, 32768 taps by default (stereo if the channels differ). For convolution engines. |
+
+A profile's **phase correction** is kept by `.rtprofile` and by FIR WAV (the impulse then starts its latency late, and
+the file is stereo when left and right differ; above 96 kHz it is left out). Equalizer APO, REW and CamillaDSP exports
+cannot hold it: they warn and write the EQ without it.
 
 Tilt filters (T77) have no equivalent in Equalizer APO, REW or CamillaDSP: those exports write each one as the
 equivalent shelf (a boost of the tilt's full gain) with half the gain taken off the preamp, which sounds identical and

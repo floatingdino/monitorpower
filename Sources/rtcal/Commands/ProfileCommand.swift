@@ -165,6 +165,7 @@ struct ProfileCommand: ParsableCommand {
                         lines.append(ProfileSupport.filterRows(eq.filters))
                     }
                 }
+                if let pc = p.phaseCorrection { lines.append("Phase correction: \(pc.summary)") }
                 if !p.measurements.isEmpty { lines.append("Measurements: \(p.measurements.count)") }
                 let instant = p.instantTargetIDs
                 if !instant.isEmpty { lines.append("Instant targets (`profile retarget`): " + instant.joined(separator: ", ")) }

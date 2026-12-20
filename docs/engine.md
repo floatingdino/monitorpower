@@ -368,11 +368,50 @@ every renderer through `setProfile` (main output, `apply(profile:)`, the profile
   trims; mode switch while bypassed; engine and lanes get the profile's alignment; a lane renders it through the IO
   cycle (main pair untouched); allocation probe.
 
+## Phase correction (T82, opt-in)
+
+Design and limits: [phase-correction.md](phase-correction.md). A profile may carry a `phaseCorrection`
+(`RTProfile.PhaseCorrection`: `latencyMS`, a `left` and optional `right` curve of frequency/phase points, `enabled`).
+Profiles without one — every profile made before T82, and every new one unless the user asks — take the code path and
+arithmetic described above, bit for bit.
+
+* **Only the correction engine has the path.** `EQRenderer.Configuration.maxPhaseTaps` defaults to 0: such a renderer
+  allocates nothing for the feature, ignores a profile's phase correction (`phaseCorrectionSkippedReason` = "this
+  audio path does not run phase correction") and reports no latency for it. `CorrectionEngine.init` raises it to
+  `enginePhaseTaps` (4096) for the main renderer and the pair lanes. Sidetone and passthrough (RTHost) build their own
+  default-configured renderers, so they never run it (`testDefaultRendererNeverRunsPhaseCorrection`).
+* **Program.** `compile` designs the taps on the control side for the running rate (`PhaseFIR.design`: frequency
+  sampling, `2·latency + 1` taps centred on the latency, unity gain) and adds the latency to every channel's dry
+  delay. A linked correction uses one tap set; different left/right curves make the program per-channel. The taps
+  are copied (time-reversed) into the slot's preallocated buffer like the coefficients.
+* **Audio thread.** With a phase program the cascade's input is the input history convolved with the channel's taps:
+  the needed span of the T43 ring is copied to contiguous scratch (the ring wraps) and `vDSP_conv` writes the slice.
+  Nothing is allocated; the ring is `maxDelay + maxPhaseTaps + maxFrames` long (unchanged when `maxPhaseTaps` is 0).
+  Old and new program of a crossfade each convolve with their own taps, so turning the correction on, off or
+  changing it is a normal 20 ms crossfade (click metric 1.00×).
+* **Latency.** `EQRenderer.phaseLatencyFrames` is the correction's latency; `latencyFrames` includes it, and so do
+  `Status.latency.rendererFrames` / `addedFrames`. `Status.latency.phaseFrames` is the phase part on its own.
+* **Bypass.** Level-matched bypass keeps the latency on the dry path (no time jump on A/B; the dry samples are the
+  input delayed, bit-exact). Bit-transparent bypass outputs the raw input.
+* **Not applied** (with `Status.phaseCorrectionSkipped` saying why, and no added latency): above 96 kHz
+  (`PhaseCorrection.maxSampleRate`; the direct convolution would cost too much), or when the filter would be longer
+  than the renderer holds.
+* **Cost** (release, 512-frame stereo callback at 48 kHz, 10 biquads + the longest filter, 20 ms = 1921 taps):
+  **74.4 µs = 0.70 % of the 10.67 ms period** (26.6 µs without the correction); debug build 1.55 ms (14.5 %). No Swift allocation, retain or release in 3000 callbacks while another thread swaps
+  corrections in and out (`testProcessWithPhaseIsRealtimeSafe`).
+* **Tests** (`T82PhaseCorrectionEngineTests`): off path bit-identical between a renderer without the feature, one
+  with capacity and no correction, and one whose profile carries a disabled correction (EQ + alignment, a crossfaded
+  swap, a bypass toggle, odd block sizes); flat stays bit-exact; default renderer ignores a correction; the rendered
+  impulse response equals the designed taps (1e-6) and follows the stored curve; phase precedes the unchanged
+  cascade; both bypass modes; skipped above 96 kHz and when too long; engine and lanes report the latency;
+  click-free toggling; allocation probe; cost.
+* **Not verified with real audio**: nothing has been listened to or measured through hardware with the correction on.
+
 ## Latency budget (48 kHz)
 
 | Stage | Frames | Notes |
 |---|---|---|
-| EQRenderer | 0 (+ largest channel delay, T43) | IIR, no look-ahead limiter; a channel delay of up to 10 ms adds its frames |
+| EQRenderer | 0 (+ largest channel delay, T43; + phase correction latency, T82) | IIR, no look-ahead limiter; a channel delay of up to 10 ms adds its frames; an opt-in phase correction adds its latency (≤ 20 ms) |
 | Inserts | `insertFrames` | e.g. AUPeakLimiter 96 frames (2 ms); a bypassed latent plug-in drops its latency |
 | Tap → our IOProc → output presentation | `ioDeltaFrames` = output − input sample time of the cycle (measured live, in `status.latency`) | ≈ one IO buffer + both safety offsets |
 | Tap capture internal buffering | unknown (≤ 1 cycle expected) | unverified |

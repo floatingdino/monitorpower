@@ -227,6 +227,19 @@ the primary renderer; the crossover and sub trims survive bypass. T25 pairs stay
 | SB8 | todo | SB2 | `Sources/RTProfile` codecs | (S) Exports with subs: EqualizerAPO `Copy:` + per-channel sections, CamillaDSP mixer; until then the warning. Not started. |
 | SB9 | todo | — | — | Decision needed: surround layouts (5.1/7.1, LFE input, stereo upmix) and multi-sub optimisation, see the design doc's "Not built". |
 
+### Wave 9 — phase correction (2026-12-19; design in docs/phase-correction.md)
+
+Opt-in only, per profile; the default path stays bit-identical. Competitors: autoREQ (optional phase), Flatroom
+(linear-phase FIR), SoundID Reference and Dirac (paid).
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| T81 | done | T30 | `docs/phase-correction.md` | Design note: weigh L/R sub-sample alignment, low-frequency excess-phase correction and linear-/mixed-phase FIR (latency, pre-ringing, what the sweeps support); pick the smallest defensible set. Picked: excess-phase only. |
+| T82 | review (offline + simulator tests pass; not verified with real audio: never listened to or measured through hardware; exercised on one simulated room only; CPU cost measured in tests only) | T81,T43 | new `Sources/RTCore/PhaseFIR.swift`, `Sources/RTFit`, `Sources/RTProfile`, `Sources/RTEngine`, their tests, `Tests/ConformanceTests`, `docs/engine.md` | Low-frequency excess-phase correction, core: fitter from multi-position sweep phase that refuses with a reason (no phase, < 3 positions, failed measurement, positions disagree, < 90° to correct, latency cap, one side of a pair unsupported); backward-compatible profile field (`phaseCorrection`, absent = off); all-pass FIR in the engine (Accelerate, no allocation, crossfaded swaps, reported latency, never in sidetone/passthrough renderers, skipped above 96 kHz with a reason); export warnings for formats that cannot carry it, FIR WAV carries it; test that the off path is bit-identical. As built vs the note: agreement is judged on phase change, not absolute phase (docs/phase-correction.md "As built"). |
+| T83 | review (model and CLI tests pass; the wizard switch has not been clicked in the running app or rendered offscreen; a fitted correction saved through the wizard is covered only at the fit function, the test audio fake has no all-pass) | T82 | `Sources/rtcal`, fit step in `Sources/RTAppKit`, `docs/user-guide.md`, `docs/cli.md`, `CHANGELOG.md` | Surfaces for T82: `rtcal fit --phase` (positions from an `average`'s inputs; `phase` object in JSON; `profile show` line) and one switch in the wizard's fit step, each showing the added latency or the refusal reason; Options → Audio shows the running phase latency or why it is off; auditioning a profile edit keeps its phase correction. Not built: a switch to turn an existing profile's correction off without refitting (one control was asked for). |
+| T84 | rejected (docs/phase-correction.md) | T43 | — | Sub-sample L/R delay. The whole-sample delay is within 10.4 µs at 48 kHz; mic placement is ≈ 3× worse, so it cannot be verified and would cost the bit-exact delay path. |
+| T85 | rejected (docs/phase-correction.md; docs/discovery.md §b) | — | — | Linear-/mixed-phase FIR correction in the engine. Latency (40 ms and up), pre-ringing on room modes, position-specific phase above the transition. FIR WAV export stays. |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

@@ -21,6 +21,13 @@ All notable changes to Roomtone are listed here. The format follows
   headphones need "ear gain" (with a chart of how the head, outer ear and ear canal shape sound at the eardrum).
 - Tone: a Tilt slider next to Bass and Treble. It leans the whole range around 1 kHz, up to ±6 dB from the lowest to
   the highest frequencies (left is warmer, right is brighter).
+- Phase correction (off by default): a switch in the wizard's fit step and `rtcal fit --phase` add a low-frequency
+  phase correction (20–500 Hz) to a profile, fitted from at least three sweep positions per speaker. It leaves the
+  frequency response alone and adds up to 20 ms of latency, shown in the wizard, in Options → Audio and by `rtcal`. When
+  the measurement can't support it, Roomtone says why and saves the profile without it. Hear yourself (sidetone) never
+  goes through it, it is not applied above 96 kHz or to a profile with subwoofers, and exports to Equalizer APO, REW and CamillaDSP warn that they
+  cannot hold it (`.rtprofile` and FIR WAV keep it). Checked on the simulator only; not yet verified by listening or
+  with a hardware measurement.
 
 - VST3 effects. **Scan VST3** in the Effects tab finds installed VST3 effects; they go in the same chains as Audio
   Units (before or after the EQ, and on input strips), with on/off, mix, their own editor window, and settings saved

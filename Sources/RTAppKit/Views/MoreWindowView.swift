@@ -330,6 +330,11 @@ private struct SettingsTab: View {
                 InfoRow(label: "Buffer", value: s.bufferFrames.map { "\($0) frames" } ?? "—")
                 InfoRow(label: "Added latency", value: s.addedLatencyMilliseconds.map { String(format: "%.1f ms", $0) } ?? "—")
                 InfoRow(label: "Effects", value: s.effectsActive ? "\(s.effectsLatencyFrames) frames latency" : "none")
+                if s.phaseLatencyFrames > 0, s.sampleRate > 0 {
+                    InfoRow(label: "Phase correction", value: String(format: "%.1f ms latency", Double(s.phaseLatencyFrames) / s.sampleRate * 1000))
+                } else if let note = s.phaseCorrectionNote {
+                    InfoRow(label: "Phase correction", value: "off: \(note)")
+                }
                 InfoRow(label: "DSP load", value: s.isRunning ? String(format: "%.1f %%", s.callbackLoad * 100) : "—")
                 InfoRow(label: "Restarts", value: "\(s.restarts)")
                 Text("Roomtone follows your output's sample rate; it never changes device rates or volumes.")

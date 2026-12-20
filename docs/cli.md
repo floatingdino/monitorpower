@@ -290,6 +290,7 @@ rtcal fit [<options>] --measurement-left <file> --measurement-right <file> [--li
 | `--export <format>:<path>` | — | Write the result directly. Formats: `eqapo`, `rew`, `camilladsp`, `rtprofile`, `fir-wav`. Repeatable. |
 | `--fir-length <taps>` | 32768 | FIR length for `fir-wav` exports. |
 | `--ignore-usable-range` | off | Fit the full band even where the quality report says the SNR is too low. |
+| `--phase` | off | Also fit the opt-in phase correction (see below). |
 
 Presets:
 
@@ -319,6 +320,27 @@ regions with a reason a version does not know are skipped. JSON adds `regions` (
 `highHz`, `frequencyHz`, `depthDB`, `explanation`; boost-limited regions add `boostLimit` (`max-boost`, `total-boost`,
 `rolloff-ramp`, `null`), `boostLimitDB`, `shortfallDB`, `appliedBoostDB`), `correctableBefore`/`correctableAfter` (same shape as `before`/`after`) and
 `summary` (`text`, `items`); left/right channels in `stereo` carry the same fields. Existing fields are unchanged.
+
+**Phase correction (`--phase`, off by default).** Fits the low-frequency excess phase (20–500 Hz) that at least three
+sweep positions of a speaker agree on, as an all-pass FIR, and stores it in the profile
+([phase-correction.md](phase-correction.md)). The frequency response is not changed. It adds latency (up to 20 ms, printed)
+to everything played through the profile. Pass the output of `average`: the positions are read from the files it was
+made from (as written in the averaged file, else next to it), using each one's response before mic calibration. A
+single measurement file is one position. With `--measurement-left/-right` each side is fitted on its own positions and
+both must be supported (also with `--link`, which only links the EQ). When the measurements cannot support a
+correction the fit still succeeds (exit 0), the line reads `Phase correction: not applied. <reason>` and the profile
+has none. Reasons: fewer than 3 positions with phase; magnitude-only data (moving-mic, imported tables); a position
+file that cannot be read; a failed measurement; positions whose phase does not agree over at least an octave; less
+than 90° to correct; more than the 20 ms latency limit. JSON adds `phase` only with the flag: `applied`, `reason`
+(when not applied), `latencyMS`, `bandMinHz`, `bandMaxHz`, `positions`, `agreement` (0…1), `maxCorrectionDeg`,
+`maxGroupDelayMS`, `rippleDB`, `perChannel`. Exports: `rtprofile` and `fir-wav` carry the correction (`fir-wav` prints
+that the impulse starts its latency late; left out above 96 kHz with a warning); `eqapo`, `rew` and `camilladsp` warn
+that it is not exported. `profile show` prints a `Phase correction:` line. Not verified with real audio.
+
+```
+rtcal average p1.json p2.json p3.json --save avg.json
+rtcal fit --measurement avg.json --target room.harman-style --phase --save-profile
+```
 
 **Left/right.** The band is clamped to the intersection of both usable ranges. Each channel is fitted on its own
 (or, with `--link`, one fit of the average). The output reports the mean left − right level over the level-match band

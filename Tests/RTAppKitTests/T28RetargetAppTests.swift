@@ -170,7 +170,7 @@ final class T28RetargetAppTests: XCTestCase {
         let imported = try app.save(Profile(name: "EQ file", kind: .headphones,
                                             filters: [PEQFilter(kind: .peaking, frequency: 1000, gainDB: -3, q: 1)], source: .importedFile))
         do {
-            try await app.retargetProfile(id: imported.id, to: "headphone.harman-oe-2018")
+            try await app.retargetProfile(id: imported.id, to: "headphone.mp-over-ear")
             XCTFail("should refuse")
         } catch {
             XCTAssertTrue("\(error)".contains("can't be refitted"), "\(error)")
@@ -179,7 +179,7 @@ final class T28RetargetAppTests: XCTestCase {
         m.selectedProfileID = imported.id
         XCTAssertTrue(m.targetChoices.allSatisfy { !$0.isAvailable || $0.isInstant })
         XCTAssertTrue(m.retargetNote?.contains("can't be refitted") == true)
-        await m.retargetSelected(to: "headphone.harman-oe-2018")
+        await m.retargetSelected(to: "headphone.mp-over-ear")
         XCTAssertEqual(m.error?.title, "Couldn't switch the target")
 
         // AutoEq import with a raw curve: same as the headphone library's "Refit to my target".
@@ -187,7 +187,7 @@ final class T28RetargetAppTests: XCTestCase {
         var ae = Profile(name: "AE", kind: .headphones, filters: [PEQFilter(kind: .peaking, frequency: 3000, gainDB: -5, q: 2)],
                          measurements: [MeasurementSnapshot(raw: raw)], source: .importedAutoEq)
         ae = try app.save(ae)
-        let target = try XCTUnwrap(app.targets.curve(id: "headphone.harman-oe-2018"))
+        let target = try XCTUnwrap(app.targets.curve(id: "headphone.mp-over-ear"))
         let expected = PEQFitter.fit(measurement: raw, target: target.response(on: raw.frequencies), config: .headphone) // = HeadphoneRefit.fit
         try await app.retargetProfile(id: ae.id, to: target.id)
         let p = try XCTUnwrap(app.profile(id: ae.id))

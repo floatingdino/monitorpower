@@ -39,7 +39,8 @@ final class LargePreviewDevices: AudioDeviceProviding, @unchecked Sendable {
 @MainActor
 enum DevicesTargetsPreviews {
     static let names = ["T57-devices-min", "T57-devices-min-dark", "T57-devices-expanded", "T58-targets", "T58-targets-dark",
-                        "T58-targets-headphones"]
+                        "T58-targets-headphones",
+                        "T80-target-primer-headphones", "T80-target-primer-speakers-dark"]
 
     static func render(root: URL, save: (String, AnyView, CGSize, Bool) -> Void) async -> [String] {
         var problems: [String] = []
@@ -93,6 +94,10 @@ enum DevicesTargetsPreviews {
         save(names[4], AnyView(TargetsTabView(manager: m, selection: "room.harman-style")), targetsSize, true)
         save(names[5], AnyView(TargetsTabView(manager: m, selection: app.targets.all.first { $0.category == .headphoneOverEar }?.id)),
              targetsSize, false)
+        // T80: the explainer behind the ⓘ button (popovers don't render offscreen, so its content is rendered directly).
+        let primerSize = CGSize(width: 440, height: 1_300)
+        save(names[6], AnyView(TargetPrimerView(topic: .headphones).padding(16)), primerSize, false)
+        save(names[7], AnyView(TargetPrimerView(topic: .speakers).padding(16)), primerSize, true)
         if app.targets.all.count < 6 { problems.append("targets preview: only \(app.targets.all.count) targets") }
         return problems
     }

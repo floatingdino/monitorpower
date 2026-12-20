@@ -52,6 +52,7 @@ struct TargetsTabView: View {
                     .help("CSV, REW text export or AutoEq CSV (frequency, dB)")
                 TargetEditorButton(app: app, title: "New Custom Target…", targetID: nil)   // T48
                 Spacer()
+                TargetPrimerButton(topic: .init(category: selected?.category))   // T80
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
         }

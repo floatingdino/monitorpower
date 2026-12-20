@@ -62,19 +62,18 @@ If `rtcal` binaries are ever distributed, include the Apache-2.0 licence text. T
 |---|---|
 | Used by | `RTProfile` AutoEq catalogue: the app's Headphones window and `rtcal profile autoeq …` |
 | Upstream | https://github.com/jaakkopasanen/AutoEq, pinned commit `7ae0f56d53074872b028649617a22bbb4232feb7` (`Sources/RTProfile/AutoEq/AutoEqCatalog.swift`) |
-| Code licence | **MIT**, © 2018–2022 Jaakko Pasanen (notice quoted in `Sources/RTCurves/Resources/ATTRIBUTION.md`). Roomtone doesn't include AutoEq code. It reads AutoEq's published files. |
+| Code licence | **MIT**, © 2018–2022 Jaakko Pasanen. Roomtone doesn't include AutoEq code. It reads AutoEq's published files. |
 | Data licence | **None stated.** The measurements and results are third-party work (oratory1990, crinacle, Rtings, and others). docs/research.md: treat them as not licensed for redistribution; at least one measurer has objected to commercial use. |
 | How it's handled | Index and result files are downloaded only on user action, cached under `~/Library/Caches/Roomtone/AutoEq` (or `$RTCAL_AUTOEQ_CACHE`), and never committed or bundled. Imported profiles carry an attribution field naming the measurer. |
 
-### Harman headphone target CSVs (bundled, with caveat)
+### Roomtone targets (own work, no third-party data)
 
-| | |
-|---|---|
-| Files | `Sources/RTCurves/Resources/harman-over-ear-2018.csv`, `harman-in-ear-2019.csv` (copied into the app at `Contents/Resources/Roomtone_RTCurves.bundle`) |
-| Origin | Byte-for-byte copies of AutoEq's `targets/Harman over-ear 2018.csv` and `targets/Harman in-ear 2019.csv`, fetched at commit `7ae0f56…` on 2026-11-29 (last upstream change: commit `8616bed4…`, 2023-10-29). SHA-256 values are in `ATTRIBUTION.md`. |
-| Licence | The AutoEq repository is MIT. The curves themselves come from Harman International research (Olive, Welti et al., AES papers 2013–2019), and **Harman has not separately licensed them**. AutoEq's CSVs are its digitisation. |
-| Caveat | Per `ATTRIBUTION.md` and BACKLOG (T06/T15 follow-ups): fine for personal use. They are a **redistribution risk**. Before any distribution, and especially a commercial one, replace them with fetch-on-demand through the AutoEq catalogue (a planned follow-up, not done) or with curves digitised from the published papers. |
-| Attribution shipped | `ATTRIBUTION.md` is bundled next to the CSVs. The app's Info.plist copyright string also says AutoEq data belongs to its measurers. |
+The `room.mp-*` and `headphone.mp-*` targets are computed in code from physical models
+(`Sources/RTCurves/AcousticModels.swift`, `ModelledTargets.swift`; derivation and sources in `docs/targets.md` and
+`docs/target-research.md`). Published measurements supply model parameters only; no curve is digitised or copied.
+
+Earlier builds bundled AutoEq's copies of the Harman over-ear 2018 and in-ear 2019 CSVs. Harman has not licensed
+those curves, so they were removed (T79). Users who want them can import the CSV themselves.
 
 ### Built-in parametric targets (no third-party data)
 

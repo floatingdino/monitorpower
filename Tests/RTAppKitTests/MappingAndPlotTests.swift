@@ -1,5 +1,6 @@
 import Foundation
 import RTAudio
+import RTCurves
 import RTCore
 import RTEngine
 import RTMeasure
@@ -107,7 +108,6 @@ final class PlotModelTests: XCTestCase {
     func testBuiltInTargetsOutsideAppBundle() {
         let (targets, problem) = BuiltInTargets.load()
         XCTAssertNil(problem)
-        XCTAssertEqual(targets.map(\.id), ["flat", "room.harman-style", "room.bk-1974", "cinema.x-curve",
-                                           "headphone.harman-oe-2018", "headphone.harman-ie-2019"])
+        XCTAssertEqual(targets.map(\.id), TargetCurve.builtIns.map(\.id))
     }
 }

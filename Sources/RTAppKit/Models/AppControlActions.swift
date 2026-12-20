@@ -113,6 +113,7 @@ extension AppModel {
                 try await toggleCorrection()
             case .toggleBypass: try toggleBypassFromControl()
             case .nextProfile: try selectNextProfile()
+            case .toggleHearing: _ = toggleHearingAdjustment()
             }
         } catch {
             if case .couldNotStart = error { return } // the engine start already set `self.error`

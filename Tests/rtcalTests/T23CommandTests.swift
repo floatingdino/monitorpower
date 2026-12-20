@@ -248,7 +248,7 @@ final class T23CommandTests: RTCalTestCase {
 
     func testAutoEqRefitNeedsTheRawCurve() throws {
         let t = installTransport(csv: nil)
-        let r = rtcal(["profile", "autoeq", "import", "Acme Studio 100", "--cache", path("c"), "--refit-target", "headphone.harman-oe-2018"])
+        let r = rtcal(["profile", "autoeq", "import", "Acme Studio 100", "--cache", path("c"), "--refit-target", "headphone.mp-over-ear"])
         XCTAssertEqual(r.code, RTCalExit.failure)
         XCTAssertTrue(r.err.contains("raw measurement"), r.err)
         XCTAssertTrue(ProfileStore(directory: store, trash: RTCalEnvironment.trash).loadAll().profiles.isEmpty)

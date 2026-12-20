@@ -208,6 +208,7 @@ private struct SetupStep: View {
                     Picker("Target curve", selection: $wizard.targetID) {
                         ForEach(wizard.app.targets.all) { t in Text(t.displayName).tag(t.id) }
                     }
+                    TargetPrimerButton(topic: .init(category: wizard.app.targets.curve(id: wizard.targetID)?.category))   // T80
                     Button("Import…") {
                         if let u = FilePanels.open(types: [.plainText, .commaSeparatedText, .data]) { wizard.importTarget(from: u) }
                     }

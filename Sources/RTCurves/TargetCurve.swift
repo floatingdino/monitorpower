@@ -100,7 +100,7 @@ public struct TargetCurve: Identifiable, Codable, Equatable, Sendable {
         case tabulated(FrequencyResponse)
     }
 
-    /// Stable identifier, e.g. `"headphone.harman-oe-2018"`.
+    /// Stable identifier, e.g. `"headphone.mp-over-ear"`.
     public var id: String
     /// Human-readable name for pickers.
     public var displayName: String

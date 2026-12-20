@@ -30,10 +30,10 @@ final class ChainProgram {
         self.slots = slots
         let recs = UnsafeMutablePointer<SlotRecord>.allocate(capacity: max(1, slots.count))
         for (i, s) in slots.enumerated() {
-            let block = s.renderBlock.map { UnsafeRawPointer($0.toOpaque()) }
-            (recs + i).initialize(to: SlotRecord(invoke: block.map(BlockABI.renderInvoke(of:)), block: block,
+            let target = s.renderTarget
+            (recs + i).initialize(to: SlotRecord(invoke: target?.invoke, block: target?.block,
                                                  controls: s.controls, rt: s.rt, ring: s.ring,
-                                                 active: block != nil && s.preparedFormat != nil))
+                                                 active: target != nil && s.preparedFormat != nil))
         }
         data = .allocate(capacity: 1)
         data.initialize(to: ProgramData(records: recs, count: slots.count))

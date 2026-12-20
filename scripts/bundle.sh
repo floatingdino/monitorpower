@@ -6,7 +6,10 @@
 # - --output <dir> writes <dir>/Roomtone.app (and its entitlements file) instead of dist/.
 # - Default signing is ad-hoc (`codesign -s -`). Pass --sign "<identity>" to use a real identity
 #   (e.g. a Developer ID); nothing else ever picks one from the keychain.
-# - Hardened runtime is on, with only the audio-input entitlement (the app needs no others).
+# - Hardened runtime is on, with two entitlements: audio input, and (S04) disable-library-validation, which a
+#   VST3 host needs because plug-ins are third-party code signed by other teams and loaded into the process.
+# - The VST3 scan/probe helper `rtvst3scan` (S04) is built too and copied to Contents/MacOS next to the app
+#   executable (where RTHost looks for it), signed with the same options.
 # - RTCurves' SwiftPM resource bundle is copied to Contents/Resources (code signing forbids it at the
 #   .app root, where the generated accessor looks; RTCurvesResources finds it in Contents/Resources).
 # - App Intents (T36): SwiftPM has no App Intents metadata step, so the build asks the compiler for
@@ -58,6 +61,7 @@ if [[ -n "$INTENTS_TOOL" ]]; then
 fi
 if [[ $BUILD == 1 ]]; then
     swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product RoomtoneApp ${INTENTS_FLAGS[@]+"${INTENTS_FLAGS[@]}"}
+    swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product rtvst3scan
 fi
 BIN_DIR="$(swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --show-bin-path)"
 EXE="$BIN_DIR/RoomtoneApp"
@@ -73,6 +77,16 @@ if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then COMMIT="$COMMIT-dirty"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$EXE" "$APP/Contents/MacOS/$APP_NAME"
+# VST3 scan/probe helper (S04). Without it the app still runs; VST3 effects are then refused with a reason.
+VST3_HELPER="$BIN_DIR/rtvst3scan"
+if [[ -x "$VST3_HELPER" ]]; then
+    cp "$VST3_HELPER" "$APP/Contents/MacOS/rtvst3scan"
+    # The vendored Steinberg VST 3 SDK is MIT: its notice ships with the binaries that contain it (LICENSES.md).
+    mkdir -p "$APP/Contents/Resources/Licenses/VST3SDK"
+    cp "$ROOT/Sources/RTVST3Shim/vst3sdk/LICENSE.txt" "$APP/Contents/Resources/Licenses/VST3SDK/LICENSE.txt"
+else
+    echo "warning: $VST3_HELPER missing (built with --no-build before S04?); VST3 hosting will be unavailable in this bundle" >&2
+fi
 
 # SwiftPM resource bundles (RTCurves' target CSVs + attribution).
 shopt -s nullglob
@@ -170,6 +184,7 @@ cat > "$ENTITLEMENTS" <<ENT
 <plist version="1.0">
 <dict>
     <key>com.apple.security.device.audio-input</key><true/>
+    <key>com.apple.security.cs.disable-library-validation</key><true/>
 </dict>
 </plist>
 ENT
@@ -178,7 +193,10 @@ plutil -lint "$APP/Contents/Info.plist" "$ENTITLEMENTS" >/dev/null
 
 SIGN_ARGS=(--force --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY")
 if [[ "$IDENTITY" != "-" ]]; then SIGN_ARGS+=(--timestamp); fi
-# The resource bundle holds no code; it is sealed as part of the app's resources.
+# The resource bundle holds no code; it is sealed as part of the app's resources. Nested code first.
+if [[ -f "$APP/Contents/MacOS/rtvst3scan" ]]; then
+    codesign "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID.rtvst3scan" "$APP/Contents/MacOS/rtvst3scan"
+fi
 codesign "${SIGN_ARGS[@]}" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"
 

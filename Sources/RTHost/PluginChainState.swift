@@ -13,10 +13,13 @@ import RTProfile
 ///                "stateEncoding": "plist-binary-base64", "state": "YnBsaXN0MDDU…" } ] }
 /// ```
 ///
-/// * `plugin` is ``PluginIdentifier/stringValue`` (type.subtype.manufacturer four-char codes; `0x…` hex when a
-///   code is not printable).
-/// * `state` is the unit's `fullState` dictionary serialised as a binary property list, base64-encoded. It is
-///   optional (a unit without state, or a slot saved before the unit loaded).
+/// * `plugin` is ``PluginIdentifier/stringValue``: for Audio Units type.subtype.manufacturer four-char codes (`0x…`
+///   hex when a code is not printable); for VST3 (S04) `"vst3."` + the 32-hex-digit class ID. A build without VST3
+///   hosting cannot parse the latter and keeps such a slot as an unavailable placeholder with its state.
+/// * `state` is base64. `stateEncoding` says what is inside: `"plist-binary-base64"` (Audio Units: the unit's
+///   `fullState` dictionary as a binary property list) or `"vst3-base64"` (VST3: `"RTV3"`, version, then the
+///   length-prefixed IComponent and IEditController states; see docs/host.md). It is optional (a unit without
+///   state, or a slot saved before the unit loaded).
 /// * Unknown keys are ignored on read; a newer `schemaVersion` is read best-effort.
 /// * Missing plugin on restore: the slot is kept as unavailable with its `state` blob intact, so saving the profile
 ///   again does not lose the user's settings; it is skipped in the audio path.
@@ -45,10 +48,15 @@ public struct PluginChainState: Codable, Equatable, Sendable {
         public var version: UInt32?
         public var bypassed: Bool
         public var mix: Float
-        /// Always `"plist-binary-base64"` in schema 1.
+        /// `"plist-binary-base64"` (Audio Units) or `"vst3-base64"` (VST3); see ``stateEncoding(forPlugin:)``.
         public var stateEncoding: String?
-        /// Base64 binary plist of `fullState`.
+        /// Base64 of the state blob (binary plist of `fullState`, or the VST3 state container).
         public var state: String?
+
+        /// The `stateEncoding` value for a plug-in identifier string.
+        public static func stateEncoding(forPlugin plugin: String) -> String {
+            plugin.hasPrefix(PluginIdentifier.vst3Prefix) ? "vst3-base64" : "plist-binary-base64"
+        }
 
         public init(id: UUID, plugin: String, name: String, manufacturer: String, version: UInt32?, bypassed: Bool,
                     mix: Float, stateEncoding: String?, state: String?) {
@@ -119,9 +127,10 @@ extension PluginChain {
             let data = try s.stateData()
             return PluginChainState.Slot(
                 id: s.id, plugin: s.identifier.stringValue, name: s.name, manufacturer: s.manufacturerName,
-                version: s.isAvailable ? catalogue.descriptor(for: s.identifier)?.version : nil,
+                version: !s.isAvailable ? nil : (s.vst3?.descriptor.version ?? catalogue.descriptor(for: s.identifier)?.version),
                 bypassed: s.isBypassed, mix: s.mix,
-                stateEncoding: data == nil ? nil : "plist-binary-base64", state: data?.base64EncodedString())
+                stateEncoding: data == nil ? nil : PluginChainState.Slot.stateEncoding(forPlugin: s.identifier.stringValue),
+                state: data?.base64EncodedString())
         }
         return PluginChainState(role: role, channelCount: format.channelCount, slots: slotStates)
     }

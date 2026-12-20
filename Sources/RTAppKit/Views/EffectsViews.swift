@@ -24,7 +24,7 @@ struct EffectsTab: View {
                 }
                 Spacer()
             }
-            Text("Audio Unit effects run on everything your Mac plays, together with this profile's correction. "
+            Text("Audio Unit and VST3 effects run on everything your Mac plays, together with this profile's correction. "
                  + "Effects before the EQ are corrected too (e.g. a creative EQ or compressor); effects after it see the corrected sound (e.g. a limiter).")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if effects.profile == nil {
@@ -35,13 +35,21 @@ struct EffectsTab: View {
                         chainSection("Before the correction EQ", .preEQ)
                         chainSection("After the correction EQ", .postEQ)
                         ForEach(effects.problems, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.triangle") }
+                        ForEach(effects.vst3Quarantined) { q in
+                            HStack(alignment: .firstTextBaseline) {
+                                NoticeText(text: "VST3 switched off: \(q.reason).", systemImage: "exclamationmark.octagon")
+                                Button("Allow again") { effects.allowVST3Again(q) }.controlSize(.small)
+                                    .help("Roomtone checks \(q.name) in a separate process again the next time it is loaded")
+                            }
+                        }
+                        ForEach(effects.vst3Skipped, id: \.self) { NoticeText(text: "VST3 skipped: \($0)", systemImage: "info.circle") }
                     }
                 }
                 HStack {
                     Menu("Add effect") {
                         if effects.catalogue.isEmpty { Text("No effect plug-ins found") }
                         ForEach(effects.catalogueGroups, id: \.manufacturer) { g in
-                            Section(g.manufacturer + (g.plugins.first?.identifier.isApple == true ? "" : " — runs isolated")) {
+                            Section(g.manufacturer + ChainStateEditing.sectionNote(g.plugins.first)) {
                                 ForEach(g.plugins) { d in Button(d.name) { effects.add(d, position: addPosition) } }
                             }
                         }
@@ -52,6 +60,9 @@ struct EffectsTab: View {
                         Text("after EQ").tag(InsertPosition.postEQ)
                     }
                     .labelsHidden().frame(width: 120).accessibilityLabel("Insert position")
+                    Button(effects.isScanningVST3 ? "Scanning…" : "Scan VST3") { effects.scanVST3() }
+                        .disabled(effects.isScanningVST3)
+                        .help("Look for VST3 effects in the Library/Audio/Plug-Ins/VST3 folders. Each plug-in is opened in a separate process, so one that crashes is skipped instead of taking Roomtone down.")
                     Spacer()
                     if let n = effects.notice { Text(n).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -123,7 +134,7 @@ struct EffectRowView: View {
                     if !row.isInstalled {
                         Label("Missing plug-in — settings kept", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     } else {
-                        Text(row.manufacturer + (row.runsIsolated ? " · runs isolated" : ""))
+                        Text(row.manufacturer + row.hostingNote)
                     }
                 }
                 .font(.caption2).foregroundStyle(.secondary)

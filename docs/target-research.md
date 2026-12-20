@@ -1,6 +1,6 @@
 # Own target curves from first principles — research (2026-12-19)
 
-Background for building MonitorPower's own loudspeaker (near-field, far-field) and headphone (over-ear, in-ear,
+Background for building Roomtone's own loudspeaker (near-field, far-field) and headphone (over-ear, in-ear,
 "perceptually flat") targets from physical models, so that we can own and redistribute them. Research only; nothing here
 is built. Rule for the models: **no digitised third-party curve data and no copied ISO tables.** Published numbers are
 used only as *checks* on our own physics (peak frequency, rough level), never as a data source.

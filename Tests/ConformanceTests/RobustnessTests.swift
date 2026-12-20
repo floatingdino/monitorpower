@@ -1,10 +1,10 @@
 import Foundation
-import MPCore
-import MPCurves
-import MPFit
-import MPMeasure
-import MPProfile
-import MPSim
+import RTCore
+import RTCurves
+import RTFit
+import RTMeasure
+import RTProfile
+import RTSim
 import XCTest
 
 /// Spatial averaging, small-speaker, mic-calibration, latency/drift, clipping and headroom cases.

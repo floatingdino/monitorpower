@@ -1,7 +1,7 @@
 import Foundation
-import MPCore
-import MPCurves
-import MPSim
+import RTCore
+import RTCurves
+import RTSim
 
 /// Extra scenarios used only by the conformance suite.
 enum ConformanceScenarios {
@@ -35,5 +35,5 @@ enum ConformanceScenarios {
     }
 
     static let roomTargets: [TargetCurve] = [.flat, .harmanInRoom, .bk1974]
-    static let headphoneTargets: [TargetCurve] = [.monitorPowerOverEar, .flat]
+    static let headphoneTargets: [TargetCurve] = [.roomtoneOverEar, .flat]
 }

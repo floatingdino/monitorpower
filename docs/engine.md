@@ -1,7 +1,7 @@
-# MPEngine — live slot-in correction (T12)
+# RTEngine — live slot-in correction (T12)
 
-Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `RenderInsert.swift`, `TapBackend.swift`,
-`ProfileResolver.swift`, `SleepWake.swift`). Tests: `Tests/MPEngineTests/`. Background: `docs/process-tap.md`, `docs/research.md` §4.
+Code: `Sources/RTEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `RenderInsert.swift`, `TapBackend.swift`,
+`ProfileResolver.swift`, `SleepWake.swift`). Tests: `Tests/RTEngineTests/`. Background: `docs/process-tap.md`, `docs/research.md` §4.
 
 ## Architecture
 
@@ -17,8 +17,8 @@ Code: `Sources/MPEngine/` (`EQRenderer.swift`, `CorrectionEngine.swift`, `Render
 |---|---|
 | `EQRenderer` | Core Audio–independent DSP: per-channel biquad cascades (stereo-linked or per channel), preamp, crossfaded program swaps, ramped bypass (level-matched by default, bit-transparent on request — T31), linked safety limiter + NaN/Inf guard. Zero added latency. |
 | `CorrectionEngine` | Owns the tap backend + aggregate + IOProc; output selection (`.followDefault` / `.device(uid:)`); rebuilds on device events; status/observability; permission watchdog; safety guards. |
-| `RenderInsert` | Dependency-free C-callback hook for a pre-EQ and a post-EQ insert (MPHost's plug-in chains). See "Inserts" below. |
-| `TapBackend` (internal) | `SystemTapBackend` wraps MPAudio's `SystemAudioTap` for every source: `SystemAudioTap.Options` with `includedPIDs` / `deviceUID` / `stream` (T20) describes global, device-scoped and include-list taps, and `start(bufferFrameSize:)` sets the IO buffer before `AudioDeviceStart`. (`DescribedTapBackend` and the duplicated HAL helpers were deleted in T22; preferred stereo channels and the hog-mode owner come from `AudioDevice.preferredStereoChannels` / `hogModeOwnerPID`.) |
+| `RenderInsert` | Dependency-free C-callback hook for a pre-EQ and a post-EQ insert (RTHost's plug-in chains). See "Inserts" below. |
+| `TapBackend` (internal) | `SystemTapBackend` wraps RTAudio's `SystemAudioTap` for every source: `SystemAudioTap.Options` with `includedPIDs` / `deviceUID` / `stream` (T20) describes global, device-scoped and include-list taps, and `start(bufferFrameSize:)` sets the IO buffer before `AudioDeviceStart`. (`DescribedTapBackend` and the duplicated HAL helpers were deleted in T22; preferred stereo channels and the hog-mode owner come from `AudioDevice.preferredStereoChannels` / `hogModeOwnerPID`.) |
 | `ProfileResolver` | `ProfileStore` + `AssignmentTable` → profile + bypass for an output (uid / name / data source) and, per additional stereo pair, `PairDecision`s (T25); installs itself as the engine's profile and pair provider and re-resolves on store changes. |
 
 Tap sources (`CorrectionEngine.TapSource`):
@@ -108,7 +108,7 @@ the EQ runs at the aggregate's nominal rate. Output channels default to the devi
 
 Permission: the first-cycle watchdog (`firstCycleTimeout`, 2 s) is the only permission signal — `AudioDeviceStart`
 succeeds but the IOProc never runs when System Audio Recording is not granted → `.systemAudioPermissionMissing(status:)`,
-and the engine disarms. `status` is diagnostic only: MPAudio's private TCC preflight is enabled in debug builds and
+and the engine disarms. `status` is diagnostic only: RTAudio's private TCC preflight is enabled in debug builds and
 returns `unknown` in release builds (`AudioPermissions.PrivateTCCDiagnostics.isEnabled`); `.noAudioCycles` is reported
 only when that diagnostic positively reads "authorized". A *revoked* permission is reported by others as silent buffers instead — not detected
 (we can't tell silence from "nothing playing").
@@ -116,7 +116,7 @@ only when that diagnostic positively reads "authorized". A *revoked* permission 
 ## Inserts (pre/post EQ) and the output meter (T22)
 
 ```swift
-public struct RenderInsert {            // MPEngine/RenderInsert.swift — MPHost's InsertRenderCallback maps 1:1
+public struct RenderInsert {            // RTEngine/RenderInsert.swift — RTHost's InsertRenderCallback maps 1:1
     var context: UnsafeMutableRawPointer; var function: @convention(c) (ctx, channels, nChannels, nFrames) -> Void
     var latencyFrames: Int; var owner: AnyObject
     var prepare: (sampleRate, channels, maxFrames) throws -> Void; var latencyProvider: (() -> Int)?
@@ -174,7 +174,7 @@ Verified (`InsertHookTests`): ordering pre → EQ → post on strided device cha
 256-frame slices), tap untouched, no-insert path bit-equal to the plain renderer, meter (0.5 sine: peak −6.02 dB, RMS
 −9.03 dB), mailbox adoption on the next cycle, and the full IOProc body with pre + post inserts + meter ×3000 while
 another thread posts new insert pairs every 0.2 ms: **0 allocations, 0 retains, 0 releases (release build)**;
-debug: 0 allocations, 2 balanced retain/release pairs per cycle on closure contexts, as before. MPHost's
+debug: 0 allocations, 2 balanced retain/release pairs per cycle on closure contexts, as before. RTHost's
 `EngineInsertTests` run real Apple AUs (AUPeakLimiter pre, AUNBandEQ post) through this IOProc body: −3.00 dB at
 1 kHz as composed, insert latency 96 frames.
 
@@ -212,7 +212,7 @@ stereo pairs at once, each pair with its own profile.
   (`AssignmentTable.additionalPairs`), enabled only for an enabled rule on a pair the device has (`isInvalidPair`
   + `problem` otherwise; a missing profile plays flat with a problem). `ProfileResolver.Output` carries
   `defaultPair` and `outputChannels` (from `OutputInfo` / `AudioDevice`). Rules: `docs/user-guide.md` and
-  `MPProfile/DeviceAssignment.swift` (schema 2; schema-1 rules mean "the default pair").
+  `RTProfile/DeviceAssignment.swift` (schema 2; schema-1 rules mean "the default pair").
 * **Realtime**: lane state is raw preallocated memory (renderer refs as `Unmanaged`, channels, target, gain, meter);
   `testIOCycleWithPairsIsRealtimeSafe` runs the IOProc body with two lanes ×2000 while another thread swaps a
   lane's program, toggles a lane's bypass and its enable target: 0 allocations (and 0 retain/release in release).
@@ -235,7 +235,7 @@ the mixdown scaled by ≈ −20.7 dB. The device-stream tap (`CATapDescription(e
 delivered −40.00 dBFS on tap channels 0/1 (measurements: docs/process-tap.md). The app's product configuration
 (`LiveCorrectionEngine.productConfiguration`) now uses `.outputDeviceStream(mute: .mutedWhenTapped)`.
 
-**Which stream.** `AudioDevice.outputStreams()` (MPAudio, new: stream index + first device channel + channel count from
+**Which stream.** `AudioDevice.outputStreams()` (RTAudio, new: stream index + first device channel + channel count from
 `kAudioDevicePropertyStreams` / `kAudioStreamPropertyVirtualFormat`) and `CorrectionEngine.streamTapPlan(mainChannels:
 streams:)` pick the one stream that carries all main output channels. Channels on other streams are not tapped, so they
 are not muted and play normally (uncorrected).
@@ -329,7 +329,7 @@ the new program like any profile edit; the level-matched bypass gain is computed
 
 ## Per-channel alignment (T43)
 
-A profile's `alignment` (`MPProfile.ChannelAlignment`: per channel `levelDB` ±6, `delayMS` 0–10, `inverted`) reaches
+A profile's `alignment` (`RTProfile.ChannelAlignment`: per channel `levelDB` ±6, `delayMS` 0–10, `inverted`) reaches
 every renderer through `setProfile` (main output, `apply(profile:)`, the profile provider and per-pair lanes; T35's
 `renderTransform` keeps it). `EQRenderer.setEQ(_:alignment:…)` / `setEQ(channels:alignment:…)` take it directly;
 `CorrectionEngine.apply(eq:alignment:profileID:)` too (the app's audition passes the draft's alignment).
@@ -386,7 +386,7 @@ of the 10.67 ms period** (0.32 % while crossfading); debug build 1.25 ms (11.7 %
 
 * Transfer function vs `FilterCascade` (65 536-sample impulse, 1/12-oct 20 Hz–20 kHz, 3 profiles incl. 10 random
   peaks, HP/LP, disabled filters, per-channel overrides): max error **< 1e-6 dB** (budget 0.05 dB); also at 44.1 and
-  96 kHz after a rate change. White noise vs MPCore `BiquadProcessor`: bit-identical.
+  96 kHz after a rate change. White noise vs RTCore `BiquadProcessor`: bit-identical.
 * Preamp exact (bit-equal to `x · 10^(dB/20)`), bypass bit-transparent in `.bitTransparent` mode (also for > 0 dBFS input), limiter output peak
   = threshold exactly (−0.3 dBFS) with +12 dB boost on full-scale input, bit-transparent below threshold.
 * Swap click metric (max |second difference| during the swap ÷ steady-state max, two tones 1 kHz + 97 Hz, large EQ
@@ -417,7 +417,7 @@ of the 10.67 ms period** (0.32 % while crossfading); debug build 1.25 ms (11.7 %
 * Alerts/system sounds that bypass the tap when the system output device is separate.
 * Any OS update that changes tap muting semantics or adds a per-session consent that can't be kept granted.
 
-## Requested changes outside MPEngine
+## Requested changes outside RTEngine
 
 None open. Done in T20/T22: `SystemAudioTap` custom descriptions (`Options.includedPIDs/deviceUID/stream`,
 `init(description:)`), `start(bufferFrameSize:)`, public `RenderContext` init, `AudioDevice.preferredStereoChannels`
@@ -434,14 +434,14 @@ and `hogModeOwnerPID`.
   permission is granted to the Claude app; its analysis code is validated offline by `testLiveAnalysisOnSyntheticRecording`.
 * A terminal / the Claude agent can't get that permission at all (the responsible process declares no
   `NSAudioCaptureUsageDescription`, so TCC stays `notDetermined` and never prompts). Use the app's headless
-  **live self-test** instead (next section), which runs the same check under `MonitorPower.app`'s identity.
-* `MP_LIVE_ENGINE_TEST=1 swift test --filter testProductPathGlobalMutedTapToDefaultOutput` (optional
-  `MP_LIVE_ENGINE_SECONDS`, default 10) runs the product path to the default physical output with the default
+  **live self-test** instead (next section), which runs the same check under `Roomtone.app`'s identity.
+* `RT_LIVE_ENGINE_TEST=1 swift test --filter testProductPathGlobalMutedTapToDefaultOutput` (optional
+  `RT_LIVE_ENGINE_SECONDS`, default 10) runs the product path to the default physical output with the default
   ProfileStore's assignments — only with someone at the speakers.
 
 ## Live self-test in the app (T24)
 
-`LiveSelfTest` (Sources/MPEngine/LiveSelfTest.swift) is the shared, non-test implementation of the
+`LiveSelfTest` (Sources/RTEngine/LiveSelfTest.swift) is the shared, non-test implementation of the
 `testLiveTapEQIntoWingSimulator` check: process tap on **our own pid's output to the X32 Simulator** (unmuted) →
 `CorrectionEngine` with `LiveSelfTest.referenceEQ` → **Wing Simulator** out 1/2; 3 s of −20 dBFS white noise on X32
 out 1/2; Wing in 1/2 recorded, aligned (FFT cross-correlation), Welch transfer estimate vs the analytic cascade at
@@ -453,16 +453,16 @@ synthetic recordings.
 The app runs it headless, before any UI, engine, ProfileStore or login-item code:
 
 ```sh
-scripts/bundle.sh   # if dist/MonitorPower.app is older than this change
-open -W -n dist/MonitorPower.app --args --live-selftest /absolute/path/selftest.json
-# or: open -W -n --env MP_LIVE_SELFTEST_OUT=/absolute/path/selftest.json dist/MonitorPower.app
-# optional: --env MP_LIVE_SELFTEST_WAIT=120 (seconds to wait for the prompts, default 60)
+scripts/bundle.sh   # if dist/Roomtone.app is older than this change
+open -W -n dist/Roomtone.app --args --live-selftest /absolute/path/selftest.json
+# or: open -W -n --env RT_LIVE_SELFTEST_OUT=/absolute/path/selftest.json dist/Roomtone.app
+# optional: --env RT_LIVE_SELFTEST_WAIT=120 (seconds to wait for the prompts, default 60)
 ```
 
 Use an absolute path (`open` starts the app with cwd `/`). `-W` waits for the exit; `open` does not return the
 app's exit status or stdout (add `--stdout <file>` / `--stderr <file>` to capture the one-line summary and the
 permission-wait progress), so read the JSON. Run the bundle's binary directly
-(`dist/MonitorPower.app/Contents/MacOS/MonitorPower --live-selftest …`) only for its exit code: launched from a
+(`dist/Roomtone.app/Contents/MacOS/Roomtone --live-selftest …`) only for its exit code: launched from a
 terminal it is attributed to the terminal and will report `permissionMissing`. Exit codes: 0 pass, 1 otherwise,
 2 JSON not writable, 64 usage error.
 
@@ -470,7 +470,7 @@ Permissions: the microphone prompt comes first (needed to record the Wing input;
 starting the tap triggers the System Audio Recording prompt; the engine start is retried (3 s first-cycle watchdog
 per attempt) until the permission arrives or the wait runs out. Denied → `permissionMissing` immediately.
 
-First passing run (T29, both permissions granted to the "MonitorPower (Dev)"-signed bundle): ch0 0.022 dB, ch1 0.035 dB.
+First passing run (T29, both permissions granted to the "Roomtone (Dev)"-signed bundle): ch0 0.022 dB, ch1 0.035 dB.
 Two fixes were needed (details in `docs/process-tap.md` → Gotchas): the tap aggregate is created without
 `kAudioAggregateDeviceTapAutoStartKey` (with it the IOProc never ran while nothing tapped was playing — the
 "IOProc never ran … permission reads granted" failure), and the self-test keeps a silent IOProc running on X32 before

@@ -1,6 +1,6 @@
-# MPHost — Audio Unit host, passthrough and sidetone (S01–S03)
+# RTHost — Audio Unit host, passthrough and sidetone (S01–S03)
 
-Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (66 tests). Background: [research §5](research.md#5-plugin-hosting),
+Code: `Sources/RTHost/`. Tests: `Tests/RTHostTests/` (66 tests). Background: [research §5](research.md#5-plugin-hosting),
 [engine.md](engine.md) (the correction path and its lock-free hand-off), [driver.md](driver.md) (the virtual mic).
 
 ## What is here
@@ -11,18 +11,18 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (66 tests). Background: [re
 | `PluginSlot` | `PluginSlot.swift` | One `AUAudioUnit` (or an "unavailable" placeholder): loading policy, bypass, wet/dry, parameters (list/get/set/observe), factory/user presets, `fullState` blob, latency/tail. |
 | `PluginChain` | `PluginChain.swift` | Ordered slots, realtime render path, lock-free reconfiguration, format negotiation. Is an `AudioInsert`. |
 | `PluginChainState` | `PluginChainState.swift` | Persistence schema in `Profile.pluginChain`; restore with missing-plugin tolerance. |
-| `requestUserInterface` / `GenericParameterViewModel` / `GenericParameterViewController` | `PluginUI.swift` | Plugin editor for the app (custom view or generic fallback). Nothing is displayed by MPHost. |
+| `requestUserInterface` / `GenericParameterViewModel` / `GenericParameterViewController` | `PluginUI.swift` | Plugin editor for the app (custom view or generic fallback). Nothing is displayed by RTHost. |
 | `GenericPluginEditorModel`, `GenericControlKind`, `GenericEditorParameter` | `GenericPluginEditor.swift` | T59: generated editor model for units without a view (e.g. Airwindows), see "Generic plug-in editor". |
-| `AudioInsert`, `InsertRenderCallback`, `EQInsertComposer` | `AudioInsert.swift` | The insert seam; reference composition of MPEngine's `EQRenderer` with pre/post inserts. |
+| `AudioInsert`, `InsertRenderCallback`, `EQInsertComposer` | `AudioInsert.swift` | The insert seam; reference composition of RTEngine's `EQRenderer` with pre/post inserts. |
 | `EQRendererInsert`, `LevelMeters` | `EQRendererInsert.swift` | `EQRenderer` as an insert; lock-free meters. |
 | `PassthroughEngine` | `PassthroughEngine.swift` | Input device/channels → inserts → gain/mute → output device/channels (S02). |
 | `Sidetone` | `Sidetone.swift` | Mic → headphones monitor (S03). |
 | `InputStrip`, `InputDeviceStrips`, `InputStripsDocument`, `InputStripGrouping`, `InputStripStore` | `InputStrips.swift` | Per-input effects (T27): the persisted strip model, grouping validation/presets, `input-strips.json`. |
 | `InputStripProcessor`, `InputFXRenderer` | `InputFXRenderer.swift` | T27 realtime core: one chain instance per strip, all strips of a device in one IO cycle, mixed to destination buses. |
 | `InputFXEngine`, `InputFXSession` | `InputFXEngine.swift` | T27 Core Audio side (one engine per destination device) and the per-input-device coordinator (diffing, safety). |
-| `PhysicalOutputGuard`, `LoudspeakerPolicy`, `OutputDeviceTraits` | `OutputSafety.swift` | Testable safety rules. Driver UIDs come from MPAudio's `MonitorPowerVirtualDevice` (`MonitorPowerDeviceUID` remains as a deprecated alias). |
-| `makeRenderInsert()`, `OutputEffects` | `EngineInserts.swift` | Any `AudioInsert` as MPEngine's `RenderInsert`; the per-profile pre/post-EQ chains, persisted in `Profile.pluginChain`, installed with `CorrectionEngine.setInserts`. |
-| `DeviceEventSource` | `DeviceEvents.swift` | The injectable device-event seam. (`HostHAL.swift` was deleted in T22: the passthrough's device/aggregate/IOProc handling is MPAudio's public `DuplexIOSession`.) |
+| `PhysicalOutputGuard`, `LoudspeakerPolicy`, `OutputDeviceTraits` | `OutputSafety.swift` | Testable safety rules. Driver UIDs come from RTAudio's `RoomtoneVirtualDevice` (`RoomtoneDeviceUID` remains as a deprecated alias). |
+| `makeRenderInsert()`, `OutputEffects` | `EngineInserts.swift` | Any `AudioInsert` as RTEngine's `RenderInsert`; the per-profile pre/post-EQ chains, persisted in `Profile.pluginChain`, installed with `CorrectionEngine.setInserts`. |
+| `DeviceEventSource` | `DeviceEvents.swift` | The injectable device-event seam. (`HostHAL.swift` was deleted in T22: the passthrough's device/aggregate/IOProc handling is RTAudio's public `DuplexIOSession`.) |
 | `BlockABI` | `BlockABI.swift` | Calling AU render blocks from the audio thread without Swift bridging. |
 
 ```
@@ -31,7 +31,7 @@ Code: `Sources/MPHost/`. Tests: `Tests/MPHostTests/` (66 tests). Background: [re
  (EQChannelPointer,    │          bypass ramp / wet-dry with latency-compensated dry, per slot           │     (in place)
   any stride)          └──────────────────────────────────────────────────────────────────────────────────┘
 
- Output path (MPEngine hook):  tap ──► [pre PluginChain] ──► EQRenderer ──► [post PluginChain] ──► output device
+ Output path (RTEngine hook):  tap ──► [pre PluginChain] ──► EQRenderer ──► [post PluginChain] ──► output device
  PassthroughEngine:  input dev/ch ──► inserts… ──► gain/mute ramp ──► output dev/ch (k ← processed min(k, n−1))
  Sidetone:           mic ch ──► [input PluginChain] ──► EQRenderer(HPF, gain, limiter) ──► mute/duck ──► L+R
  Input strips (T27): in ch(s) ──► trim ──► strip's own PluginChain ──► meter ──► mute ──► sends ──► buses ──► out dev
@@ -53,7 +53,7 @@ across plugin versions, reinstalls or machines.
 
 **Loading policy** (`PluginLoadingPolicy`): `.automatic(fallbackToInProcess:)` (default; Apple units in process,
 third-party out of process, no silent fallback), `.outOfProcess(fallbackToInProcess:)`, `.inProcess`. Out-of-process
-units run in Apple's AU hosting service: a crash or hang there cannot take down MonitorPower (and with it the user's
+units run in Apple's AU hosting service: a crash or hang there cannot take down Roomtone (and with it the user's
 corrected audio). Measured: out-of-process AUNBandEQ renders bit-identically to in-process (+6.000 dB) at
 ~0.3 ms/block of IPC in a debug offline loop (94 blocks of 512 in 26–62 ms).
 
@@ -113,12 +113,12 @@ context + an owner reference kept off the audio thread) rather than the existent
 stored existential costs a retain/release pair per call even in release builds (the probe found exactly that in the
 passthrough body, now fixed).
 
-**Verified** (`InsertAndRealtimeTests`, same Swift-runtime hook technique as MPEngine's `RealtimeSafetyTests`):
+**Verified** (`InsertAndRealtimeTests`, same Swift-runtime hook technique as RTEngine's `RealtimeSafetyTests`):
 * `PluginChain.process` ×3000 with AUNBandEQ + AUPeakLimiter (mix 0.7) while another thread inserts/removes a third unit
   and toggles bypass every 0.4 ms: **0 Swift allocations, 0 retains, 0 releases (release build)**, 0 render errors.
 * The full passthrough IO body (buffer-list walk, chain, `EQRendererInsert`, gain ramp, meters) ×2000:
   **0 / 0 / 0 (release)**. Debug builds: 0 allocations, balanced retain/release pairs on guaranteed references (as in
-  MPEngine; release is the shipping configuration).
+  RTEngine; release is the shipping configuration).
 * Not covered by the probe: ObjC `objc_retain`/`objc_msgSend` and plain `malloc` inside Apple's units (their code, not
   ours; Apple's AUs are designed for this) — by inspection our path makes no ObjC calls.
 * CPU: NBandEQ + DynamicsProcessor + PeakLimiter, stereo, 512 frames, in process: **6.4 µs per callback = 0.06 % of the
@@ -146,9 +146,9 @@ Payload (schema 1):
 * API: `chain.state(role:)`, `PluginChain.restore(_:policy:format:)` (async) / `restoreSync`, and on `Profile`:
   `pluginChainState(role:)`, `setPluginChainState(_:)`, `removePluginChainState(role:)`.
 
-## Output-path insert (MPEngine hook — implemented in T22)
+## Output-path insert (RTEngine hook — implemented in T22)
 
-MPEngine cannot import MPHost, so the hook is a dependency-free C callback, `MPEngine.RenderInsert`, onto which
+RTEngine cannot import RTHost, so the hook is a dependency-free C callback, `RTEngine.RenderInsert`, onto which
 `InsertRenderCallback` maps 1:1 (spec and realtime hand-off in [engine.md, "Inserts"](engine.md)):
 
 ```swift
@@ -189,9 +189,9 @@ try fx.save(into: &profile)                              // roles output.preEQ /
 * `status`: state, rate, aggregate in use, cycles, callback load (EWMA/peak), late cycles, and `Latency`:
   `ioDeltaFrames` (output − input sample time of a cycle), HAL device+stream latencies in/out, insert latency →
   `totalFrames`/`totalMilliseconds` (mic-to-ear estimate).
-* Device handling is MPAudio's `DuplexIOSession` (same device → IOProc on it; two devices → private aggregate, output
+* Device handling is RTAudio's `DuplexIOSession` (same device → IOProc on it; two devices → private aggregate, output
   device = clock main, input drift-compensated, input channels at `inputChannelOffset`; Float32 check; buffer request).
-* Destination "MonitorPower Mic Feed": `outputDeviceUID: MonitorPowerVirtualDevice.micFeedUID` (hidden device, looked up by UID;
+* Destination "Roomtone Mic Feed": `outputDeviceUID: RoomtoneVirtualDevice.micFeedUID` (hidden device, looked up by UID;
   absent → `deviceNotFound`, tested). It is virtual, so no `allowPhysicalOutput` is needed.
 
 **Measured on the simulators** (48 kHz; each simulator loop = 128 frames):
@@ -243,12 +243,12 @@ st.isMuted.toggle(); st.gainDB = -3; st.latencyReadout?.guidance          // UI 
 | Bluetooth headphone names (AirPods, Buds, WH-1000…, headset, Beats…) | allowed | — |
 | Speaker names (speaker, HomePod, soundbar, Boom, SoundLink, Sonos, "TV") on any transport | refused | refused |
 | Other Bluetooth, aggregates, unknown transports | needs confirmation | allowed |
-| Virtual devices (simulators, MonitorPower Mic Feed) | allowed (no acoustic path) | — |
-| MonitorPower Output (played on the speakers by the engine) | refused | refused |
+| Virtual devices (simulators, Roomtone Mic Feed) | allowed (no acoustic path) | — |
+| Roomtone Output (played on the speakers by the engine) | refused | refused |
 
 Confirmations are keyed by device UID **and** data source and are `Codable` for the app's preferences. Separately,
 `PhysicalOutputGuard` (passthrough and sidetone) refuses every non-virtual output and aggregates unless
-`allowPhysicalOutput`, and refuses MonitorPower Output/Mic always. Name heuristics err towards refusing: a Bluetooth
+`allowPhysicalOutput`, and refuses Roomtone Output/Mic always. Name heuristics err towards refusing: a Bluetooth
 headphone whose name contains a speaker word (e.g. Bose "SoundLink" headphones) is refused and cannot be confirmed — a
 known false negative, preferred over a false positive.
 
@@ -310,7 +310,7 @@ Processors outlive programs, so their ramps and control values carry over. Chain
 chain's own lock-free `replaceAll` keeping unchanged units (their DSP state continues); new slots are loaded, a
 changed state blob is restored into the live unit.
 
-**Engine** (`InputFXEngine`): input device → output device via MPAudio's `DuplexIOSession` (same device = one IOProc,
+**Engine** (`InputFXEngine`): input device → output device via RTAudio's `DuplexIOSession` (same device = one IOProc,
 two devices = private aggregate, output = clock main), the renderer as IOProc body, device events like
 `PassthroughEngine` (device gone → `.waitingForDevice`, rate change → rebuild with processors re-prepared, output
 data-source change → policy re-check → **auto-mute**, never auto-unmute). `status`: rate, buffer, cycles, load, late
@@ -326,23 +326,23 @@ the strip's non-bypassed slots, 0 while FX-bypassed; `pathFrames` = ioDelta + in
 `liveSlot(stripID:slotID:)` for the editor.
 
 **Safety** (anything that could route a mic to speakers): before an engine opens a destination, the session applies
-`PhysicalOutputGuard` (physical outputs need `Options.allowPhysicalOutput`; MonitorPower Output/Mic never) and the
+`PhysicalOutputGuard` (physical outputs need `Options.allowPhysicalOutput`; Roomtone Output/Mic never) and the
 `LoudspeakerPolicy` (loudspeakers refused; interfaces without a headphone data source need a confirmation in
 `Options.policy`); refusals come back as `Issue`s (`needsConfirmation(traits)`, `refused`, `missingDevice`, `failed`)
 and other destinations keep running. The engine re-checks the policy on data-source changes and auto-mutes. The app
 is stricter still (physical outputs only after an explicit confirmation, docs/app.md).
 
-**Benchmark** (`Tests/MPHostTests/InputFXBenchmarkTests.swift`, opt-in; numbers from an M4 Max,
-release build, 48 kHz). Renderer DSP (`MP_BENCH=1`): one mono strip with headphones + processed-mic sends costs
+**Benchmark** (`Tests/RTHostTests/InputFXBenchmarkTests.swift`, opt-in; numbers from an M4 Max,
+release build, 48 kHz). Renderer DSP (`RT_BENCH=1`): one mono strip with headphones + processed-mic sends costs
 0.3 µs per 64-frame cycle without plug-ins, 0.75 µs with AUNBandEQ + AUPeakLimiter (≤ 0.07 % of the cycle budget at
 any buffer); eight mono strips 0.6 µs (was 0.6 / 1.0 / 1.1 µs before clearing only used frames and vDSP meters). The renderer adds 0 frames; a chain adds its reported AU latency (AUPeakLimiter
-96 frames = 2 ms). Live HAL path (`MP_BENCH_LIVE=<device>`, silent) on a Scarlett 2i4, mic → own headphone out:
+96 frames = 2 ms). Live HAL path (`RT_BENCH_LIVE=<device>`, silent) on a Scarlett 2i4, mic → own headphone out:
 `ioDelta` = 2 × buffer + 88 frames, plus 74 + 14 frames device latency:
 
 | buffer | 32 | 64 | 128 | 256 |
 |---|---|---|---|---|
 | Scarlett → own outputs | 5.00 ms | **6.33 ms** | 9.00 ms | 14.33 ms |
-| Scarlett → MonitorPower Mic (aggregate) | 5.00 ms | 6.33 ms | 9.00 ms | 14.33 ms |
+| Scarlett → Roomtone Mic (aggregate) | 5.00 ms | 6.33 ms | 9.00 ms | 14.33 ms |
 
 The buffer, not the DSP, sets listen-back latency, so the default is 64 frames (was 128). Through a private aggregate
 the input device's latency is already inside the aggregate's safety offset (so inside `ioDelta`):
@@ -353,7 +353,7 @@ difference to the path (tried output/input as main, quality min/low/default).
 **T55 additions.** Each strip also has an **input meter** (`InputStripProcessor.inputMeters`, raw input before trim and
 plug-ins; `InputFXSession.inputMeters(stripID:)`) next to the post-chain meter, so the app can show "signal arrives" vs
 "signal leaves". When the destination is the driver's **Mic Feed** and the input device runs at another rate the driver
-supports (44.1/48/88.2/96 kHz), the engine moves the Mic Feed (and with it "MonitorPower Mic") to the input's rate
+supports (44.1/48/88.2/96 kHz), the engine moves the Mic Feed (and with it "Roomtone Mic") to the input's rate
 before building (`InputFXEngine.followInputRateIfMicFeed`); physical devices' rates are still never changed. A rate
 notification for a rate the running engine already has is ignored (no rebuild loop). Session issues carry plain
 sentences with device names (`InputFXSession.plainMessage`) instead of raw `PassthroughError` dumps;
@@ -362,7 +362,7 @@ sentences with device names (`InputFXSession.plainMessage`) instead of raw `Pass
 **Verified** (`InputFXTests`, 10 tests; `T55InputLiveTests`, 4 live tests):
 * Live, the whole session path as the app drives it: Wing in 0 → strip (trim −6) → Wing out 1: **−6.000 dB**, input
   meter sees the signal; Wing in 0 → `.processedMic` → hidden Mic Feed (private aggregate with a hidden device works)
-  → recorded from "MonitorPower Mic": **−26.00 dB L/R** for a −20 dBFS sine and −6 dB trim (expected −26.02); X32 in 0 →
+  → recorded from "Roomtone Mic": **−26.00 dB L/R** for a −20 dBFS sine and −6 dB trim (expected −26.02); X32 in 0 →
   Wing out 1 (two devices): −20.00 dB (unity). Mic Feed parked at 44.1 kHz with the Wing at 48 kHz: the session starts
   and the feed + Mic follow to 48 kHz (failed with `sampleRateMismatch` before the fix).
 * Grouping validation (every error kind), presets for 1/2/5/8 inputs use every input exactly once, preset regroup
@@ -388,7 +388,7 @@ Unverified: real interfaces/headphones, Mic-rate changes made by another app whi
 in the device list, so its rate notification may not arrive),
 third-party plug-ins in strips, device unplug/rate change during input FX, CPU with many strips.
 
-## How the app presents this (MPAppKit, T22 — see docs/app.md)
+## How the app presents this (RTAppKit, T22 — see docs/app.md)
 
 * **Effects** (Options → Effects): per profile; rows from the persisted `PluginChainState` (no unit needed to list, reorder,
   bypass, set mix or move pre/post EQ); catalogue grouped by manufacturer (Apple first, others "runs isolated"); "Edit…"
@@ -397,14 +397,14 @@ third-party plug-ins in strips, device unplug/rate change during input FX, CPU w
   Missing plug-ins show "Missing plug-in — settings kept". When the edited profile is the active one, the app hands the
   change to the engine (bypass/mix on live units; layout changes re-load the chains off the main thread).
 * **Inputs** (Options → Microphones; T27, merged with the processed microphone in T55): one section. Pick the input device →
-  its inputs as mono channels or stereo pairs → per input: in/out meters, mute, "Goes to: Other apps (MonitorPower Mic)
+  its inputs as mono channels or stereo pairs → per input: in/out meters, mute, "Goes to: Other apps (Roomtone Mic)
   / My headphones" (= `.processedMic` / `.monitor` routes), headphone device + channels + level, pan/balance, level
   (trim), effects (add, edit — own view or generic controls —, bypass, mix, order). One On/Off for the device with a
   status line per destination and a "no signal" hint after 3 s of silence. The microphone permission is checked (or
   asked) before anything opens. `InputFXModel` edits `input-strips.json`; `LiveInputFXHost` runs one `InputFXSession`
   per input device. The old standalone processed-microphone route (`PassthroughEngine` → Mic Feed, `AppSettings.
   processedMic`) is gone from the UI: its settings are migrated once into an input sending to Other apps (plug-ins and
-  their state included; the old settings stay as a backup). "Make MonitorPower Mic the default input" stays an
+  their state included; the old settings stay as a backup). "Make Roomtone Mic the default input" stays an
   explicit click (`ProcessedMicModel`), restored when no input feeds the Mic any more, on quit and at the next launch.
 * **Input levels** (T66): while the Microphones tab is visible, `InputFXModel.beginLevelMetering()` meters every channel
   (≤ 16) of the selected input device with the `InputMetering` seam (`InputLevelMeter`: input-only IOProc, output
@@ -416,7 +416,7 @@ third-party plug-ins in strips, device unplug/rate change during input FX, CPU w
   first input (creating a mono "Microphone" input when the device has none) with the old `AppSettings.sidetone`
   output/channels/gain as defaults, then start through the permission check and the headphone confirmation (Cancel
   reverts). Off: disable the headphone sends; Other apps keep running; a device with nothing left stops. The
-  standalone MPHost `Sidetone` engine is no longer used by the app (the library, its tests and the `SidetoneProviding`
+  standalone RTHost `Sidetone` engine is no longer used by the app (the library, its tests and the `SidetoneProviding`
   seam remain); its high-pass and limiter are not carried over.
 
 ## Generic plug-in editor (T59)
@@ -440,18 +440,18 @@ with a 1×1 preferred size (an empty window — the user's report); in process i
 BassDrive's 5), so the model is tested in process; it also rebuilds when a unit publishes its tree later (KVO).
 Verified (`T59GenericEditorTests`): mapping rules; AUNBandEQ (log Hz slider, type picker, band-bypass switch, dB
 display); AUDelay sync both ways, clamping, and `stateData` → fresh unit round trip; Airwindows BassDrive generic
-path and state round trip. Preview PNGs: `T59GenericEditorPreviewTests` (`MP_T59_PREVIEW_DIR`).
+path and state round trip. Preview PNGs: `T59GenericEditorPreviewTests` (`RT_T59_PREVIEW_DIR`).
 
 ## VST3 (deferred, S04)
 
 The SDK is MIT since 3.8.0 (research §5). Smallest path, without implementing it now:
 
-1. A C++/ObjC++ target `MPVST3Shim` (SwiftPM `cxxSettings`, the SDK's `pluginterfaces/` + `public.sdk/source/vst/hosting/`
+1. A C++/ObjC++ target `RTVST3Shim` (SwiftPM `cxxSettings`, the SDK's `pluginterfaces/` + `public.sdk/source/vst/hosting/`
    sources vendored at a pinned tag; no CMake) exposing a C API: `vst3_scan(dir)`, `vst3_load(path, classID)`,
    `vst3_setup(rate, maxFrames, channels)`, `vst3_process(ctx, float** channels, frames)`, `vst3_get_state/set_state`
    (component + controller `IBStream` blobs), `vst3_param_count/info/get/set`, `vst3_create_view(nsview)`.
 2. A Swift `VST3Insert: AudioInsert` wrapping it; `makeRenderCallback()` points straight at `vst3_process` (already a C
-   function) — the rest of MPHost (chain persistence role entries, engines, MPEngine hook) is unchanged. State goes in the
+   function) — the rest of RTHost (chain persistence role entries, engines, RTEngine hook) is unchanged. State goes in the
    same `PluginChainState` slot with `plugin: "vst3:<classID>"` and two blobs.
 3. Crash isolation: AU gets it free from the OS; VST3 would need our own XPC helper process hosting the shim with a
    shared-memory ring (that is most of the effort).
@@ -465,7 +465,7 @@ Feedback precautions: **headphones only**; turn the monitor speakers' volume dow
 monitors and the headphone jack from the same outputs 1–2); keep the measurement mic away from the headphones; start
 with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = true`).
 
-1. `swift test --filter MPHostTests` — all live tests run on the Wing/X32 simulators only.
+1. `swift test --filter RTHostTests` — all live tests run on the Wing/X32 simulators only.
 1b. Effects through the correction engine (System Audio Recording allowed, monitors low): in the app, Options → Effects,
    add AUNBandEQ to the playing profile "after EQ", Edit…, pull a band down 12 dB → audible; bypass toggle → no click;
    move it "before EQ"; quit and relaunch → the chain is restored; uninstall a third-party plug-in → "Missing plug-in".
@@ -479,7 +479,7 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
    unmuting is impossible after selecting "MacBook Pro Speakers" as the default output.
 5. Bluetooth (AirPods): allowed; guidance warns about echo; confirm it is unusable as a sidetone (expected).
 6. After the driver is installed: Options → Microphones → Inputs, device Scarlett, "All mono", In 2 "Other apps" ticked,
-   add AUNBandEQ, Edit… a band −12 dB, switch On; the In and Out meters move when you speak; record "MonitorPower Mic" in
+   add AUNBandEQ, Edit… a band −12 dB, switch On; the In and Out meters move when you speak; record "Roomtone Mic" in
    QuickTime: the EQ must be audible in the recording. Set the Scarlett to 44.1 kHz in Audio MIDI Setup: it keeps
    working (the Mic follows). Then tick "My headphones" (monitors muted first; confirm headphones once).
 7. Generic editor: add an Airwindows unit (e.g. BassDrive) to an input or the output chain → Edit… shows sliders
@@ -504,8 +504,8 @@ with gain −20 dB; know where the mute is (menu toggle, or `sidetone.isMuted = 
 * Sidetone policy is heuristic (names/data sources); it errs towards refusal and confirmation. The Scarlett case
   (monitors + phones on the same outputs) can only be made safe by the user.
 
-## Requested changes outside MPHost
+## Requested changes outside RTHost
 
-None open. Done in T22: MPEngine `RenderInsert` + `setInserts`; MPAudio `DuplexIOSession` (replaces `HostHAL.swift`),
-public `AudioDevice` memberwise init, `MonitorPowerVirtualDevice` (replaces `MonitorPowerDeviceUID`); app chain editor,
+None open. Done in T22: RTEngine `RenderInsert` + `setInserts`; RTAudio `DuplexIOSession` (replaces `HostHAL.swift`),
+public `AudioDevice` memberwise init, `RoomtoneVirtualDevice` (replaces `RoomtoneDeviceUID`); app chain editor,
 plug-in editor panel, sidetone toggle and processed-mic section.

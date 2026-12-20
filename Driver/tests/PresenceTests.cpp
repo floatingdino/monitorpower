@@ -8,7 +8,7 @@
 #include <limits>
 #include <set>
 
-using namespace mpdev;
+using namespace rtdev;
 using Change = PresenceTracker::Change;
 
 static int g_failures = 0;

@@ -33,7 +33,7 @@ because bypass means "hear the uncorrected device".
    - **Filters:** a fixed bank of peaking filters at the audiogram frequencies (Q 1.3), with gains solved by a
      reweighted least-squares (towards minimax) iteration so the bank's response matches the gain curve within
      1 dB from 250 Hz to 8 kHz. Very steep audiograms (gain slope over ~15 dB/octave) can't be followed that
-     closely: up to ~3.7 dB at the corner. This is deterministic and dependency-free (MPProfile only), and it doesn't need MPFit.
+     closely: up to ~3.7 dB at the corner. This is deterministic and dependency-free (RTProfile only), and it doesn't need RTFit.
      Bands with ~0 dB gain are dropped.
    - **Per ear:** on headphones the left ear's layer goes on the left channel and the right ear's on the right.
      On speakers (opt-in) both ears hear both speakers, so the layer is the power average of the two ears' gain
@@ -76,8 +76,8 @@ because bypass means "hear the uncorrected device".
 
 ## Settings model
 
-`AppSettings.hearing: HearingSettings?` (absent = never set up). `HearingSettings` lives in MPProfile so the
-composer and tests don't depend on MPAppKit:
+`AppSettings.hearing: HearingSettings?` (absent = never set up). `HearingSettings` lives in RTProfile so the
+composer and tests don't depend on RTAppKit:
 
 ```
 HearingSettings { enabled: Bool, left: Audiogram, right: Audiogram, sameForBothEars: Bool,

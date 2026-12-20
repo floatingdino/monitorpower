@@ -1,9 +1,9 @@
-# MonitorPower's own target curves (T78)
+# Roomtone's own target curves (T78)
 
-MonitorPower ships seven target curves that it owns outright. None is digitised from, copied from or fitted to a
+Roomtone ships seven target curves that it owns outright. None is digitised from, copied from or fitted to a
 published target. Each is **computed** from physical models of the room, the loudspeaker, the head, the outer ear
 and the ear canal, using parameters taken from published measurements of those things. The models are in
-`Sources/MPCurves/AcousticModels.swift` and the curves in `Sources/MPCurves/ModelledTargets.swift`. The sources for
+`Sources/RTCurves/AcousticModels.swift` and the curves in `Sources/RTCurves/ModelledTargets.swift`. The sources for
 every number are in [target-research.md](target-research.md).
 
 Why: no well-known target is openly licensed (Harman, ISO 11904-2, Rtings, Crinacle, SoundGuys, the 5128 DF
@@ -12,17 +12,17 @@ curves). AutoEq's code is MIT, but the Harman CSVs it carries are third-party da
 
 | Id | Name | For | What it models |
 |---|---|---|---|
-| `room.mp-near-field` | MP Near-Field | Speakers | A neutral two-way monitor 1 m away in a small treated room |
-| `room.mp-far-field` | MP Far-Field | Speakers | A neutral loudspeaker 2.7 m away in a furnished living room |
-| `headphone.mp-over-ear` | MP Over-Ear | Over-ear | Speakers-in-a-room at the eardrum, plus the modest extra bass listeners prefer |
-| `headphone.mp-flat-diffuse` | MP Over-Ear Flat (Diffuse) | Over-ear | Eardrum response to sound from every direction: the classic neutral reference |
-| `headphone.mp-flat-room` | MP Over-Ear Flat (Room) | Over-ear | Eardrum response to a neutral stereo pair in a typical room |
-| `headphone.mp-in-ear` | MP In-Ear | In-ear | Speakers-in-a-room at the eardrum, plus a larger bass lift for sealed IEMs |
-| `headphone.mp-flat-room-in-ear` | MP In-Ear Flat | In-ear | Same eardrum pressure as the over-ear version |
+| `room.mp-near-field` | RT Near-Field | Speakers | A neutral two-way monitor 1 m away in a small treated room |
+| `room.mp-far-field` | RT Far-Field | Speakers | A neutral loudspeaker 2.7 m away in a furnished living room |
+| `headphone.mp-over-ear` | RT Over-Ear | Over-ear | Speakers-in-a-room at the eardrum, plus the modest extra bass listeners prefer |
+| `headphone.mp-flat-diffuse` | RT Over-Ear Flat (Diffuse) | Over-ear | Eardrum response to sound from every direction: the classic neutral reference |
+| `headphone.mp-flat-room` | RT Over-Ear Flat (Room) | Over-ear | Eardrum response to a neutral stereo pair in a typical room |
+| `headphone.mp-in-ear` | RT In-Ear | In-ear | Speakers-in-a-room at the eardrum, plus a larger bass lift for sealed IEMs |
+| `headphone.mp-flat-room-in-ear` | RT In-Ear Flat | In-ear | Same eardrum pressure as the over-ear version |
 
-![MonitorPower targets, with the Harman curves dashed for comparison](targets.svg)
+![Roomtone targets, with the Harman curves dashed for comparison](targets.svg)
 
-Solid lines are MonitorPower's targets. Dashed lines are for comparison only: the built-in parametric Harman-style
+Solid lines are Roomtone's targets. Dashed lines are for comparison only: the built-in parametric Harman-style
 in-room approximation, and the Harman over-ear 2018 and in-ear 2019 curves (AutoEq's CSVs, normalised at 1 kHz and
 clipped at −15 dB). The Harman CSVs are no longer bundled (T79); `scripts/plot-targets.py` downloads them to a local
 cache when it redraws the chart.
@@ -140,8 +140,8 @@ These comparisons are a sanity check, not a fit: no parameter was tuned towards 
   2–8 kHz region, where a good two-way's directivity index plateaus above the crossover, and a steeper fall above
   10 kHz, where the dome beams. Harman-style is a straight −0.8 dB/oct line.
 - **Near-field:** about half the bass lift and treble fall of far-field. No Harman equivalent exists.
-- **Headphone bass:** MP Over-Ear Flat (Room) lands within about 0.5 dB of Harman over-ear 2018
-  below 100 Hz, and MP In-Ear within about 1 dB of Harman in-ear 2019. The room physics alone reproduces Harman's
+- **Headphone bass:** RT Over-Ear Flat (Room) lands within about 0.5 dB of Harman over-ear 2018
+  below 100 Hz, and RT In-Ear within about 1 dB of Harman in-ear 2019. The room physics alone reproduces Harman's
   bass shelf: it is mostly the room's own bass, not an added preference.
 - **Headphone 2–10 kHz:** ours is about 2.5 dB higher at the 3 kHz peak, and 3–5 dB higher from 8 to 12 kHz, than
   Harman over-ear. Harman's curves were measured on a GRAS 45CA / 711 rig. Ours models a human ear, whose canal

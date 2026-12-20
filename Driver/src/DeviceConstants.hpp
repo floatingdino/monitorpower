@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: public constants.
+// Roomtone virtual audio device: public constants.
 //
 // These strings are the contract with the Swift app (look devices up with
 // kAudioHardwarePropertyTranslateUIDToDevice, i.e. AudioDevice.lookup(uid:)).
@@ -9,29 +9,29 @@
 
 #include <cstdint>
 
-namespace mpdev {
+namespace rtdev {
 
 // Plug-in bundle.
-inline constexpr const char* kBundleIdentifier = "com.monitorpower.driver";
+inline constexpr const char* kBundleIdentifier = "com.roomtone.driver";
 inline constexpr const char* kFactoryUUID = "EA6BC58E-E1D6-493E-9F45-00E581C5A062";
-inline constexpr const char* kManufacturer = "MonitorPower";
-inline constexpr const char* kModelUID = "com.monitorpower.device.loopback";
+inline constexpr const char* kManufacturer = "Roomtone";
+inline constexpr const char* kModelUID = "com.roomtone.device.loopback";
 
 // Pair 1: processed microphone.
-//   "MonitorPower Mic"       visible, input-only, default-input capable. Apps record from it.
-//   "MonitorPower Mic Feed"  hidden, output-only, never default. MonitorPower writes here.
-inline constexpr const char* kMicUID = "com.monitorpower.device.mic";
-inline constexpr const char* kMicName = "MonitorPower Mic";
-inline constexpr const char* kMicFeedUID = "com.monitorpower.device.mic.feed";
-inline constexpr const char* kMicFeedName = "MonitorPower Mic Feed";
+//   "Roomtone Mic"       visible, input-only, default-input capable. Apps record from it.
+//   "Roomtone Mic Feed"  hidden, output-only, never default. Roomtone writes here.
+inline constexpr const char* kMicUID = "com.roomtone.device.mic";
+inline constexpr const char* kMicName = "Roomtone Mic";
+inline constexpr const char* kMicFeedUID = "com.roomtone.device.mic.feed";
+inline constexpr const char* kMicFeedName = "Roomtone Mic Feed";
 
 // Pair 2: fallback system output.
-//   "MonitorPower Output"        visible, output-only, default-output capable. Apps play here.
-//   "MonitorPower Output Return" hidden, input-only, never default. MonitorPower reads here.
-inline constexpr const char* kOutputUID = "com.monitorpower.device.output";
-inline constexpr const char* kOutputName = "MonitorPower Output";
-inline constexpr const char* kOutputReturnUID = "com.monitorpower.device.output.return";
-inline constexpr const char* kOutputReturnName = "MonitorPower Output Return";
+//   "Roomtone Output"        visible, output-only, default-output capable. Apps play here.
+//   "Roomtone Output Return" hidden, input-only, never default. Roomtone reads here.
+inline constexpr const char* kOutputUID = "com.roomtone.device.output";
+inline constexpr const char* kOutputName = "Roomtone Output";
+inline constexpr const char* kOutputReturnUID = "com.roomtone.device.output.return";
+inline constexpr const char* kOutputReturnName = "Roomtone Output Return";
 
 // Stream format: interleaved Float32, 2 channels, at one of these rates.
 inline constexpr std::uint32_t kChannelCount = 2;
@@ -56,16 +56,16 @@ inline constexpr std::uint32_t kRingFrames = 65536;
 inline constexpr std::uint32_t kClockDomain = 0x4D504456; // 'MPDV'
 
 // ---------------------------------------------------------------------------------------
-// On-demand devices (T64). The four devices above are published only while MonitorPower.app
+// On-demand devices (T64). The four devices above are published only while Roomtone.app
 // has announced itself through a custom property on the plug-in object (found with
-// kAudioHardwarePropertyTranslateBundleIDToPlugIn("com.monitorpower.driver")). Mirrored in
-// Sources/MPAudio/VirtualDevicePresence.swift; keep both and docs/driver.md in sync.
+// kAudioHardwarePropertyTranslateBundleIDToPlugIn("com.roomtone.driver")). Mirrored in
+// Sources/RTAudio/VirtualDevicePresence.swift; keep both and docs/driver.md in sync.
 
-#ifndef MPDEV_VERSION_STRING
-#define MPDEV_VERSION_STRING "0.0.0"
+#ifndef RTDEV_VERSION_STRING
+#define RTDEV_VERSION_STRING "0.0.0"
 #endif
 // Driver version (CMake project version, also CFBundleShortVersionString).
-inline constexpr const char* kDriverVersion = MPDEV_VERSION_STRING;
+inline constexpr const char* kDriverVersion = RTDEV_VERSION_STRING;
 // Presence protocol version. Drivers without the info property (<= 0.1.x) are "protocol 0":
 // devices always visible.
 inline constexpr std::int32_t kPresenceProtocol = 1;
@@ -111,4 +111,4 @@ inline constexpr double kPresenceCheckSeconds = 0.25;
 // queue), so a HAL call still in flight never drops the last reference on its own thread.
 inline constexpr double kRetiredDeviceGraceSeconds = 10.0;
 
-} // namespace mpdev
+} // namespace rtdev

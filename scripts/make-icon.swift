@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Draws the MonitorPower app icon (T63) on the standard macOS icon tile (824 × 824 continuous-corner tile centred on
+// Draws the Roomtone app icon (T63) on the standard macOS icon tile (824 × 824 continuous-corner tile centred on
 // the 1024 grid, soft drop shadow). Everything is drawn here with CoreGraphics: no fonts, images or other artwork.
 //
 //   swift scripts/make-icon.swift <outdir> [--variant <name>] [--no-icns]
@@ -18,7 +18,7 @@
 //   swift scripts/make-icon.swift /tmp/icon && cp /tmp/icon/AppIcon.icns Resources/AppIcon.icns \
 //       && cp /tmp/icon/AppIcon-1024.png Resources/AppIcon-1024.png
 //
-// The classic dials follow the menu-bar meter (Sources/MPAppKit/Views/MenuBarIconView.swift): needle pivoting from
+// The classic dials follow the menu-bar meter (Sources/RTAppKit/Views/MenuBarIconView.swift): needle pivoting from
 // the bottom centre, ±45° sweep, amplitude-proportional VU scale (−20…+3 VU), red zone from 0 VU to the right stop.
 import AppKit
 import CoreGraphics

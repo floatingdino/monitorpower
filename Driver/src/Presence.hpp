@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: on-demand publishing of the devices (T64).
+// Roomtone virtual audio device: on-demand publishing of the devices (T64).
 //
 // The app announces itself by setting the custom property kPropertyPresence on the plug-in
 // object and repeats that as a heartbeat; the driver publishes the four devices on the first
@@ -20,7 +20,7 @@
 #include <functional>
 #include <memory>
 
-namespace mpdev {
+namespace rtdev {
 
 class PresenceController
 {
@@ -71,7 +71,7 @@ private:
 
 // Plug-in subclass that hands the HAL's client PID to custom-property setters (libASPL's
 // custom-property setter signature has no PID).
-class MonitorPowerPlugin : public aspl::Plugin
+class RoomtonePlugin : public aspl::Plugin
 {
 public:
     using aspl::Plugin::Plugin;
@@ -92,4 +92,4 @@ public:
 // (which must outlive the plug-in's use of it).
 void RegisterPresenceProperties(aspl::Plugin& plugin, std::shared_ptr<PresenceController> controller);
 
-} // namespace mpdev
+} // namespace rtdev

@@ -1,28 +1,28 @@
 #!/bin/bash
-# Uninstall MonitorPower from this Mac from the terminal (also when the app is already gone).
+# Uninstall Roomtone from this Mac from the terminal (also when the app is already gone).
 #
 #   scripts/uninstall.sh                      # shows the plan, asks, then does it
 #   scripts/uninstall.sh --dry-run            # only shows what it would do; changes nothing, never uses sudo
 #   scripts/uninstall.sh --keep-data          # keep profiles, measurements, targets and mic calibrations
 #   scripts/uninstall.sh --keep-driver        # leave the audio driver installed
-#   scripts/uninstall.sh --reset-permissions  # also run `tccutil reset All com.monitorpower.app`
+#   scripts/uninstall.sh --reset-permissions  # also run `tccutil reset All com.roomtone.app`
 #   scripts/uninstall.sh --yes                # don't ask
 #
 # What it does:
 #   1. the audio driver: runs Driver/uninstall.sh (admin password; moves the driver to the Trash and
 #      restarts Core Audio — all sound stops for a few seconds)
-#   2. moves MonitorPower's files to your Trash (never deletes them):
-#        ~/Library/Application Support/MonitorPower   (with --keep-data only app-settings.json,
+#   2. moves Roomtone's files to your Trash (never deletes them):
+#        ~/Library/Application Support/Roomtone   (with --keep-data only app-settings.json,
 #                                                      input-strips.json and AutoEqCache)
-#        ~/Library/Caches/MonitorPower
-#        ~/Library/Preferences/com.monitorpower.app.plist
-#        ~/Library/Saved Application State/com.monitorpower.app.savedState
+#        ~/Library/Caches/Roomtone
+#        ~/Library/Preferences/com.roomtone.app.plist
+#        ~/Library/Saved Application State/com.roomtone.app.savedState
 #   3. prints the remaining manual steps (delete the app, permissions).
-# Quit MonitorPower first: the script stops if it is running.
+# Quit Roomtone first: the script stops if it is running.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-bundle_id="com.monitorpower.app"
+bundle_id="com.roomtone.app"
 dry_run=0; keep_data=0; keep_driver=0; reset_tcc=0; assume_yes=0
 
 for arg in "$@"; do
@@ -37,8 +37,8 @@ for arg in "$@"; do
     esac
 done
 
-support="$HOME/Library/Application Support/MonitorPower"
-caches="$HOME/Library/Caches/MonitorPower"
+support="$HOME/Library/Application Support/Roomtone"
+caches="$HOME/Library/Caches/Roomtone"
 prefs="$HOME/Library/Preferences/$bundle_id.plist"
 saved_state="$HOME/Library/Saved Application State/$bundle_id.savedState"
 stamp="$(date +%Y%m%d-%H%M%S)"
@@ -67,15 +67,15 @@ to_trash() {
     fi
 }
 
-echo "MonitorPower uninstall$([ "$dry_run" -eq 1 ] && echo ' (dry run: nothing will be changed)')"
+echo "Roomtone uninstall$([ "$dry_run" -eq 1 ] && echo ' (dry run: nothing will be changed)')"
 echo
 
-if pgrep -x MonitorPower >/dev/null 2>&1 || pgrep -x MonitorPowerApp >/dev/null 2>&1; then
+if pgrep -x Roomtone >/dev/null 2>&1 || pgrep -x RoomtoneApp >/dev/null 2>&1; then
     if [ "$dry_run" -eq 1 ]; then
-        echo "Note: MonitorPower is running. Quit it (menu → Quit) before the real run."
+        echo "Note: Roomtone is running. Quit it (menu → Quit) before the real run."
         echo
     else
-        echo "MonitorPower is running. Quit it first (menu bar icon → Quit), then run this again." >&2
+        echo "Roomtone is running. Quit it first (menu bar icon → Quit), then run this again." >&2
         exit 1
     fi
 fi
@@ -86,15 +86,16 @@ driver_script="$here/../Driver/uninstall.sh"
 echo "1. Audio driver"
 if [ "$keep_driver" -eq 1 ]; then
     echo "   kept (--keep-driver)"
-elif [ ! -e /Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver ] && [ ! -e /Library/Audio/Plug-Ins/HAL/.MonitorPowerDevice.driver.new ]; then
+elif [ ! -e /Library/Audio/Plug-Ins/HAL/RoomtoneDevice.driver ] && [ ! -e /Library/Audio/Plug-Ins/HAL/.RoomtoneDevice.driver.new ] \
+     && [ ! -e /Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver ]; then
     echo "   not installed"
 elif [ ! -f "$driver_script" ]; then
     echo "   installed, but Driver/uninstall.sh was not found next to this script. Remove it by hand:" >&2
-    echo "     sudo mv /Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver ~/.Trash/" >&2
+    echo "     sudo mv /Library/Audio/Plug-Ins/HAL/RoomtoneDevice.driver ~/.Trash/" >&2
     echo "     sudo killall coreaudiod" >&2
     exit 1
 else
-    echo "   installed: /Library/Audio/Plug-Ins/HAL/MonitorPowerDevice.driver (removed by $driver_script)"
+    echo "   installed: /Library/Audio/Plug-Ins/HAL/RoomtoneDevice.driver (removed by $driver_script)"
 fi
 
 echo "2. Files moved to the Trash"
@@ -140,12 +141,12 @@ fi
 
 echo
 echo "Remaining by hand:"
-echo "  - Drag MonitorPower.app to the Trash (from Applications or wherever you keep it)."
+echo "  - Drag Roomtone.app to the Trash (from Applications or wherever you keep it)."
 [ "$reset_tcc" -eq 1 ] || {
     echo "  - Optional, reset its Microphone and System Audio Recording permissions:"
     echo "      tccutil reset All $bundle_id"
 }
-echo "  - If you turned on \"Open MonitorPower at login\": System Settings → General → Login Items."
+echo "  - If you turned on \"Open Roomtone at login\": System Settings → General → Login Items."
 echo "Check the driver is gone (no output = gone):"
-echo "  system_profiler SPAudioDataType | grep -i 'MonitorPower'"
+echo "  system_profiler SPAudioDataType | grep -i 'Roomtone'"
 exit "$status"

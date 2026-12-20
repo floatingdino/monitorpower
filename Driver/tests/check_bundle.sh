@@ -1,5 +1,5 @@
 #!/bin/bash
-# Static checks on the built MonitorPowerDevice.driver bundle (no install, no coreaudiod).
+# Static checks on the built RoomtoneDevice.driver bundle (no install, no coreaudiod).
 # Usage: check_bundle.sh <bundle dir> <entry point symbol> <factory UUID> [version]
 set -uo pipefail
 
@@ -8,7 +8,7 @@ entry="$2"
 factory="$3"
 version="${4:-}"
 plist="$bundle/Contents/Info.plist"
-exe="$bundle/Contents/MacOS/MonitorPowerDevice"
+exe="$bundle/Contents/MacOS/RoomtoneDevice"
 fail=0
 
 check() { # description, command...
@@ -23,11 +23,11 @@ check() { # description, command...
 
 plist_get() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null; }
 
-check "bundle layout: Contents/{Info.plist,MacOS/MonitorPowerDevice}" test -f "$plist" -a -x "$exe"
+check "bundle layout: Contents/{Info.plist,MacOS/RoomtoneDevice}" test -f "$plist" -a -x "$exe"
 check "Info.plist lints" plutil -lint "$plist"
 check "CFBundlePackageType = BNDL" test "$(plist_get CFBundlePackageType)" = "BNDL"
-check "CFBundleExecutable = MonitorPowerDevice" test "$(plist_get CFBundleExecutable)" = "MonitorPowerDevice"
-check "CFBundleIdentifier = com.monitorpower.driver" test "$(plist_get CFBundleIdentifier)" = "com.monitorpower.driver"
+check "CFBundleExecutable = RoomtoneDevice" test "$(plist_get CFBundleExecutable)" = "RoomtoneDevice"
+check "CFBundleIdentifier = com.roomtone.driver" test "$(plist_get CFBundleIdentifier)" = "com.roomtone.driver"
 check "CFPlugInFactories[$factory] = $entry" test "$(plist_get "CFPlugInFactories:$factory")" = "$entry"
 check "CFPlugInTypes[kAudioServerPlugInTypeUUID] lists the factory" \
     test "$(plist_get "CFPlugInTypes:443ABAB8-E7B3-491A-B985-BEB9187030DB:0")" = "$factory"

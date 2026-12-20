@@ -1,4 +1,4 @@
-# MonitorPower discovery pass (T30)
+# Roomtone discovery pass (T30)
 
 Research only. Nothing here is built or scheduled; the user picks what goes on the backlog. Sources were checked on
 2026-11-30. Third-party pages are summarised in my own words with links. Forum posts are opinions, not studies.
@@ -57,7 +57,7 @@ Fit means fit with the product goal "simple, universal, slot-in".
 - **What.** While bypassed, apply the profile's preamp (or the measured mean level change over 200 Hz–2 kHz) as a
   plain gain, so on and off play at the same loudness. Optionally add a "blind A/B" mode that hides which is which and
   shows the answers at the end.
-- **Why.** `EQRenderer` documents bypass as bit-transparent (`Sources/MPEngine/EQRenderer.swift`). Profiles carry
+- **Why.** `EQRenderer` documents bypass as bit-transparent (`Sources/RTEngine/EQRenderer.swift`). Profiles carry
   −7 dB preamps (`more-profiles.png`), so "off" is much louder. Level matching before any on/off comparison is
   standard advice, because louder reliably wins casual comparisons
   ([Headphonesty room-correction listening guide](https://www.headphonesty.com/2026/01/songs-test-room-correction-system-sound/),
@@ -65,7 +65,7 @@ Fit means fit with the product goal "simple, universal, slot-in".
   Several "room correction sounds worse" reports in forums trace back to unmatched comparisons or to over-correction
   ([AV Nirvana](https://www.avnirvana.com/threads/why-i-caution-against-the-use-of-rew-or-similar-to-calculate-correction-filters-above-transition.3859)).
 - **Fit.** Excellent. It is invisible, needs no new controls, and the toggle stays where it is.
-- **Dependencies and risks.** EQRenderer bypass ramp (MPEngine). The default should be "matched", with a setting for
+- **Dependencies and risks.** EQRenderer bypass ramp (RTEngine). The default should be "matched", with a setting for
   true bit-transparent bypass. The bypass label should say "level-matched".
 
 ### 2. Honest scoring and an explanation of the result — S
@@ -85,8 +85,8 @@ Fit means fit with the product goal "simple, universal, slot-in".
   [REW EQ window help](https://www.roomeqwizard.com/help/help/html/eqwindow.html)), but neither scores the user against
   them.
 - **Fit.** Excellent. It explains rather than adds.
-- **Dependencies and risks.** Needs FitResult to expose its protected/skipped regions (MPFit already computes them
-  for its warnings), plus the verify logic in MPAppKit/mpcal. Conformance tests use their own criteria and should
+- **Dependencies and risks.** Needs FitResult to expose its protected/skipped regions (RTFit already computes them
+  for its warnings), plus the verify logic in RTAppKit/rtcal. Conformance tests use their own criteria and should
   stay unchanged.
 
 ### 3. First-run setup assistant — S–M
@@ -146,7 +146,7 @@ Fit means fit with the product goal "simple, universal, slot-in".
     ([Marantz Dirac manual](https://manuals.marantz.com/DiracLiveRC/ALL/EN/DRDZSYdgbiqwvc.php)).
   - Our bass/tilt sliders exist only in the wizard Setup, before measuring, and changing them means a new fit.
 - **Fit.** Very good. Two familiar controls, no re-measure.
-- **Dependencies and risks.** Profile model (a trim field), EQRenderer program build, preamp recompute (MPFit
+- **Dependencies and risks.** Profile model (a trim field), EQRenderer program build, preamp recompute (RTFit
   headroom helper). It overlaps T28 conceptually. Keep it as a layer, not a retarget, so it also works for imported
   profiles. On small monitors, bass trim must respect the roll-off protection (cap or warn).
 
@@ -154,7 +154,7 @@ Fit means fit with the product goal "simple, universal, slot-in".
 
 - **What.**
   - User-configurable global hotkeys for correction on/off, bypass (A/B) and next profile.
-  - App Intents ("Set MonitorPower profile", "Toggle correction", "Get current profile") for Shortcuts, Focus filters
+  - App Intents ("Set Roomtone profile", "Toggle correction", "Get current profile") for Shortcuts, Focus filters
     and automation.
 - **Why.**
   - SoundSource 6 added keyboard device switching and Shortcuts actions
@@ -190,9 +190,9 @@ Fit means fit with the product goal "simple, universal, slot-in".
   around ([developer's Roon forum thread](https://community.roonlabs.com/t/room-correction-using-your-iphone-and-housecurve/217335?page=28)).
   It is faster and less fiddly than nine numbered spots for a home user.
 - **Fit.** Good for "simple". It is one take instead of N.
-- **Dependencies and risks.** New analysis path in MPMeasure (RTA averaging with a loopback/reference spectrum).
+- **Dependencies and risks.** New analysis path in RTMeasure (RTA averaging with a loopback/reference spectrum).
   There is no phase or IR, so delay and quality reports differ. The noise and SNR logic (T19) needs a counterpart.
-  Simulator support in MPSim is needed for tests.
+  Simulator support in RTSim is needed for tests.
 
 ### 9. "No measurement mic" path: iPhone mic via Continuity — M (research spike first)
 
@@ -216,11 +216,11 @@ Fit means fit with the product goal "simple, universal, slot-in".
     Verified overlap exactly).
   - A smoothing selector (1/3 oct, 1/6 oct, psychoacoustic) for display.
   - Larger hit targets in the PEQ table.
-- **Why.** Only nine accessibility modifiers exist in `Sources/MPAppKit`. The product is chart-driven, so a VoiceOver
+- **Why.** Only nine accessibility modifiers exist in `Sources/RTAppKit`. The product is chart-driven, so a VoiceOver
   user currently gets nothing from the core screens. REW users rely on variable/psychoacoustic smoothing to read
   in-room curves ([AV Nirvana smoothing thread](https://www.avnirvana.com/threads/which-smoothing-to-use-before-autoeq.17339/)).
 - **Fit.** Good. No new concepts.
-- **Dependencies and risks.** MPAppKit views only. Previews need regenerating.
+- **Dependencies and risks.** RTAppKit views only. Previews need regenerating.
 
 ### 11. Auto-bypass or exclusion during calls — M
 
@@ -269,7 +269,7 @@ Fit means fit with the product goal "simple, universal, slot-in".
   ([EQer](https://www.gingerbeardman.com/apps/eqer/)). Home listening at low level is where a corrected but thin
   sound gets noticed.
 - **Fit.** Moderate. It is "set once", but it is an extra concept.
-- **Dependencies and risks.** Device volume-change listener (MPAudio). Some devices have no software volume.
+- **Dependencies and risks.** Device volume-change listener (RTAudio). Some devices have no software volume.
   Glitch-free program updates exist.
 
 ### 15. Output ceiling and hearing-safety cap for headphones — S
@@ -333,20 +333,20 @@ IDs start at T31, so they won't collide with T29 (mentioned as reserved but not 
 
 | ID | Status | Deps | Owns | Task |
 |---|---|---|---|---|
-| T31 | proposed | T12 | `Sources/MPEngine`, `Sources/MPAppKit` | Loudness-matched bypass: while bypassed, apply the active program's preamp (or its measured mean 200 Hz–2 kHz level change) as a ramped gain so on/off compare at equal loudness. Default on, setting for bit-transparent bypass, label "level-matched". Optional blind A/B mode (hidden labels, reveal after N trials). Tests: rendered RMS on/off within 0.5 dB on pink noise for a −7 dB preamp profile; ramp stays click-free. |
-| T32 | proposed | T21 | `Sources/MPFit`, `Sources/MPAppKit`, `Sources/mpcal` | Honest scoring: expose protected roll-off and skipped-null regions from `FitResult`. Fit RMS and verify pass/fail assess only the correctable band (trusted range minus protected regions); other octaves are "left alone by design". Shade these regions on the plots with one-line reasons, plus a plain-language change summary (largest peaks tamed, dips left alone). `mpcal fit/verify` JSON gains the same fields. Conformance criteria unchanged. |
-| T33 | proposed | T14, T24 | `Sources/MPAppKit` | First-run setup assistant: three questions (speakers or headphones / measurement mic available / which output), routes to Measure, Headphones or a "no mic yet" page. Readiness checklist (System Audio Recording + Microphone state, sample-rate match, hog/aggregate default output, cal file). Skippable, plays nothing, never prompts by itself. Preview renders + view-model tests. |
-| T34 | proposed | T14 | `Sources/MPAppKit`, `Sources/MPMeasure` | Guided multi-position measurement: position map (centre first, 30–50 cm spacing, mic-angle reminder matching the cal orientation), live overlay of each position, per-position consistency check (flag >6 dB spread above 1 kHz), redo or drop a position, "centre only" quick mode. Keep per-position responses in the profile snapshot. |
-| T35 | proposed | T12, T09 | `Sources/MPProfile`, `Sources/MPEngine`, `Sources/MPAppKit` | Preference trims: per-profile bass (low shelf ±6 dB) and treble (high shelf/tilt ±3 dB) applied after the fitted EQ, live from the menu and the Profiles editor; preamp/headroom recomputed; bass trim capped by the roll-off protection region; reset to target. Works for imported profiles too. Exported as extra filters. |
-| T36 | proposed | T14 | `Sources/MPAppKit`, `Sources/MonitorPowerApp` | Global hotkeys (Carbon hot keys, no Accessibility permission) for correction on/off, bypass and next profile; App Intents for Shortcuts (toggle correction, set/get profile, toggle bypass). |
-| T37 | proposed | T28 | `Sources/MPProfile`, `Sources/MPAppKit` | Measurement history per output: keep every saved measurement (date, mic, positions, quality), overlay any two on the plots, drift warning when a re-measure differs from the profile snapshot by >3 dB in the corrected band. |
-| T38 | proposed | T19, T08 | `Sources/MPMeasure`, `Sources/MPSim`, `Sources/MPAppKit` | Moving-mic measurement: continuous pink noise at the checked level, a 20–30 s averaged RTA referenced to the loopback/played spectrum while the user moves the mic, live spectrum + progress, SNR/quality counterpart to T19, result feeds Result/Fit. Simulator support for tests. |
-| T39 | proposed (spike first) | T26 | `docs/`, then `Sources/MPAudio`, `Sources/MPCurves` | iPhone-as-mic spike: check whether a Continuity iPhone microphone input is free of voice processing/AGC, its latency and clock behaviour, and the accuracy of a T26-derived calibration. Go/no-go report; if go, wizard support with an accuracy notice. |
-| T40 | proposed | T14 | `Sources/MPAppKit` | Chart accessibility: VoiceOver chart descriptors and text summaries for every plot, Audio Graph support, colour-blind-safe palette with distinct dashes for every series, display smoothing selector (1/3, 1/6, psychoacoustic), larger PEQ table hit targets. Regenerate previews. |
-| T41 | proposed | T16 | `Sources/MPEngine`, `Sources/MPAudio`, `Sources/MPAppKit` | Calls: detect active call apps / voice-processing clients; either exclude them from the tap or bypass correction while a call is active ("Paused for call" in the menu); user setting. Needs live tap verification first. |
-| T42 | proposed | T16 | `Sources/MPAudio`, `Sources/MPAppKit` | Coverage indicator: menu line and popover listing audio-producing processes not being corrected (hog mode, excluded, unsupported default output), each with a fix. |
-| T43 | proposed | T12, T23 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-channel level, delay (0–10 ms) and polarity trims in a profile, pre-filled from the L/R wizard's loopback-referenced distances; realtime-safe delay line; EAPO `Delay:` / CamillaDSP Delay import and export instead of skipping. |
-| T44 | proposed | T12 | `Sources/MPEngine`, `Sources/MPAudio`, `Sources/MPAppKit` | Optional volume-dependent loudness compensation: reads (never sets) the output device volume, applies an equal-loudness shelf pair that grows below a user-set reference volume; glitch-free updates. |
-| T45 | proposed | T12 | `Sources/MPEngine`, `Sources/MPProfile`, `Sources/MPAppKit` | Per-profile output ceiling (limiter threshold) with a "headphone safety" preset. |
-| T46 | proposed | T14 | `Sources/MPAppKit` | "Export report…": one self-contained HTML page per profile (plots, filters, mic/cal, positions, quality, verify), with no user file paths. |
+| T31 | proposed | T12 | `Sources/RTEngine`, `Sources/RTAppKit` | Loudness-matched bypass: while bypassed, apply the active program's preamp (or its measured mean 200 Hz–2 kHz level change) as a ramped gain so on/off compare at equal loudness. Default on, setting for bit-transparent bypass, label "level-matched". Optional blind A/B mode (hidden labels, reveal after N trials). Tests: rendered RMS on/off within 0.5 dB on pink noise for a −7 dB preamp profile; ramp stays click-free. |
+| T32 | proposed | T21 | `Sources/RTFit`, `Sources/RTAppKit`, `Sources/rtcal` | Honest scoring: expose protected roll-off and skipped-null regions from `FitResult`. Fit RMS and verify pass/fail assess only the correctable band (trusted range minus protected regions); other octaves are "left alone by design". Shade these regions on the plots with one-line reasons, plus a plain-language change summary (largest peaks tamed, dips left alone). `rtcal fit/verify` JSON gains the same fields. Conformance criteria unchanged. |
+| T33 | proposed | T14, T24 | `Sources/RTAppKit` | First-run setup assistant: three questions (speakers or headphones / measurement mic available / which output), routes to Measure, Headphones or a "no mic yet" page. Readiness checklist (System Audio Recording + Microphone state, sample-rate match, hog/aggregate default output, cal file). Skippable, plays nothing, never prompts by itself. Preview renders + view-model tests. |
+| T34 | proposed | T14 | `Sources/RTAppKit`, `Sources/RTMeasure` | Guided multi-position measurement: position map (centre first, 30–50 cm spacing, mic-angle reminder matching the cal orientation), live overlay of each position, per-position consistency check (flag >6 dB spread above 1 kHz), redo or drop a position, "centre only" quick mode. Keep per-position responses in the profile snapshot. |
+| T35 | proposed | T12, T09 | `Sources/RTProfile`, `Sources/RTEngine`, `Sources/RTAppKit` | Preference trims: per-profile bass (low shelf ±6 dB) and treble (high shelf/tilt ±3 dB) applied after the fitted EQ, live from the menu and the Profiles editor; preamp/headroom recomputed; bass trim capped by the roll-off protection region; reset to target. Works for imported profiles too. Exported as extra filters. |
+| T36 | proposed | T14 | `Sources/RTAppKit`, `Sources/RoomtoneApp` | Global hotkeys (Carbon hot keys, no Accessibility permission) for correction on/off, bypass and next profile; App Intents for Shortcuts (toggle correction, set/get profile, toggle bypass). |
+| T37 | proposed | T28 | `Sources/RTProfile`, `Sources/RTAppKit` | Measurement history per output: keep every saved measurement (date, mic, positions, quality), overlay any two on the plots, drift warning when a re-measure differs from the profile snapshot by >3 dB in the corrected band. |
+| T38 | proposed | T19, T08 | `Sources/RTMeasure`, `Sources/RTSim`, `Sources/RTAppKit` | Moving-mic measurement: continuous pink noise at the checked level, a 20–30 s averaged RTA referenced to the loopback/played spectrum while the user moves the mic, live spectrum + progress, SNR/quality counterpart to T19, result feeds Result/Fit. Simulator support for tests. |
+| T39 | proposed (spike first) | T26 | `docs/`, then `Sources/RTAudio`, `Sources/RTCurves` | iPhone-as-mic spike: check whether a Continuity iPhone microphone input is free of voice processing/AGC, its latency and clock behaviour, and the accuracy of a T26-derived calibration. Go/no-go report; if go, wizard support with an accuracy notice. |
+| T40 | proposed | T14 | `Sources/RTAppKit` | Chart accessibility: VoiceOver chart descriptors and text summaries for every plot, Audio Graph support, colour-blind-safe palette with distinct dashes for every series, display smoothing selector (1/3, 1/6, psychoacoustic), larger PEQ table hit targets. Regenerate previews. |
+| T41 | proposed | T16 | `Sources/RTEngine`, `Sources/RTAudio`, `Sources/RTAppKit` | Calls: detect active call apps / voice-processing clients; either exclude them from the tap or bypass correction while a call is active ("Paused for call" in the menu); user setting. Needs live tap verification first. |
+| T42 | proposed | T16 | `Sources/RTAudio`, `Sources/RTAppKit` | Coverage indicator: menu line and popover listing audio-producing processes not being corrected (hog mode, excluded, unsupported default output), each with a fix. |
+| T43 | proposed | T12, T23 | `Sources/RTEngine`, `Sources/RTProfile`, `Sources/RTAppKit` | Per-channel level, delay (0–10 ms) and polarity trims in a profile, pre-filled from the L/R wizard's loopback-referenced distances; realtime-safe delay line; EAPO `Delay:` / CamillaDSP Delay import and export instead of skipping. |
+| T44 | proposed | T12 | `Sources/RTEngine`, `Sources/RTAudio`, `Sources/RTAppKit` | Optional volume-dependent loudness compensation: reads (never sets) the output device volume, applies an equal-loudness shelf pair that grows below a user-set reference volume; glitch-free updates. |
+| T45 | proposed | T12 | `Sources/RTEngine`, `Sources/RTProfile`, `Sources/RTAppKit` | Per-profile output ceiling (limiter threshold) with a "headphone safety" preset. |
+| T46 | proposed | T14 | `Sources/RTAppKit` | "Export report…": one self-contained HTML page per profile (plots, filters, mic/cal, positions, quality, verify), with no user file paths. |
 | T47 | proposed (after T25) | T25, T43 | TBD | 2.1 subwoofer integration: separate sub/mains measurement, suggested crossover, sub delay/polarity for the best summed response across positions, summed EQ. Research first. |

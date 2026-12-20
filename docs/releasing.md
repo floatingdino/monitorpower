@@ -1,6 +1,6 @@
-# Releasing MonitorPower (T65)
+# Releasing Roomtone (T65)
 
-How downloadable builds get onto <https://github.com/floatingdino/monitorpower/releases>, the page the app's
+How downloadable builds get onto <https://github.com/floatingdino/roomtone/releases>, the page the app's
 Options → Settings → About "Check for updates…" link opens.
 
 Pieces:
@@ -20,11 +20,11 @@ release](#before-the-first-public-release) first: there are open blockers.
 ## Versions
 
 - **App version** = `VERSION`. The tag is `v<VERSION>`. `CFBundleShortVersionString` is the version;
-  `CFBundleVersion` (the build number) is the commit count (`git rev-list --count HEAD`), and `MPGitCommit` is the short
+  `CFBundleVersion` (the build number) is the commit count (`git rev-list --count HEAD`), and `RTGitCommit` is the short
   commit hash. The About section shows "0.1.0 (57)".
   `scripts/bundle.sh` currently takes the short version from the latest git tag; `release.sh` checks the built
   Info.plist and, when the tag doesn't exist yet, stamps `VERSION` in and re-signs the copy it packages.
-- **Driver version** is the driver's own semver in `Driver/CMakeLists.txt` (`project(MonitorPowerDevice VERSION …)`),
+- **Driver version** is the driver's own semver in `Driver/CMakeLists.txt` (`project(RoomtoneDevice VERSION …)`),
   compiled into the driver and used by the app to detect an outdated driver (T64). It changes only when the driver
   changes; bump it then and say "reinstall the driver" in the changelog. The release notes print it.
 - Pre-releases: `0.2.0-beta.1` style versions become GitHub pre-releases.
@@ -36,9 +36,9 @@ release](#before-the-first-public-release) first: there are open blockers.
 
 | File | Contents |
 |---|---|
-| `MonitorPower-<v>.zip` | `MonitorPower.app`, made with `ditto -c -k --keepParent` (keeps the signature and permissions). |
-| `MonitorPower-<v>.dmg` | `hdiutil` UDZO image: `MonitorPower.app`, an `Applications` link, `Audio Driver (optional)/` (the driver folder below) and `Read Me.txt`. |
-| `MonitorPower-Driver-<v>.zip` | Folder `MonitorPower-Driver-<v>/` with `install.sh`, `uninstall.sh`, `build/MonitorPowerDevice.driver`, `README.txt`. The `build/` sub-folder is where `Driver/install.sh` looks for the bundle, so the scripts ship unmodified. |
+| `Roomtone-<v>.zip` | `Roomtone.app`, made with `ditto -c -k --keepParent` (keeps the signature and permissions). |
+| `Roomtone-<v>.dmg` | `hdiutil` UDZO image: `Roomtone.app`, an `Applications` link, `Audio Driver (optional)/` (the driver folder below) and `Read Me.txt`. |
+| `Roomtone-Driver-<v>.zip` | Folder `Roomtone-Driver-<v>/` with `install.sh`, `uninstall.sh`, `build/RoomtoneDevice.driver`, `README.txt`. The `build/` sub-folder is where `Driver/install.sh` looks for the bundle, so the scripts ship unmodified. |
 | `SHA256SUMS.txt` | `shasum -a 256` of the three downloads. Check with `shasum -a 256 -c SHA256SUMS.txt`. |
 | `RELEASE_NOTES.md` | The changelog section, a download list, the minimum macOS / architecture, an "Opening the app" paragraph matching how the build was signed, and the build number, commit and driver version. |
 
@@ -59,12 +59,12 @@ app would need `--arch arm64 --arch x86_64` in `bundle.sh`'s `swift build` call.
 4. Dry run: `scripts/release.sh 0.1.0 --dry-run`. It checks semver, `VERSION`, the dated changelog section, a clean
    tree, an existing tag (must point at HEAD), the signing identity, `cmake`, `ditto`/`hdiutil`, and prints the plan.
 5. Build. Pick one route:
-   - **On GitHub (recommended once the repo is pushed).** Push `main`, then `git tag -a v0.1.0 -m "MonitorPower 0.1.0"`
+   - **On GitHub (recommended once the repo is pushed).** Push `main`, then `git tag -a v0.1.0 -m "Roomtone 0.1.0"`
      and `git push origin v0.1.0`. The Release workflow tests, builds, and creates a **draft** release with the
      artefacts. To rehearse without a tag: Actions → Release → Run workflow, version `0.1.0` (dry run; the files are
      kept as a workflow artifact for 7 days).
    - **Locally.** `scripts/release.sh 0.1.0` (ad-hoc) or
-     `scripts/release.sh 0.1.0 --sign "Developer ID Application: Name (TEAMID)" --notarize monitorpower-notary`.
+     `scripts/release.sh 0.1.0 --sign "Developer ID Application: Name (TEAMID)" --notarize roomtone-notary`.
      Add `--publish` to have it ask you to type the version, then tag, push the tag and create a draft release with
      `gh`. The tag push also starts the workflow, which sees the existing release and leaves its files alone.
 6. Open the draft on GitHub, check the notes and files (download the zip on another Mac if you can), and click
@@ -72,7 +72,7 @@ app would need `--arch arm64 --arch x86_64` in `bundle.sh`'s `swift build` call.
 
 Local-build notes:
 
-- `scripts/bundle.sh` always writes `dist/MonitorPower.app`. `release.sh` moves an existing one aside first and puts it
+- `scripts/bundle.sh` always writes `dist/Roomtone.app`. `release.sh` moves an existing one aside first and puts it
   back when it finishes, so your day-to-day signed build survives. The release build uses its own SwiftPM scratch
   directory (`.build-release`).
 - `Driver/build.sh` builds into `Driver/build/` (the same place `Driver/install.sh` installs from), so after a release
@@ -91,7 +91,7 @@ Local-build notes:
 The only entitlement is `com.apple.security.device.audio-input` (microphone under hardened runtime). The app is not
 sandboxed. System Audio Recording has no entitlement; it is a TCC permission granted by the user.
 
-A self-signed identity (the "MonitorPower (Dev)" one used on the development Mac) keeps TCC grants stable across local
+A self-signed identity (the "Roomtone (Dev)" one used on the development Mac) keeps TCC grants stable across local
 rebuilds, but Gatekeeper treats it like ad-hoc for downloads. Don't use it for releases.
 
 The driver: `docs/driver.md` (Signing and distribution) describes the fully supported route for a system audio plug-in,
@@ -112,11 +112,11 @@ Add these under Settings → Secrets and variables → Actions. With none of the
 | `NOTARY_PASSWORD` | An **app-specific password** for that Apple ID (not the account password) | account.apple.com → Sign-In and Security → App-Specific Passwords. |
 
 In CI the certificate goes into a temporary keychain created for the job and deleted at the end; the notary
-credentials are stored in that keychain as the profile `monitorpower-notary` (`MP_NOTARY_KEYCHAIN` tells
+credentials are stored in that keychain as the profile `roomtone-notary` (`RT_NOTARY_KEYCHAIN` tells
 `release.sh` where it is). Notarisation runs only when the certificate secrets are present too.
 
 For local notarisation, store a profile once:
-`xcrun notarytool store-credentials monitorpower-notary --apple-id you@example.com --team-id TEAMID` (it asks for
+`xcrun notarytool store-credentials roomtone-notary --apple-id you@example.com --team-id TEAMID` (it asks for
 the app-specific password and keeps it in your login keychain).
 
 ## What an un-notarised download means for users
@@ -124,16 +124,16 @@ the app-specific password and keeps it in your login keychain).
 Put this in front of people who download an ad-hoc build (the release notes say it automatically):
 
 - **First open is blocked.** Files downloaded by a browser carry a quarantine flag; Gatekeeper refuses to open an
-  app that isn't notarised ("Apple could not verify 'MonitorPower' is free of malware…"). To open it anyway: try to
-  open MonitorPower once and dismiss the message, then go to **System Settings → Privacy & Security**, scroll to
-  Security, find the line about MonitorPower and click **Open Anyway**, then confirm with your password or Touch ID.
+  app that isn't notarised ("Apple could not verify 'Roomtone' is free of malware…"). To open it anyway: try to
+  open Roomtone once and dismiss the message, then go to **System Settings → Privacy & Security**, scroll to
+  Security, find the line about Roomtone and click **Open Anyway**, then confirm with your password or Touch ID.
   macOS 15 and later no longer offer the old Control-click → Open shortcut for this.
 - **Permissions may reset with every new build.** Microphone and System Audio Recording grants are tied to the app's
   code signature. Ad-hoc signatures differ on every build, so after updating, macOS may ask again (or the app shows
   "Allow System Audio Recording" while audio plays uncorrected). Old entries can be removed in System Settings →
   Privacy & Security. A Developer ID signature keeps grants across updates.
 - **The driver install needs an admin password** and restarts Core Audio (all sound stops for a few seconds). Run it
-  from Terminal: `cd` into the unzipped `MonitorPower-Driver-<v>` folder and `bash install.sh` (it shows the plan and
+  from Terminal: `cd` into the unzipped `Roomtone-Driver-<v>` folder and `bash install.sh` (it shows the plan and
   asks first). For an ad-hoc download, clear the quarantine flag on the folder before installing:
   `xattr -dr com.apple.quarantine .` (unverified whether Core Audio rejects a quarantined plug-in, so do it to be
   safe). `bash uninstall.sh`, or Options → Uninstall in the app, removes it.
@@ -147,7 +147,7 @@ the owner's decisions:
 1. **Project licence undecided** (`LICENSES.md`, README). With no licence, all rights are reserved: people may download
    the binary but have no licence to use, modify or redistribute the code. Choose a licence (or state terms for the
    binaries) before publishing.
-2. **Bundled Harman target CSVs** (`Sources/MPCurves/Resources/harman-*.csv`) are copies of AutoEq's digitisation of
+2. **Bundled Harman target CSVs** (`Sources/RTCurves/Resources/harman-*.csv`) are copies of AutoEq's digitisation of
    Harman research curves with **no licence** for the data; BACKLOG and `LICENSES.md` flag them as a redistribution
    risk. Replace them with fetch-on-demand from AutoEq or curves digitised from the published papers before shipping
    them in a public download.
@@ -157,7 +157,7 @@ the owner's decisions:
 4. **Signing.** Without a paid Developer ID and notarisation, every user meets the Gatekeeper block above and the
    permission resets. Decide whether to enrol.
 5. **Third-party notices.** The driver bundle already carries libASPL's three notices
-   (`Contents/Resources/Licenses/libASPL/`). The app bundles `ATTRIBUTION.md` next to the target CSVs. `mpcal` is not
+   (`Contents/Resources/Licenses/libASPL/`). The app bundles `ATTRIBUTION.md` next to the target CSVs. `rtcal` is not
    shipped, so swift-argument-parser's Apache-2.0 text is not needed in the downloads.
 6. **Push.** The workflows, `VERSION` and `CHANGELOG.md` only take effect once they are committed and pushed to
    `main` on GitHub; when to push is the owner's call.

@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: libASPL device/stream/handler subclasses.
+// Roomtone virtual audio device: libASPL device/stream/handler subclasses.
 
 #pragma once
 
@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 
-namespace mpdev {
+namespace rtdev {
 
 enum class Role
 {
@@ -163,4 +163,4 @@ private:
     aspl::MuteControl* mute_ = nullptr;
 };
 
-} // namespace mpdev
+} // namespace rtdev

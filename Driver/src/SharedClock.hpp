@@ -1,6 +1,6 @@
-// MonitorPower virtual audio device: clock shared by the two devices of a loopback pair.
+// Roomtone virtual audio device: clock shared by the two devices of a loopback pair.
 //
-// Both devices of a pair (e.g. "MonitorPower Mic" and its hidden "Mic Feed") must agree on
+// Both devices of a pair (e.g. "Roomtone Mic" and its hidden "Mic Feed") must agree on
 // what sample time T means, otherwise the ring cannot line up writes and reads. libASPL's
 // stock clock anchors each device separately at its own StartIO, so we replace it with
 // one anchor per pair: zero time stamps are a pure function of (anchor host time, rate,
@@ -20,7 +20,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace mpdev {
+namespace rtdev {
 
 struct ClockSnapshot
 {
@@ -105,4 +105,4 @@ private:
     std::atomic<std::uint32_t> epoch_{0}; // 0 = never started; ring treats it as invalid
 };
 
-} // namespace mpdev
+} // namespace rtdev

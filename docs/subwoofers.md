@@ -15,12 +15,12 @@ R ─┼─ [high-pass, if "high-pass mains"] ─ main EQ ───────�
    └─ (L + R) / 2 ─ low-pass ─ sub EQ ─ sub level, delay, polarity ───────────────► sub output channel(s)
 ```
 
-- Stored in the profile as `bassManagement` (`Sources/MPProfile/BassManagement.swift`): crossover frequency and
+- Stored in the profile as `bassManagement` (`Sources/RTProfile/BassManagement.swift`): crossover frequency and
   slope, whether the mains are high-passed, and per sub its device output channel, its own EQ, level (−20…+10 dB),
   delay (0–10 ms) and polarity. Absent (nil) on every existing profile; not part of any fit, so retargeting keeps it.
 - The sub signal is the mono average of left and right, so a centred bass note plays at the same level from the sub
   as from the mains. LFE channels of multichannel content are not used (see "Not built").
-- **Crossover** (`Sources/MPCore/Crossover.swift`): Linkwitz–Riley 12, 24 (default) and 48 dB/oct, and Butterworth
+- **Crossover** (`Sources/RTCore/Crossover.swift`): Linkwitz–Riley 12, 24 (default) and 48 dB/oct, and Butterworth
   12 dB/oct, 30–250 Hz (default 80 Hz). LR4 and LR8 sum flat with the sub in the same polarity; LR2 and BW2 need the
   sub inverted (their outputs are 180° apart), which the alignment step finds on its own.
 
@@ -59,9 +59,9 @@ rendered channel.
 
 Mains and sub are measured separately at the listening position, each full range (no crossover), with the loopback
 timing reference, so both responses share one time base and keep their phase (T20 `phaseReference: .timingReference`).
-`mpcal measure --out-channel <sub channel>` already does this.
+`rtcal measure --out-channel <sub channel>` already does this.
 
-`SubwooferAlignment` (`Sources/MPFit`) then picks the sub's level, delay and polarity:
+`SubwooferAlignment` (`Sources/RTFit`) then picks the sub's level, delay and polarity:
 
 1. **Level**: the sub's mean level in the octave below the crossover is matched to the mains' mean level in the
    octave above it.

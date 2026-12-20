@@ -1,14 +1,14 @@
 import Foundation
-import MPCore
-import MPCurves
-import MPFit
-import MPMeasure
-import MPProfile
-import MPSim
+import RTCore
+import RTCurves
+import RTFit
+import RTMeasure
+import RTProfile
+import RTSim
 import XCTest
 
 /// Which IR window should room fitting use? (T08 found the then-default 500 ms half-Hann gate
-/// smooths high-Q LF modes; T20 made the recommended Tukey gate MPMeasure's default.) For every room scenario and window option this measures, fits the `.room`
+/// smooths high-Q LF modes; T20 made the recommended Tukey gate RTMeasure's default.) For every room scenario and window option this measures, fits the `.room`
 /// preset to a flat target, and scores against the sim's ground truth:
 ///
 /// - `lf`: measured vs steady-state truth (incl. reverberant tail, mic removed), 20–300 Hz, 1/12 oct

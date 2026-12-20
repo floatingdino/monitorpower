@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: on-demand publishing of the devices (T64).
+// Roomtone virtual audio device: on-demand publishing of the devices (T64).
 
 #include "Presence.hpp"
 
@@ -9,7 +9,7 @@
 #include <csignal>
 #include <string>
 
-namespace mpdev {
+namespace rtdev {
 
 namespace {
 
@@ -83,7 +83,7 @@ thread_local pid_t t_clientPID = 0;
 
 PresenceController::PresenceController(Hooks hooks)
     : hooks_(std::move(hooks))
-    , queue_(dispatch_queue_create("com.monitorpower.driver.presence", DISPATCH_QUEUE_SERIAL))
+    , queue_(dispatch_queue_create("com.roomtone.driver.presence", DISPATCH_QUEUE_SERIAL))
     , tracker_(kPresenceMinTTL, kPresenceMaxTTL, kPresenceDefaultTTL)
 {
 }
@@ -227,14 +227,14 @@ void PresenceController::UpdateTimer()
 }
 
 // ---------------------------------------------------------------------------------------
-// MonitorPowerPlugin
+// RoomtonePlugin
 
-pid_t MonitorPowerPlugin::CurrentClientPID()
+pid_t RoomtonePlugin::CurrentClientPID()
 {
     return t_clientPID;
 }
 
-OSStatus MonitorPowerPlugin::SetPropertyData(AudioObjectID objectID,
+OSStatus RoomtonePlugin::SetPropertyData(AudioObjectID objectID,
     pid_t clientPID,
     const AudioObjectPropertyAddress* address,
     UInt32 qualifierDataSize,
@@ -256,8 +256,8 @@ void RegisterPresenceProperties(aspl::Plugin& plugin, std::shared_ptr<PresenceCo
     plugin.RegisterCustomProperty(kPropertyPresence,
         info,
         std::function<void(CFPropertyListRef)>([controller](CFPropertyListRef value) {
-            controller->HandleSet(value, MonitorPowerPlugin::CurrentClientPID());
+            controller->HandleSet(value, RoomtonePlugin::CurrentClientPID());
         }));
 }
 
-} // namespace mpdev
+} // namespace rtdev

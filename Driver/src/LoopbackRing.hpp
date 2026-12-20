@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: lock-free loopback ring.
+// Roomtone virtual audio device: lock-free loopback ring.
 //
 // Frames are addressed by absolute device sample time. A frame written for sample time T
 // is returned by a read of sample time T (and only T, within the same clock epoch).
@@ -20,7 +20,7 @@
 #include <cstring>
 #include <memory>
 
-namespace mpdev {
+namespace rtdev {
 
 class LoopbackRing
 {
@@ -147,4 +147,4 @@ private:
     std::unique_ptr<std::atomic<std::uint64_t>[]> stamps_;
 };
 
-} // namespace mpdev
+} // namespace rtdev

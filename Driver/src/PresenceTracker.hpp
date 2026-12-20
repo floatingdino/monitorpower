@@ -1,4 +1,4 @@
-// MonitorPower virtual audio device: who has announced that MonitorPower.app is running.
+// Roomtone virtual audio device: who has announced that Roomtone.app is running.
 //
 // The devices exist only while at least one announcer is alive (T64, docs/driver.md
 // "On-demand devices"). An announcer is keyed by process ID; each announce (the app
@@ -16,7 +16,7 @@
 #include <map>
 #include <optional>
 
-namespace mpdev {
+namespace rtdev {
 
 class PresenceTracker
 {
@@ -104,4 +104,4 @@ private:
     std::map<std::int32_t, std::uint64_t> announcers_; // pid -> deadline (ns)
 };
 
-} // namespace mpdev
+} // namespace rtdev

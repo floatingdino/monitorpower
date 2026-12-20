@@ -33,7 +33,7 @@ struct MPCal: ParsableCommand {
         subcommands: [
             DevicesCommand.self, TargetsCommand.self, MeasureCommand.self, AnalyzeCommand.self,
             AverageCommand.self, FitCommand.self, ProfileCommand.self, VerifyCommand.self,
-            MicCalCommand.self, HistoryCommand.self,
+            MicCalCommand.self, HistoryCommand.self, SubCommand.self,
         ])
 
     static func main() {

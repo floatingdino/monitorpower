@@ -86,6 +86,7 @@ rtcal miccal derive|measure        Derive a cal file for an uncalibrated mic fro
 rtcal profile list|show|delete|rename|duplicate|import|export|assign|unassign|bypass|resolve|default
 rtcal profile autoeq search|import
 rtcal history list|show|compare|delete|add   Measurement history per output, drift check
+rtcal sub show|set|remove|align    Subwoofers and crossover of a profile; align a sub from two measurements
 ```
 
 There is no `simulate` command (BACKLOG's T11 row notes it was dropped).
@@ -603,6 +604,41 @@ output's oldest. Entries are referenced by id, a unique id prefix, or `latest`.
 | `history compare <A> --profile <p>` | Drift check: A against the measurement the profile was fitted to, inside its corrected band; prints "… consider refitting" over 3 dB, else "no drift". |
 | `history delete <entry> [--permanent]` | To the Trash by default. `latest` is refused (name the entry). |
 | `history add <file> [<right file>] [--label …] [output options]` | Adds measurement file(s) (one, or left then right) to the history; the output comes from the files' capture info unless given. |
+
+### sub
+
+Subwoofers of a stored profile (SB6; design in [subwoofers.md](subwoofers.md)). A profile drives its main pair plus up
+to 4 subwoofers on other output channels of the same device: each sub gets the mean of left and right through the
+crossover low-pass (and its own EQ, level, delay and polarity); the mains are high-passed unless
+`--no-high-pass-mains`. The crossover and the subs' level, delay and polarity stay on while correction is bypassed.
+Every command prints the profile's bass management afterwards (JSON: `profile`, `active`, `crossoverHz`, `slope`,
+`highPassMains`, `subwoofers[]`, `mainsDelayMS`, `summary`).
+
+| Command | What it does |
+|---|---|
+| `sub show <profile>` | Default subcommand. |
+| `sub set <profile> [--index i] [--channel ch] [--name …] [--crossover Hz] [--slope lr2\|lr4\|lr8\|bw2] [--[no-]high-pass-mains] [--level dB] [--delay ms] [--[no-]invert]` | Changes sub `i` (default 0) and the crossover; options not given keep their value. `--index` one past the last sub adds one and needs `--channel` (0-based device output). Two subs on one output are refused. Negative values need `=`: `--level=-4.5`. |
+| `sub remove <profile> --index i\|--all` | Removing the last sub removes bass management. |
+| `sub align <profile> --mains m.json --sub s.json [--index i] [--apply]` | Finds the sub's level, delay and polarity (see below). |
+
+`sub align` needs two full-range measurements at the listening position, the mains (both or one) and the sub alone,
+each taken with the same loopback timing reference (`measure --loopback-channel`, cable output driven too): files without phase or without
+`acousticDelaySeconds` are refused (exit 1, `no-phase` / `no-timing-reference`). Each file's phase is put back on the
+loopback's time base, then every relative delay within ±10 ms (0.02 ms steps) and both polarities are tried against the
+profile's crossover; the one whose predicted sum loses least against a perfect sum over fc/2…2fc wins. The level
+matches the sub's octave below the crossover to the mains' octave above it. A sub that arrives late delays the mains
+instead: with `--apply` the earlier main gets that delay and the other keeps its own left/right offset (so applying
+twice changes nothing). JSON: `levelDB`, `relativeDelayMS` (+ delays the sub, − the mains), `subDelayMS`,
+`mainsDelayMS`, `inverted`, `lossDB`, `worstLossDB`, `worstLossHz`, `otherPolarityLossDB`, `predictedSum`, `warnings`,
+`applied`, `profile`.
+
+```sh
+rtcal sub set Desk --channel 2 --crossover 80 --slope lr4
+# loopback cable: output 3 → input 1; mic on input 0; mains on outputs 0,1; sub on output 2
+rtcal measure … --out-channel 0,1,3 --in-channel 0 --loopback-channel 1 --save mains.json
+rtcal measure … --out-channel 2,3 --in-channel 0 --loopback-channel 1 --save sub.json
+rtcal sub align Desk --mains mains.json --sub sub.json --apply
+```
 
 ---
 

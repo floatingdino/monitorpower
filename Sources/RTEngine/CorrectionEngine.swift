@@ -401,6 +401,11 @@ public final class CorrectionEngine: @unchecked Sendable {
         public var tapFallbackReason: String?
         /// The output stream tapped (device-stream taps only): tap channel k = device channel `firstChannel + k`.
         public var tapStream: AudioDeviceStreamChannels?
+        /// SB4: device channels the running stream writes as subwoofers (after the main channels); empty = none.
+        public var subwooferChannels: [Int] = []
+        /// SB4: why subwoofers of the active profile are not rendered (channel not on the device, overlapping the main
+        /// pair or an enabled pair, repeated).
+        public var subwooferProblems: [String] = []
 
         public init(phase: Phase = .stopped, output: OutputInfo? = nil, sampleRate: Double = 0, tapSampleRate: Double = 0,
                     tapChannels: Int = 0, activeProfileID: UUID? = nil, bypassed: Bool = false, cycles: Int = 0,
@@ -472,6 +477,11 @@ public final class CorrectionEngine: @unchecked Sendable {
     private var runningTap: TapAttempt?
     /// Pair problems from the settings alone (without notes about the running tap).
     private var settingsPairProblems: [String] = []
+    /// SB4: the profile last applied with ``apply(profile:assignmentBypassed:)`` (nil after a raw ``apply(eq:alignment:profileID:)``),
+    /// re-applied on a rebuild when it has subwoofers and no ``ProfileProvider`` is installed.
+    private var appliedProfile: Profile?
+    /// SB4: subwoofer channels of the current main program (what the next stream build allocates).
+    private var plannedSubChannels: [Int] = []
 
     /// The tap a rebuild builds: the source actually used, its kind, the tapped stream and any fallback reason.
     struct TapAttempt {
@@ -530,21 +540,87 @@ public final class CorrectionEngine: @unchecked Sendable {
     }
 
     /// Apply a profile (its effective stereo EQ). `nil` = flat. Crossfades on the audio thread.
+    ///
+    /// SB4: the profile's subwoofers that the output can render are added to the primary output (see
+    /// ``subwooferPlan(for:output:pairs:)``); a change in which channels they use rebuilds the stream.
     public func apply(profile: Profile?, assignmentBypassed: Bool = false) throws {
-        try renderer.setProfile(profile)
-        queue.sync {
+        try queue.sync {
+            appliedProfile = profile
+            let rebuildNeeded = try applyMainProfileLocked(profile)
             profileID = profile?.id
             assignmentBypass = assignmentBypassed
             renderer.setBypass(userBypass || assignmentBypass)
+            if rebuildNeeded { applyPairSettingsLocked(); rebuildForSubwoofers() }
         }
         publish()
     }
 
     /// Apply a raw stereo EQ (nil = flat) with an optional per-channel alignment (T43), tagged with an optional profile id.
+    /// No subwoofers (SB4): a running stream that renders some is rebuilt without them.
     public func apply(eq: StereoEQ?, alignment: ChannelAlignment = .none, profileID id: UUID? = nil) throws {
         try renderer.setEQ(eq, alignment: alignment, profileID: id)
-        queue.sync { profileID = id }
+        queue.sync {
+            profileID = id
+            appliedProfile = nil
+            if !plannedSubChannels.isEmpty || !(render?.subwooferChannels.isEmpty ?? true) {
+                plannedSubChannels = []
+                setBase { $0.subwooferProblems = [] }
+                rebuildForSubwoofers()
+            }
+        }
         publish()
+    }
+
+    /// SB4: the subwoofers of `profile` that `output` can render, as the bass management to play (nil when there is
+    /// none or none is usable), plus why any were left out. A sub is usable when its channel is on the device, is not
+    /// one of the main channels or an enabled additional pair's, and no earlier sub uses it. With no usable sub the
+    /// mains are not high-passed either.
+    public static func subwooferPlan(for profile: Profile?, output: OutputInfo, pairs: [PairSetting])
+        -> (bass: BassManagement?, problems: [String]) {
+        guard let bm = profile?.bassManagement, bm.isActive else { return (nil, []) }
+        var reserved = Set(output.channels)
+        for p in pairs where p.enabled && p.channels.count == 2 && p.channels.allSatisfy({ $0 >= 0 && $0 < output.deviceOutputChannels }) {
+            reserved.formUnion(p.channels)
+        }
+        let (usable, problems) = bm.usableSubwoofers(deviceOutputChannels: output.deviceOutputChannels, reserved: reserved)
+        guard !usable.isEmpty else {
+            return (nil, problems + ["bass management is off on \(output.name): no subwoofer output is usable"])
+        }
+        var b = bm
+        b.subwoofers = usable
+        return (b, problems)
+    }
+
+    /// Sets the primary renderer's program for `profile` with the subwoofers the current output can render (queue).
+    /// Returns true when the running stream's subwoofer channels differ from those: the caller rebuilds (until then
+    /// the program has no bass management, so the mains keep their bass and no channel plays the wrong signal).
+    @discardableResult
+    private func applyMainProfileLocked(_ profile: Profile?) throws -> Bool {
+        var bass: BassManagement?
+        var problems: [String] = []
+        if let out = currentOutput { (bass, problems) = Self.subwooferPlan(for: profile, output: out, pairs: pairSettings) }
+        let room = renderer.configuration.maxChannels - max(1, currentOutput?.channels.count ?? 2)
+        if var b = bass, b.subwoofers.count > room {
+            problems += b.subwoofers.dropFirst(max(0, room)).map { "\($0.displayName) is beyond the renderer's \(renderer.configuration.maxChannels) channels" }
+            b.subwoofers = Array(b.subwoofers.prefix(max(0, room)))
+            bass = b.isActive ? b : nil
+        }
+        let wanted = bass?.outputChannels ?? []
+        plannedSubChannels = wanted
+        setBase { $0.subwooferProblems = problems }
+        if let rs = render, rs.subwooferChannels != wanted {
+            try renderer.setProfile(profile)
+            return true
+        }
+        try renderer.setProfile(profile, bassManagement: bass, mainChannels: currentOutput?.channels.count ?? 2)
+        return false
+    }
+
+    /// Rebuilds the running stream right away for a changed set of subwoofer channels (queue). Not debounced: until
+    /// the rebuild the old layout would play a sub channel from a program without one.
+    private func rebuildForSubwoofers() {
+        guard wantRunning, render != nil else { return }
+        do { try rebuild(reason: "subwoofers changed") } catch {}
     }
 
     /// Bypass mode of the primary renderer and every pair lane (T31). Default from `configuration.renderer.bypassMode`
@@ -628,7 +704,7 @@ public final class CorrectionEngine: @unchecked Sendable {
                 rs.retiredOwners.removeAll()
             }
             let (pair, err) = prepareInserts(sampleRate: rs.sampleRate, tapChannels: rs.scratchChannels,
-                                             outChannels: rs.outCount, maxFrames: rs.maxFrames)
+                                             outChannels: rs.mainCount, maxFrames: rs.maxFrames)
             let g = rs.mailbox.post(InsertPairRT(pre: pair.pre, post: pair.post))
             rs.retiredOwners += rs.activeOwners
             rs.activeOwners = [pair.pre?.owner, pair.post?.owner].compactMap { $0 }
@@ -759,6 +835,7 @@ public final class CorrectionEngine: @unchecked Sendable {
         runningTap = nil
         statusLock.withLock { liveRender = nil }
         render = nil      // IOProc destroyed above, safe to free
+        setBase { $0.subwooferChannels = [] }
     }
 
     private func installMonitoring() {
@@ -957,7 +1034,8 @@ public final class CorrectionEngine: @unchecked Sendable {
         // Mapped (device-stream) taps feed the main path (and the pre insert) with the main channels' tap channels only.
         let tapCh = tapMap == nil ? max(1, b.tapChannelCount) : channels.count
         var prepared = prepareInserts(sampleRate: rate, tapChannels: tapCh, outChannels: channels.count, maxFrames: maxFrames)
-        let rs = RenderState(renderer: renderer, outputChannels: channels, sampleRate: rate, tapChannels: tapCh,
+        let rs = RenderState(renderer: renderer, outputChannels: channels, subwooferChannels: plannedSubChannels,
+                             sampleRate: rate, tapChannels: tapCh,
                              maxFrames: maxFrames,
                              inserts: InsertPairRT(pre: prepared.pair.pre, post: prepared.pair.post), lanes: lanes,
                              tapMap: tapMap)
@@ -1077,6 +1155,7 @@ public final class CorrectionEngine: @unchecked Sendable {
                 $0.tapSampleRate = b.tapSampleRate
                 $0.tapChannels = b.tapChannelCount
                 $0.restarts = restarts
+                $0.subwooferChannels = rs.subwooferChannels
             }
             publish()
         } catch let e as CorrectionEngineError {
@@ -1088,15 +1167,24 @@ public final class CorrectionEngine: @unchecked Sendable {
     }
 
     private func applyProvider(for out: OutputInfo) {
+        // Pairs first: enabled pairs take precedence over subwoofers on the same channels (SB4).
+        if let pairProvider { pairSettings = pairProvider(out) }
+        var rebuildNeeded = false
         if let provider {
             let (p, byp) = provider(out)
-            do { try renderer.setProfile(p) } catch { try? renderer.setProfile(nil) }
+            do { rebuildNeeded = try applyMainProfileLocked(p) } catch {
+                plannedSubChannels = []
+                rebuildNeeded = !(render?.subwooferChannels.isEmpty ?? true)
+                try? renderer.setProfile(nil)
+            }
             profileID = p?.id
             assignmentBypass = byp
             renderer.setBypass(userBypass || assignmentBypass)
+        } else if let p = appliedProfile, p.bassManagement?.isActive == true {
+            rebuildNeeded = (try? applyMainProfileLocked(p)) ?? false
         }
-        if let pairProvider { pairSettings = pairProvider(out) }
         applyPairSettingsLocked()
+        if rebuildNeeded { rebuildForSubwoofers() }
     }
 
     /// The lanes (additional pairs) to allocate for an output: valid requested pairs first, then the device's other
@@ -1104,6 +1192,7 @@ public final class CorrectionEngine: @unchecked Sendable {
     private func planLanes(for out: OutputInfo) -> (lanes: [ChannelPair], problems: [String]) {
         var lanes: [ChannelPair] = []
         var used = Set(out.channels)
+        let subs = Set(plannedSubChannels)   // SB4: no lane over a subwoofer (an idle lane would pass its channels through)
         var problems: [String] = []
         let cap = configuration.maxAdditionalPairs
         for s in pairSettings {
@@ -1112,6 +1201,9 @@ public final class CorrectionEngine: @unchecked Sendable {
             }
             let p = ChannelPair(channels: s.channels)!
             if lanes.contains(p) { continue }
+            if subs.contains(p.left) || subs.contains(p.right) {
+                problems.append("pair \(p.displayName) overlaps a subwoofer"); continue
+            }
             if used.contains(p.left) || used.contains(p.right) {
                 problems.append("pair \(p.displayName) overlaps another pair"); continue
             }
@@ -1119,7 +1211,7 @@ public final class CorrectionEngine: @unchecked Sendable {
             lanes.append(p); used.insert(p.left); used.insert(p.right)
         }
         for p in ChannelPair.pairs(outputChannels: out.deviceOutputChannels) where lanes.count < cap {
-            if used.contains(p.left) || used.contains(p.right) { continue }
+            if used.contains(p.left) || used.contains(p.right) || subs.contains(p.left) || subs.contains(p.right) { continue }
             lanes.append(p); used.insert(p.left); used.insert(p.right)
         }
         return (lanes, problems)
@@ -1228,8 +1320,13 @@ final class RenderState: @unchecked Sendable {
     /// Strong owner; the IO path goes through `rendererRef._withUnsafeGuaranteedRef`, which costs no retain/release.
     let renderer: EQRenderer
     private let rendererRef: Unmanaged<EQRenderer>
+    /// Device channels written by the primary renderer: the main channels, then the subwoofers (SB4).
     let outChannels: UnsafeMutablePointer<Int>
     let outCount: Int
+    /// Main channels (the first `mainCount` of `outChannels`); inserts, loudness and spectrum see only these.
+    let mainCount: Int
+    /// Device channels written as subwoofers (SB4).
+    var subwooferChannels: [Int] { (mainCount..<outCount).map { outChannels[$0] } }
     let inPtrs: UnsafeMutablePointer<EQChannelPointer>
     let outPtrs: UnsafeMutablePointer<EQChannelPointer>
     let inSlice: UnsafeMutablePointer<EQChannelPointer>
@@ -1362,9 +1459,10 @@ final class RenderState: @unchecked Sendable {
         (0..<laneCount).map { (lanePairs[$0], Self.dbfs(lanePeak[$0])) }
     }
 
-    init(renderer: EQRenderer, outputChannels: [Int], sampleRate: Double, tapChannels: Int = 2,
-         maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty, lanes: [Lane] = [],
-         tapMap: TapMap? = nil) {
+    init(renderer: EQRenderer, outputChannels mains: [Int], subwooferChannels: [Int] = [], sampleRate: Double,
+         tapChannels: Int = 2, maxFrames: Int = RenderState.defaultMaxFrames, inserts: InsertPairRT = .empty,
+         lanes: [Lane] = [], tapMap: TapMap? = nil) {
+        let outputChannels = mains + subwooferChannels
         // T49 channel map (all control side, preallocated for the IO thread).
         let mapCount = min(tapMap?.channelCount ?? 0, Self.maxInputs)
         let first = tapMap?.firstDeviceChannel ?? 0
@@ -1374,14 +1472,16 @@ final class RenderState: @unchecked Sendable {
         }
         mapped = tapMap != nil
         mainTap = .allocate(capacity: max(1, outputChannels.count))
-        for (k, c) in outputChannels.enumerated() { mainTap[k] = tapIndex(c) }
+        // SB4: subwoofers read no tap channel of their own (they are fed the mains' input); their tap channels are
+        // covered below, so they are not passed through either.
+        for (k, c) in outputChannels.enumerated() { mainTap[k] = k < mains.count ? tapIndex(c) : -1 }
         let lc0 = max(1, lanes.count)
         laneTap = .allocate(capacity: 2 * lc0)
         laneOwn = .allocate(capacity: lc0)
         laneIn = .allocate(capacity: 2 * lc0)
         laneTapValid = .allocate(capacity: lc0)
         laneDrySlice = .allocate(capacity: 2)
-        var covered = Set(outputChannels.map(tapIndex).filter { $0 >= 0 })
+        var covered = Set(outputChannels.map(tapIndex).filter { $0 >= 0 })   // mains and subwoofers
         for (i, l) in lanes.enumerated() {
             let a = tapIndex(l.pair.left), b = tapIndex(l.pair.right)
             let both = a >= 0 && b >= 0
@@ -1425,6 +1525,7 @@ final class RenderState: @unchecked Sendable {
         self.renderer = renderer
         rendererRef = Unmanaged.passUnretained(renderer)
         outCount = outputChannels.count
+        mainCount = mains.count
         outChannels = .allocate(capacity: max(1, outCount))
         outChannels.initialize(from: outputChannels, count: outCount)
         inPtrs = .allocate(capacity: Self.maxInputs)
@@ -1517,11 +1618,17 @@ final class RenderState: @unchecked Sendable {
         var nOut = 0
         if mapped {
             // Main output k reads its own tap channel (unity, 1:1); inputs and outputs stay index-aligned.
-            for k in 0..<outCount {
+            for k in 0..<mainCount {
                 let t = mainTap[k]
                 guard t >= 0, t < tapCount, let i = Self.channel(inList, io.tapFirstChannel + t),
                       let o = Self.channel(outList, outChannels[k]) else { continue }
                 inPtrs[nIn] = i; outPtrs[nOut] = o; nIn += 1; nOut += 1
+            }
+            // SB4: subwoofer outputs follow the mains (the renderer feeds them from the main inputs).
+            if nOut == mainCount {
+                for k in mainCount..<outCount {
+                    if let o = Self.channel(outList, outChannels[k]) { outPtrs[nOut] = o; nOut += 1 }
+                }
             }
             for j in 0..<passCount {
                 let t = passTap[j]
@@ -1593,12 +1700,13 @@ final class RenderState: @unchecked Sendable {
                     }
                     if laneCount > 0 { renderLanes(inputs: ip, inputCount: nIn, offset: done, frames: n) }
                 }
+                let nMain = min(nOut, mainCount)   // SB4: inserts, loudness and spectrum see the main speakers only
                 if let postFn = pair.postFn, let postCtx = pair.postCtx {
-                    postFn(postCtx, UnsafeRawPointer(outSlice), nOut, n)
+                    postFn(postCtx, UnsafeRawPointer(outSlice), nMain, n)
                 }
                 meter(nOut, frames: n)
-                loudnessRT.process(outSlice, count: nOut, frames: n)
-                if spectrumWanted { spectrumRT.write(outSlice, count: nOut, frames: n) }
+                loudnessRT.process(outSlice, count: nMain, frames: n)
+                if spectrumWanted { spectrumRT.write(outSlice, count: nMain, frames: n) }
                 done += n
             }
         }
@@ -1783,9 +1891,11 @@ extension CorrectionEngine {
                                        maxFrames: Int? = nil,
                                        additionalPairs: [(renderer: EQRenderer, channels: [Int])] = [],
                                        pairInputs: [PairInput] = [],
-                                       tapStreamFirstChannel: Int? = nil) -> Status {
+                                       tapStreamFirstChannel: Int? = nil,
+                                       subwooferChannels: [Int] = []) -> Status {
         let map = tapStreamFirstChannel.map { RenderState.TapMap(firstDeviceChannel: $0, channelCount: tapChannelCount) }
-        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
+        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, subwooferChannels: subwooferChannels,
+                             sampleRate: sampleRate,
                              tapChannels: map == nil ? tapChannelCount : outputChannels.count,
                              maxFrames: maxFrames ?? RenderState.defaultMaxFrames,
                              inserts: InsertPairRT(pre: pre, post: post), lanes: testLanes(additionalPairs, inputs: pairInputs),
@@ -1842,10 +1952,12 @@ extension CorrectionEngine {
                                        pre: RenderInsert? = nil, post: RenderInsert? = nil,
                                        additionalPairs: [(renderer: EQRenderer, channels: [Int])] = [],
                                        pairInputs: [PairInput] = [],
-                                       tapStreamFirstChannel: Int? = nil)
+                                       tapStreamFirstChannel: Int? = nil,
+                                       subwooferChannels: [Int] = [])
         -> (keepAlive: AnyObject, body: (UnsafePointer<AudioBufferList>, UnsafeMutablePointer<AudioBufferList>, Int) -> Void) {
         let map = tapStreamFirstChannel.map { RenderState.TapMap(firstDeviceChannel: $0, channelCount: tapChannelCount) }
-        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, sampleRate: sampleRate,
+        let rs = RenderState(renderer: renderer, outputChannels: outputChannels, subwooferChannels: subwooferChannels,
+                             sampleRate: sampleRate,
                              tapChannels: map == nil ? tapChannelCount : outputChannels.count,
                              inserts: InsertPairRT(pre: pre, post: post),
                              lanes: testLanes(additionalPairs, inputs: pairInputs), tapMap: map)

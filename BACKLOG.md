@@ -209,6 +209,24 @@ Design and defaults: `docs/hearing-support.md`. One per-listener "My hearing" la
 | HL5 | done (wording: "adjusts the sound to the audiogram you enter; isn't a hearing aid or a treatment" — user to sign off) | HL3 | `docs/user-guide.md`, `docs/app.md`, `README.md` status table | (S) Docs: what the layer does and doesn't do, no medical claims, exports exclude it, bypass removes it. |
 | HL6 | done (checklist §8a written; the checks themselves need the user) | HL3 | `docs/first-run-checklist.md` | (S) Live verification items (needs the user): the layer heard on headphones; macOS Mono Audio / balance / Background Sounds survive the tap; notch pitch-matcher tone (audible, so not built until the user is present); outputs with no profile get no layer. |
 
+### Wave 8 — subwoofers and multi-speaker setups (user asked to build, 2026-12-20)
+
+Design: `docs/subwoofers.md`. A profile can carry subwoofers on other outputs of its device: crossover (LR2/LR4/LR8/BW2,
+30–250 Hz), high-passed or full-range mains, per sub its channel, EQ, level, delay, polarity. Subs are extra channels of
+the primary renderer; the crossover and sub trims survive bypass. T25 pairs stay as they are.
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| SB1 | done (6 tests; offline) | — | new `Sources/RTCore/Crossover.swift`, `Tests/RTCoreTests/SB1CrossoverTests.swift` | (S) Crossover model: LR2/LR4/LR8/BW2 as RBJ low/high-pass sections, complex/summed response, lenient Codable. Accept: LR sides −6 dB at fc and sum flat (±0.01 dB) with the documented polarity. |
+| SB2 | done (7 tests; offline) | SB1 | new `Sources/RTProfile/BassManagement.swift`, `Sources/RTProfile/RTProfile.swift` (field), `Tests/RTProfileTests/SB2BassManagementTests.swift` | (S) `BassManagement` / `Subwoofer` on `Profile` (JSON `bassManagement`, absent when nil, lenient, clamped), usable-sub check per device, export warning. |
+| SB3 | done (11 tests; offline; not heard) | SB2 | `Sources/RTEngine/EQRenderer.swift`, new `Tests/RTEngineTests/SB3BassManagedRendererTests.swift` | (M) Renderer: per-channel source (input or mean of L/R) and a system stage (crossover + sub level/polarity) on the dry path, kept through both bypass modes; `setProfile` renders mains + subs; `expectedResponse` includes it. Accept: LR4 mains + sub sum flat offline; bypass keeps the crossover; profiles without subs are bit-identical to before; no IO-thread allocations. |
+| SB4 | done (5 tests; IO-cycle and plan offline; the live restart-on-change path and a real sub not run) | SB3 | `Sources/RTEngine/CorrectionEngine.swift`, new `Tests/RTEngineTests/SB4SubwooferEngineTests.swift` | (M) Engine: usable subs' channels added to the primary output list (restart when they change), problems in status, device-stream taps, inserts/loudness/spectrum on the mains only. Accept: IO-cycle tests write the sub channel from the main input; unusable sub → no high-pass and a problem. |
+| SB5 | done (7 tests; synthetic responses only, not RTSim rooms or real measurements) | SB1 | new `Sources/RTFit/SubwooferAlignment.swift`, new `Tests/RTFitTests/SB5SubwooferAlignmentTests.swift` | (M) Level, delay and polarity of a sub from timing-referenced mains and sub measurements (grid search ±10 ms, both polarities, loss vs coherent sum over fc/2…2fc), predicted sum; refuses without phase. Accept: recovers a known delay/polarity on synthetic and simulated rooms within 0.05 ms. |
+| SB6 | done (5 tests; synthetic measurement files, not real ones) | SB2,SB5 | `Sources/rtcal` (new `sub` command), `docs/cli.md`, new `Tests/rtcalTests/SB6SubCommandTests.swift` | (S) `rtcal sub show/set/remove/align`: edit a stored profile's bass management; align from two measurement JSON files and optionally apply. |
+| SB7 | todo | SB4 | `Sources/RTAppKit` (profile editor "Subwoofer" section, model), previews, tests | (M) App: subwoofer section in the profile editor (output, crossover, slope, high-pass mains, level, delay, polarity), predicted sum plot; wizard sub step later. Not started. |
+| SB8 | todo | SB2 | `Sources/RTProfile` codecs | (S) Exports with subs: EqualizerAPO `Copy:` + per-channel sections, CamillaDSP mixer; until then the warning. Not started. |
+| SB9 | todo | — | — | Decision needed: surround layouts (5.1/7.1, LFE input, stereo upmix) and multi-sub optimisation, see the design doc's "Not built". |
+
 ### Stretch — host + sidetone
 
 | ID | Status | Deps | Owns | Task |

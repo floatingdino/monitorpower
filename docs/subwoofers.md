@@ -67,7 +67,7 @@ timing reference, so both responses share one time base and keep their phase (T2
    octave above it.
 2. **Delay and polarity**: every delay from −10 to +10 ms (0.02 ms steps) and both polarities are tried; each candidate
    is scored by how much the summed response (mains × high-pass + sub × low-pass × gain × polarity × delay) loses
-   against a perfect coherent sum over the crossover region (one octave each side of the crossover). The smallest loss wins; among near-ties (within 0.1 dB) the smallest |delay|.
+   against a perfect coherent sum over the crossover region (one octave each side of the crossover). The smallest loss wins (exact ties: the smallest |delay|). The loss is very flat near the optimum (0.004 dB at 0.14 ms off), so any tolerance band would bias the delay towards zero.
 3. A positive delay goes to the sub; a negative one means the sub is late: the mains are delayed instead (both
    channels' T43 delay grows by the same amount, so their own left/right alignment is kept).
 

@@ -12,6 +12,13 @@ All notable changes to MonitorPower are listed here. The format follows
 - Tilt filter: a broad slope that brightens or darkens the whole band around a pivot frequency. Fits can use one
   when you turn on "Allow a tilt filter" in the wizard or pass `mpcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
+- MonitorPower's own target curves, computed from physical models of the room, loudspeaker, head, outer ear and
+  ear canal rather than copied from published curves: MP Near-Field and MP Far-Field for speakers, MP Over-Ear and
+  MP In-Ear for headphones, and the flat headphone targets MP Over-Ear Flat (Diffuse), MP Over-Ear Flat (Room) and
+  MP In-Ear Flat.
+  See `docs/targets.md`.
+- An ⓘ button next to every target picker that explains targets: why speakers in a room aren't flat, and why
+  headphones need "ear gain" (with a chart of how the head, outer ear and ear canal shape sound at the eardrum).
 - Tone: a Tilt slider next to Bass and Treble. It leans the whole range around 1 kHz, up to ±6 dB from the lowest to
   the highest frequencies (left is warmer, right is brighter).
 
@@ -19,12 +26,15 @@ All notable changes to MonitorPower are listed here. The format follows
 
 - Tone: the Bass slider's shelf moved from 105 Hz to 160 Hz, so it reaches the upper bass too. Profiles with a bass
   trim will sound slightly different.
-
-### Changed
-
 - Messages no longer linger: a correction error (output disconnected, failed start) disappears once correction runs
   again, a failed assignment save clears when the next save works, and confirmations such as "Saved" or "Imported"
   fade after a few seconds.
+
+### Removed
+
+- The bundled Harman over-ear 2018 and in-ear 2019 headphone targets. Harman has not licensed these curves. The
+  MP Over-Ear and MP In-Ear targets replace them. Profiles fitted to them keep their filters, and you can
+  still import the CSVs yourself.
 
 ## [0.1.0] - TBD
 

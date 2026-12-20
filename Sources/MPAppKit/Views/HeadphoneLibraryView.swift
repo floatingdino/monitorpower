@@ -84,12 +84,15 @@ public struct HeadphoneLibraryView: View {
                         GroupBox("Source") { Text(a).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     }
                     if let r = library.preview {
-                        Picker("Correction", selection: $library.refitTargetID) {
-                            Text("AutoEq's own filters").tag(String?.none)
-                            ForEach(library.refitTargets) { t in Text("Refit to \(t.displayName)").tag(Optional(t.id)) }
+                        HStack {
+                            Picker("Correction", selection: $library.refitTargetID) {
+                                Text("AutoEq's own filters").tag(String?.none)
+                                ForEach(library.refitTargets) { t in Text("Refit to \(t.displayName)").tag(Optional(t.id)) }
+                            }
+                            .disabled(r.curves == nil)
+                            .help("Refit uses AutoEq's raw measurement and MonitorPower's headphone fitter against the chosen target.")
+                            TargetPrimerButton(topic: .headphones)   // T80
                         }
-                        .disabled(r.curves == nil)
-                        .help("Refit uses AutoEq's raw measurement and MonitorPower's headphone fitter against the chosen target.")
                         if let f = library.refitResult {
                             Text("Refitted: \(f.filters.count) filters, preamp \(Fmt.db(f.preampDB)), error \(Fmt.db(f.before.rmsDB, decimals: 2, unit: "")) → \(Fmt.db(f.after.rmsDB, decimals: 2, unit: " dB RMS"))".replacingOccurrences(of: "+", with: ""))
                                 .font(.caption).foregroundStyle(.secondary)

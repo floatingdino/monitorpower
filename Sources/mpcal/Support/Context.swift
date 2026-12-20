@@ -84,6 +84,10 @@ struct TargetLibrary {
                 throw CLIError.failure("Cannot read target file \(ref): \(error.localizedDescription)", code: "parse-error")
             }
         }
+        if let retired = TargetCurve.retiredBuiltIns[ref] {
+            throw CLIError.notFound("\(retired.name) (\"\(ref)\") is no longer built in. Use \(retired.replacement), "
+                + "or import the curve with `mpcal targets import <file>`.")
+        }
         let ids = reg.all.map(\.id).joined(separator: ", ")
         throw CLIError.notFound("No target with id \"\(ref)\" and no such file. Known ids: \(ids)")
     }

@@ -58,15 +58,6 @@ extension TargetCurve {
         isApproximation: true,
         shape: .parametric(.xCurve))
 
-    /// Harman over-ear 2018 headphone target (AutoEq digitisation, MIT).
-    ///
-    /// Stops the process if the bundled CSV is missing (a packaging bug); apps should use
-    /// ``availableBuiltIns(main:)``, which never traps.
-    public static let harmanOverEar2018 = headphoneSpecs[0].make(bundledTable(headphoneSpecs[0].file))
-
-    /// Harman in-ear 2019 headphone target (AutoEq digitisation, MIT). Same caveat as ``harmanOverEar2018``.
-    public static let harmanInEar2019 = headphoneSpecs[1].make(bundledTable(headphoneSpecs[1].file))
-
     /// Builds a custom parametric room target.
     public static func room(
         _ parameters: RoomTargetParameters,
@@ -79,18 +70,19 @@ extension TargetCurve {
             description: description, attribution: "User-defined", shape: .parametric(parameters))
     }
 
-    /// All built-in targets, in picker order.
+    /// All built-in targets, in picker order: within each category MonitorPower's own (modelled) curves come first.
+    /// Every built-in is computed in code; none needs bundled data (T79).
     public static let builtIns: [TargetCurve] = [
-        .flat, .harmanInRoom, .bk1974, .xCurve, .harmanOverEar2018, .harmanInEar2019,
+        .flat, .monitorPowerNearField, .monitorPowerFarField, .harmanInRoom, .bk1974, .xCurve,
+        .monitorPowerOverEar, .monitorPowerDiffuseFieldOverEar, .monitorPowerRoomEquivalentOverEar,
+        .monitorPowerInEar, .monitorPowerRoomEquivalentInEar,
     ]
-}
 
-/// Loads a bundled CSV via ``MPCurvesResources`` (works in `swift test`, `swift run` and inside a signed,
-/// relocated `.app`). Bundled data is part of the build and covered by tests, so a failure here is a packaging bug.
-private func bundledTable(_ name: String) -> FrequencyResponse {
-    do {
-        return try MPCurvesResources.table(name)
-    } catch {
-        preconditionFailure("MPCurves: \(error)")
-    }
+    /// Built-in targets that earlier versions shipped and this one no longer does (T79), with their old display
+    /// names and the target that replaces each. Profiles keep their fits to these (a fit stores its filters and
+    /// target name); refitting needs a current target.
+    public static let retiredBuiltIns: [String: (name: String, replacement: String)] = [
+        "headphone.harman-oe-2018": ("Harman over-ear 2018", "headphone.mp-over-ear"),
+        "headphone.harman-ie-2019": ("Harman in-ear 2019", "headphone.mp-in-ear"),
+    ]
 }

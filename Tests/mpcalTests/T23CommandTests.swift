@@ -248,7 +248,7 @@ final class T23CommandTests: MPCalTestCase {
 
     func testAutoEqRefitNeedsTheRawCurve() throws {
         let t = installTransport(csv: nil)
-        let r = mpcal(["profile", "autoeq", "import", "Acme Studio 100", "--cache", path("c"), "--refit-target", "headphone.harman-oe-2018"])
+        let r = mpcal(["profile", "autoeq", "import", "Acme Studio 100", "--cache", path("c"), "--refit-target", "headphone.mp-over-ear"])
         XCTAssertEqual(r.code, MPCalExit.failure)
         XCTAssertTrue(r.err.contains("raw measurement"), r.err)
         XCTAssertTrue(ProfileStore(directory: store, trash: MPCalEnvironment.trash).loadAll().profiles.isEmpty)

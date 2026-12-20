@@ -31,6 +31,7 @@ struct ProfileTargetSection: View {
                 .frame(maxWidth: 380)
                 .disabled(manager.retargetingTargetID != nil || choices.isEmpty)
                 .help("Switch the target curve. No new sweep: the stored measurement is refitted, and targets fitted before switch instantly.")
+                TargetPrimerButton(topic: .init(kind: manager.app.profile(id: manager.selectedProfileID)?.kind))   // T80
                 if manager.retargetingTargetID != nil {
                     ProgressView().controlSize(.small)
                     Text("Fitting…").font(.caption).foregroundStyle(.secondary)

@@ -325,7 +325,7 @@ final class T23WizardTests: XCTestCase {
         await lib.search()
         await lib.select(try XCTUnwrap(lib.results.first).model)
         XCTAssertNotNil(lib.preview)
-        XCTAssertTrue(lib.refitTargets.contains { $0.id == "headphone.harman-oe-2018" })
+        XCTAssertTrue(lib.refitTargets.contains { $0.id == "headphone.mp-over-ear" })
         XCTAssertTrue(lib.refitTargets.allSatisfy { $0.category == .headphoneOverEar || $0.category == .headphoneInEar })
         lib.refitTargetID = TargetCurve.flat.id
         let fit = try XCTUnwrap(lib.refitResult)

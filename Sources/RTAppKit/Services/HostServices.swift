@@ -14,8 +14,17 @@ import RTProfile
 
 /// Where the app's output effects live and how they reach the engine.
 public protocol EffectsHosting: AnyObject, Sendable {
-    /// Installed effect plug-ins (component metadata only; nothing is instantiated).
+    /// Installed effect plug-ins (Audio Unit component metadata and the cached VST3 scan; nothing is instantiated).
     func catalogue() -> [PluginDescriptor]
+    /// S04: scans the VST3 folders in the helper process (explicit user action; never on the main thread) and
+    /// returns the skipped bundles as "Name: reason".
+    func scanVST3() async -> [String]
+    /// Bundles the last VST3 scan skipped, as "Name: reason".
+    func vst3Skipped() -> [String]
+    /// VST3 plug-ins switched off after a crash.
+    func vst3Quarantined() -> [VST3QuarantineEntry]
+    /// Lifts a quarantine (`plugin` = the identifier string).
+    func allowVST3Again(_ plugin: String)
     /// Makes the engine run `profile`'s pre-/post-EQ chains (nil or no chains = none). Bypass/mix-only edits of the
     /// running profile are applied to the live units; anything else re-loads the chains off the main thread.
     /// Returns user-facing problems (missing plug-ins, rejected settings).
@@ -24,6 +33,14 @@ public protocol EffectsHosting: AnyObject, Sendable {
     func liveSlot(id: UUID) -> PluginSlot?
     /// Loads a unit for a saved slot (with its saved settings) so the user can edit it. Explicit user action only.
     func loadForEditing(_ slot: PluginChainState.Slot) async throws -> PluginSlot
+}
+
+/// Hosts without VST3 (safe mode, fakes): nothing to scan, nothing quarantined.
+public extension EffectsHosting {
+    func scanVST3() async -> [String] { [] }
+    func vst3Skipped() -> [String] { [] }
+    func vst3Quarantined() -> [VST3QuarantineEntry] { [] }
+    func allowVST3Again(_ plugin: String) {}
 }
 
 /// RTHost-backed effects: `PluginCatalogue` + `OutputEffects` installed through `EngineControlling.installEffects`.
@@ -43,12 +60,31 @@ public final class LiveEffectsHost: EffectsHosting, @unchecked Sendable {
     }
 
     public init(policy: PluginLoadingPolicy = .default,
-                catalogue: @escaping () -> [PluginDescriptor] = { PluginCatalogue.shared.loadCachedOrScan() }) {
+                catalogue: @escaping () -> [PluginDescriptor] = {
+                    // VST3: only what an earlier explicit scan cached; listing never runs plug-in code.
+                    PluginCatalogue.shared.loadCachedOrScan() + VST3Catalogue.shared.plugins()
+                }) {
         self.policy = policy
         catalogueProvider = catalogue
     }
 
     public func catalogue() -> [PluginDescriptor] { catalogueProvider() }
+
+    private static func describe(_ issues: [VST3ScanIssue]) -> [String] { issues.map { "\($0.name): \($0.reason)" } }
+
+    public func scanVST3() async -> [String] {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                cont.resume(returning: Self.describe(VST3Catalogue.shared.scan(force: true).issues))
+            }
+        }
+    }
+
+    public func vst3Skipped() -> [String] { Self.describe(VST3Catalogue.shared.issues()) }
+    public func vst3Quarantined() -> [VST3QuarantineEntry] { VST3Catalogue.shared.quarantined() }
+    public func allowVST3Again(_ plugin: String) {
+        if let id = PluginIdentifier(string: plugin) { VST3Catalogue.shared.clearQuarantine(for: id) }
+    }
 
     static func layout(of profile: Profile?) -> [Layout] {
         guard let profile else { return [] }

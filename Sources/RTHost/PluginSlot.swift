@@ -122,8 +122,8 @@ struct SlotRT {
     var lastStatus: Int32 = 0
 }
 
-/// One plugin position in a ``PluginChain``: an instantiated `AUAudioUnit` (or a placeholder when the plugin is
-/// missing), its bypass and wet/dry controls, parameters, presets and full state.
+/// One plugin position in a ``PluginChain``: an instantiated `AUAudioUnit` or VST3 effect (or a placeholder when
+/// the plugin is missing), its bypass and wet/dry controls, parameters, presets and full state.
 ///
 /// Control methods are thread-safe but not realtime-safe; never call them from the audio thread.
 public final class PluginSlot: @unchecked Sendable, Identifiable {
@@ -145,6 +145,10 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
     /// The hosted unit (nil when unavailable). Exposed for advanced use (e.g. a custom UI); don't change its
     /// formats or render resources behind the chain's back.
     public let audioUnit: AUAudioUnit?
+    /// The hosted VST3 effect (S04; nil for Audio Units and unavailable slots).
+    let vst3: VST3Instance?
+    /// The plug-in format of this slot.
+    public var format: PluginFormat { identifier.format }
 
     let controls: UnsafeMutablePointer<SlotControls>
     let rt: UnsafeMutablePointer<SlotRT>
@@ -160,12 +164,13 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
     private(set) var renderBlock: Unmanaged<AnyObject>?
 
     init(id: UUID, identifier: PluginIdentifier, name: String, manufacturerName: String, audioUnit: AUAudioUnit?,
-         availability: Availability, preservedState: Data? = nil) {
+         vst3: VST3Instance? = nil, availability: Availability, preservedState: Data? = nil) {
         self.id = id
         self.identifier = identifier
         self.name = name
         self.manufacturerName = manufacturerName
         self.audioUnit = audioUnit
+        self.vst3 = vst3
         self.availability = availability
         self.preservedState = preservedState
         controls = .allocate(capacity: 1); controls.initialize(to: SlotControls())
@@ -188,6 +193,7 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
     ///   - timeout: per attempt.
     public static func load(_ identifier: PluginIdentifier, policy: PluginLoadingPolicy = .default,
                             timeout: TimeInterval = 10, slotID: UUID = UUID()) async throws -> PluginSlot {
+        if identifier.isVST3 { return try await loadVST3(identifier, catalogue: .shared, slotID: slotID) }
         let comp = AVAudioUnitComponentManager.shared().components(matching: identifier.componentDescription).first
         guard let comp else { throw PluginHostError.pluginNotInstalled(identifier) }
         var lastError: PluginHostError = .instantiationFailed(identifier, "no attempt")
@@ -261,9 +267,9 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
     public var isAvailable: Bool { if case .available = availability { return true } else { return false } }
 
     /// Unit latency in seconds (0 when unavailable).
-    public var latencySeconds: Double { audioUnit?.latency ?? 0 }
+    public var latencySeconds: Double { vst3?.latencySeconds ?? audioUnit?.latency ?? 0 }
     /// Unit tail in seconds (reverb/delay ring-out; 0 when unavailable).
-    public var tailSeconds: Double { audioUnit?.tailTime ?? 0 }
+    public var tailSeconds: Double { vst3?.tailSeconds ?? audioUnit?.tailTime ?? 0 }
     /// Latency in frames at `sampleRate`.
     public func latencyFrames(sampleRate: Double) -> Int { Int((latencySeconds * sampleRate).rounded()) }
 
@@ -277,7 +283,8 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
 
     /// Snapshot of every parameter in the tree (empty when unavailable or the unit has none).
     public func parameters() -> [PluginParameterInfo] {
-        (audioUnit?.parameterTree?.allParameters ?? []).map(Self.info)
+        if let vst3 { return vst3.parameters() }
+        return (audioUnit?.parameterTree?.allParameters ?? []).map(Self.info)
     }
 
     static func info(_ p: AUParameter) -> PluginParameterInfo {
@@ -289,12 +296,14 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
 
     /// Current value of a parameter.
     public func value(of address: UInt64) throws -> Float {
+        if let vst3 { return try vst3.value(of: address) }
         guard let p = audioUnit?.parameterTree?.parameter(withAddress: address) else { throw PluginHostError.unknownParameter(address) }
         return p.value
     }
 
     /// Set a parameter (thread-safe per the AU contract; the unit ramps/applies it on its render thread).
     public func setValue(_ value: Float, for address: UInt64) throws {
+        if let vst3 { return try vst3.setValue(value, for: address) }
         guard let p = audioUnit?.parameterTree?.parameter(withAddress: address) else { throw PluginHostError.unknownParameter(address) }
         p.value = min(p.maxValue, max(p.minValue, value))
     }
@@ -302,6 +311,10 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
     /// Observe parameter changes (from the plugin UI, automation or presets). The handler runs on an arbitrary
     /// thread. Keep the returned token; it unregisters on ``ParameterObservation/cancel()`` or deinit.
     public func observeParameters(_ handler: @escaping @Sendable (UInt64, Float) -> Void) -> ParameterObservation? {
+        if let vst3 {
+            let token = vst3.addObserver(handler)
+            return ParameterObservation(cancel: { [weak vst3] in vst3?.removeObserver(token) })
+        }
         guard let tree = audioUnit?.parameterTree else { return nil }
         let token = tree.token(byAddingParameterObserver: { address, value in handler(address, value) })
         return ParameterObservation(tree: tree, token: token)
@@ -352,6 +365,7 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
     /// The unit's complete state (`fullState`, all parameters + plugin-private data) as a binary property list.
     /// For an unavailable slot this is the preserved blob from the profile.
     public func stateData() throws -> Data? {
+        if let vst3 { return try vst3.stateData() }
         guard let au = audioUnit else { return lock.withLock { preservedState } }
         guard let dict = au.fullState else { return nil }
         do { return try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) }
@@ -360,6 +374,11 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
 
     /// Restore a blob produced by ``stateData()``. Unavailable slots just keep it.
     public func restore(stateData data: Data) throws {
+        if let vst3 {
+            try vst3.restore(data)
+            lock.withLock { preservedState = data }
+            return
+        }
         guard let au = audioUnit else { lock.withLock { preservedState = data }; return }
         let obj: Any
         do { obj = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) }
@@ -378,6 +397,15 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
         renderBlock?.release(); renderBlock = nil
         preparedFormat = nil
         formatError = nil
+        if let vst3 {
+            do { try vst3.prepare(format: format, maxFrames: maxFrames) } catch {
+                formatError = "\(PluginHostError.formatNotSupported(identifier, channels: format.channelCount, sampleRate: format.sampleRate, VST3Instance.describe(error)))"
+                return
+            }
+            allocateRing(latencyFrames: vst3.latencyFrames, format: format, maxFrames: maxFrames)
+            preparedFormat = format
+            return
+        }
         guard let au = audioUnit else { formatError = "unavailable"; return }
         if au.renderResourcesAllocated { au.deallocateRenderResources() }
         guard let fmt = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate,
@@ -399,8 +427,12 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
         }
         renderBlock = BlockABI.retainedRenderBlock(of: au)
         guard renderBlock != nil else { formatError = "no render block"; return }
-        // Dry ring for latency-compensated wet/dry.
-        let lat = max(0, Int((au.latency * format.sampleRate).rounded()))
+        allocateRing(latencyFrames: max(0, Int((au.latency * format.sampleRate).rounded())), format: format, maxFrames: maxFrames)
+        preparedFormat = format
+    }
+
+    /// Dry ring for latency-compensated wet/dry, and fresh audio-thread state.
+    private func allocateRing(latencyFrames lat: Int, format: InsertFormat, maxFrames: Int) {
         var len = 1
         while len < lat + maxFrames + 1 { len <<= 1 }
         if ring == nil || ringChannels != format.channelCount || rt.pointee.ringLength != len {
@@ -411,20 +443,34 @@ public final class PluginSlot: @unchecked Sendable, Identifiable {
         ring!.initialize(repeating: 0, count: len * format.channelCount)
         rt.pointee = SlotRT(bypassRamp: controls.pointee.bypass ? 1 : 0, lastMix: controls.pointee.mix,
                             ringLength: len, ringPos: 0, delay: lat, renderErrors: 0, lastStatus: 0)
-        preparedFormat = format
+    }
+
+    /// What the chain calls each cycle: a C function and its first argument. Audio Units: the raw render block and
+    /// its invoke pointer. VST3: `vst3RenderInvoke` and the instance's render context (same signature, so the chain's
+    /// audio path does not branch on the format).
+    var renderTarget: (invoke: RenderInvoke, block: UnsafeRawPointer)? {
+        if let vst3 { return preparedFormat == nil ? nil : (vst3RenderInvoke, UnsafeRawPointer(vst3.context)) }
+        guard let block = renderBlock.map({ UnsafeRawPointer($0.toOpaque()) }) else { return nil }
+        return (BlockABI.renderInvoke(of: block), block)
     }
 
     /// Reset the unit's DSP state (control thread).
-    func resetUnit() { audioUnit?.reset() }
+    func resetUnit() {
+        if let vst3 { vst3.reset() } else { audioUnit?.reset() }
+    }
 }
 
 /// Token returned by ``PluginSlot/observeParameters(_:)``.
 public final class ParameterObservation: @unchecked Sendable {
     private weak var tree: AUParameterTree?
     private var token: AUParameterObserverToken?
+    private var cancelHandler: (() -> Void)?
     private let lock = NSLock()
 
     init(tree: AUParameterTree, token: AUParameterObserverToken) { self.tree = tree; self.token = token }
+
+    /// An observation that is not backed by an AU parameter tree (VST3).
+    init(cancel: @escaping () -> Void) { cancelHandler = cancel }
 
     /// The observer token (pass as `originator` to keep your own changes from being echoed back).
     var originatorToken: AUParameterObserverToken? { lock.withLock { token } }
@@ -433,6 +479,8 @@ public final class ParameterObservation: @unchecked Sendable {
     public func cancel() {
         let t: AUParameterObserverToken? = lock.withLock { let x = token; token = nil; return x }
         if let t { tree?.removeParameterObserver(t) }
+        let c: (() -> Void)? = lock.withLock { let x = cancelHandler; cancelHandler = nil; return x }
+        c?()
     }
 
     deinit { cancel() }

@@ -88,7 +88,9 @@ Local-build notes:
 | Developer ID | `--sign "Developer ID Application: …"`: hardened runtime, secure timestamp, the same entitlement; the driver and the DMG are signed with the same identity | Still blocked on first open until it is also notarised. |
 | Developer ID + notarised | `--notarize <profile>`: `xcrun notarytool submit … --wait` for the app, the driver and the DMG, then `xcrun stapler staple` | Opens normally. |
 
-The only entitlement is `com.apple.security.device.audio-input` (microphone under hardened runtime). The app is not
+The entitlements are `com.apple.security.device.audio-input` (microphone under hardened runtime) and, since S04,
+`com.apple.security.cs.disable-library-validation` (needed to load third-party VST3 plug-ins; also on the bundled
+`rtvst3scan` helper, which is signed before the app; see [host.md](host.md#signing)). The app is not
 sandboxed. System Audio Recording has no entitlement; it is a TCC permission granted by the user.
 
 A self-signed identity (the "Roomtone (Dev)" one used on the development Mac) keeps TCC grants stable across local

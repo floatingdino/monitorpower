@@ -2,6 +2,8 @@
 //
 // * `PluginCatalogue`   — scan effect Audio Units (aufx/aumf, v2 + v3) by metadata only; cached; stable ids.
 // * `PluginSlot`        — one instantiated `AUAudioUnit`: parameters, presets, full state, latency, UI.
+// * `VST3Catalogue` / `VST3Instance` — VST3 effects (S04) in the same slots and chains, over `RTVST3Shim`;
+//                         scanned and probed in the `rtvst3scan` helper, loaded in process. See docs/host.md.
 // * `PluginChain`       — ordered slots with per-slot bypass / wet-dry; realtime-safe render path with a
 //                         lock-free (try-lock mailbox) program hand-off; conforms to `AudioInsert`.
 // * `PluginChainState`  — persistence schema stored in `Profile.pluginChain` (`PluginChainEntry`).

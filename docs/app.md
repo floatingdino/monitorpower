@@ -446,8 +446,9 @@ submenu switch the profile's target:
 
 ## Tone trims (T35)
 
-Per-profile **Bass** (low shelf 105 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
-corner it acts as a gentle tilt of the top octaves) on top of the fitted correction, 0.5 dB steps, with a **Reset**
+Per-profile **Bass** (low shelf 160 Hz, Q 0.71, ±6 dB) and **Treble** (high shelf 2.5 kHz, Q 0.71, ±3 dB — at this
+corner it acts as a gentle tilt of the top octaves) and **Tilt** (T77 tilt filter, pivot 1 kHz, Q 0.4, ±6 dB end to
+end, positive = brighter) on top of the fitted correction, 0.5 dB steps, with a **Reset**
 link. Shown in the menu under the Target submenu (`ActiveProfileToneTrims`, active profile of the current output) and
 in Options → Profiles under the Target picker (`ProfileToneTrimSection`); views in `Views/ToneTrimViews.swift`.
 
@@ -470,6 +471,24 @@ in Options → Profiles under the Target picker (`ProfileToneTrimSection`); view
   headroom), so `rtcal profile export` includes them; its preamp can differ from the app's by the sweep-overshoot term.
 - Tests: `RTProfileTests/T35ToneTrimTests`, `RTEngineTests/T35ToneTrimEngineTests`, `RTAppKitTests/T35ToneTrimAppTests`.
   Not previewed (no `PreviewRenderer` scene added) and not heard on real outputs.
+
+## Hearing layer (HL1–HL3)
+
+Per-listener "My hearing" layer, design and defaults in [`hearing-support.md`](hearing-support.md). Stored in
+`AppSettings.hearing` (`HearingSettings`, RTProfile), never in a profile and never exported.
+
+- Model: `RTProfile/HearingSettings.swift` (`Audiogram`, `TinnitusNotch`, `HearingSettings`, lenient Codable, clamped)
+  and `RTProfile/HearingLayer.swift` (gain rule, tapers, a fixed peaking bank at the audiogram frequencies, Q 1.3, gains
+  solved by minimax-reweighted least squares; −20 dB one-octave notch; `Profile.applyingHearing`: same filters on both
+  channels compose in place, different ears go to `stereoEQ` with one shared preamp drop).
+- Live path: `HearingLayering.install(on:hearing:)` (RTAppKit) sets the resolver's `renderTransform` = tone trims
+  (`ToneTrimming.effective`) then the hearing layer when `HearingSettings.isActive(for: profile.kind)`. `HearingModel`
+  (`AppModel.hearing`) persists edits and reinstalls the transform; filter banks are memoised (`FilterCache`, 16).
+- UI: Options → Settings → Hearing (`HearingSettingsSection`, `HearingSetupSheet` in `Views/HearingViews.swift`), the
+  "+ hearing" legend tag on the popover plots (`ResponsePlotView.legendTag`), and `AppModel.activePlot` adds the layer's
+  left-channel filters to the corrected curve. Hotkey `toggleHearing`, intent `ToggleHearingAdjustmentIntent`.
+- Tests: `RTProfileTests/HearingLayerTests`, `RTAppKitTests/HearingModelTests`, `RTAppKitTests/HearingViewsTests`
+  (incl. exports byte-identical with the layer on/off, and offscreen renders `HearingPreviews`). Not heard, not seen live.
 
 ## Channel alignment (T43)
 
@@ -520,7 +539,7 @@ correction.
 
 **App Intents.** `Intents/RoomtoneIntents.swift`: `ToggleCorrectionIntent`, `SetCorrectionIntent(enabled:)`,
 `ToggleBypassIntent`, `SetProfileIntent(profile:)` (assigns to the current output, like the menu picker),
-`GetCurrentProfileIntent` (returns `ProfileEntity?`), `ProfileEntity` + `ProfileEntityQuery` (`EntityStringQuery`
+`GetCurrentProfileIntent` (returns `ProfileEntity?`), `ToggleHearingAdjustmentIntent` (HL2), `ProfileEntity` + `ProfileEntityQuery` (`EntityStringQuery`
 over `AppModel.profiles`: by id keeping order, case/diacritic-insensitive name match, suggestions = all) and
 `RTAppKitIntentsPackage`; the app target declares `RoomtoneAppIntentsPackage` including it. Intents run in the
 app process; `Intents/IntentAppBridge.swift` hands them the model: the delegate registers it at init and marks it

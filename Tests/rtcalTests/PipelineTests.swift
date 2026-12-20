@@ -121,7 +121,7 @@ final class PipelineTests: RTCalTestCase {
 
     func testFitPresetFollowsTargetCategory() throws {
         let m = try writeSyntheticMeasurement()
-        let hp = try rtcal(["fit", "--measurement", m, "--target", "headphone.harman-oe-2018", "--json"]).json()
+        let hp = try rtcal(["fit", "--measurement", m, "--target", "headphone.mp-over-ear", "--json"]).json()
         XCTAssertEqual(hp["preset"] as? String, "headphone")
         let room = try rtcal(["fit", "--measurement", m, "--target", "room.harman-style", "--json"]).json()
         XCTAssertEqual(room["preset"] as? String, "room")

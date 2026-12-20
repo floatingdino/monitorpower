@@ -343,8 +343,8 @@ starts on the new output. The menu should update within about 0.5 s (unverified 
 jack that mirrors its main outputs (the Scarlett 2i4) look identical to the speakers, so pick the profile manually in
 the menu there.
 
-CLI equivalent of the refit: `rtcal profile autoeq import "<Model>" --refit-target headphone.harman-oe-2018`. Or fit
-a measurement CSV you downloaded yourself: `rtcal fit --measurement <file.csv> --target headphone.harman-oe-2018`.
+CLI equivalent of the refit: `rtcal profile autoeq import "<Model>" --refit-target headphone.mp-over-ear`. Or fit
+a measurement CSV you downloaded yourself: `rtcal fit --measurement <file.csv> --target headphone.mp-over-ear`.
 
 ---
 
@@ -355,13 +355,27 @@ Built-in targets (Options → Targets; `rtcal targets list`):
 | Id | Name | What it is |
 |---|---|---|
 | `flat` | Flat | 0 dB everywhere. Exact. |
+| `room.mp-near-field` | RT Near-Field | What a neutral monitor measures about 1 m away in a small treated room. Roomtone's own, computed from physical models ([targets.md](targets.md)). |
+| `room.mp-far-field` | RT Far-Field | The same speaker from about 2.7 m in a furnished room: more room gain, a gentle treble roll-off. Roomtone's own. |
 | `room.harman-style` | Harman-style in-room (approx.) | Bass shelf + gentle downward tilt. **Approximation**, a parametric curve after Olive et al., not Harman data. Shelf and tilt are adjustable in the wizard. |
 | `room.bk-1974` | B&K 1974 house curve (approx.) | Flat to 1 kHz, then −1 dB/octave. **Approximation**. |
 | `cinema.x-curve` | X-curve (SMPTE ST 202) (approx.) | Flat to 2 kHz, −3 dB/oct to 10 kHz, −6 dB/oct above. **Approximation**, not checked against the standard. |
-| `headphone.harman-oe-2018` | Harman over-ear 2018 | AutoEq's digitisation of Harman's published curve (bundled CSV; see [LICENSES.md](../LICENSES.md) for the caveat). |
-| `headphone.harman-ie-2019` | Harman in-ear 2019 | Same, in-ear. |
+| `headphone.mp-over-ear` | RT Over-Ear | Speakers-in-a-room at the eardrum plus a little extra bass. Roomtone's own. |
+| `headphone.mp-flat-diffuse` | RT Over-Ear Flat (Diffuse) | Eardrum response to sound from every direction: the neutral reference. No added bass. |
+| `headphone.mp-flat-room` | RT Over-Ear Flat (Room) | Sounds like well-calibrated speakers. No added bass. |
+| `headphone.mp-in-ear` | RT In-Ear | As over-ear, with the larger bass lift preferred from sealed IEMs. |
+| `headphone.mp-flat-room-in-ear` | RT In-Ear Flat | The Over-Ear Flat (Room) curve, listed for in-ear profiles. No added bass. |
+
+Earlier versions also shipped the Harman over-ear 2018 and in-ear 2019 curves. They are no longer included because
+Harman has not licensed them (see [LICENSES.md](../LICENSES.md)). Profiles fitted to them keep their filters. To
+use them again, import the CSV yourself (Options → Targets → Import).
 
 Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so only their *shape* matters.
+
+The ⓘ button next to each target picker (Profiles, the calibration wizard, the headphone library and Options →
+Targets) opens a short explainer. It covers what a target is, why speakers in a room measure with a downward tilt,
+and why "flat" isn't flat for headphones: your head, outer ear and ear canal add 12–15 dB around 3 kHz at the
+eardrum, and a neutral headphone has to reproduce that.
 
 ### Switching targets without measuring again
 
@@ -399,12 +413,14 @@ month vs today" or "before vs after moving the speaker":
   when a new one is saved. Profiles measured before this version show up here automatically.
 - Command line: `rtcal history list|show|compare|delete` (see `docs/cli.md`).
 
-### Tone trims (bass and treble)
+### Tone trims (bass, treble and tilt)
 
-Want a bit more bass or a little less treble than the target gives? Use the **Bass** and **Treble** sliders (Options →
+Want a bit more bass or a little less treble than the target gives? Use the **Bass**, **Treble** and **Tilt** sliders (Options →
 Profiles, on the profile that is playing) instead of a new target: no refit, no measuring.
 
-- Bass is a low shelf at 105 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
+- Bass is a low shelf at 160 Hz (±6 dB); Treble a gentle high shelf from 2.5 kHz (±3 dB). Steps of 0.5 dB.
+- Tilt leans the whole range around 1 kHz, up to ±6 dB from the lowest to the highest frequencies: left is warmer
+  (more bass, less treble), right is brighter.
 - Each profile keeps its own trims. They are a layer on top of the fitted filters, so switching targets keeps them.
 - Roomtone lowers the preamp by exactly the headroom a boost needs, so trims never clip more than the correction
   alone. Turning something down never makes the rest louder.
@@ -412,6 +428,31 @@ Profiles, on the profile that is playing) instead of a new target: no refit, no 
   the note under the sliders says from which frequency, and how much boost is left.
 - Exports (Equalizer APO, REW, CamillaDSP, FIR) include the trims as extra shelf filters with the adjusted preamp;
   a `.rtprofile` keeps them as trims.
+
+### My hearing (hearing adjustment)
+
+If you have a hearing test result (an audiogram), Roomtone can lift the frequencies you hear less well. It
+**adjusts the sound to the audiogram you enter; it isn't a hearing aid or a treatment**. Set it up once in
+Options → Settings → **Hearing** → **Set up…**. It then applies on top of whichever profile is playing.
+
+- Enter your thresholds in dB HL for each ear at 250 Hz–8 kHz (from your audiologist's report, or iPhone Health →
+  Hearing → Audiogram; a Mac app can't read Health data, so type them in). Leave a frequency blank if it wasn't tested.
+  Tick **Same for both ears** to enter one row.
+- The lift is deliberately gentle: half of the loss above 20 dB HL, at most +10 dB at any frequency, nothing below
+  ~250 Hz, and it fades out above 10 kHz. Nothing is ever cut. The sheet shows the resulting gain for each ear.
+- On headphones each ear gets its own adjustment. **Also apply on speakers** uses the average of both ears, because on
+  speakers both ears hear both channels.
+- Roomtone lowers the overall level by the headroom the lift needs (the same amount on both channels, so the
+  balance doesn't move), so it never clips more than the correction alone. Turning the volume back up is up to you:
+  louder listening is still louder for your ears.
+- **Tinnitus notch (experimental):** removes about one octave of sound around a frequency you enter (1–12 kHz), e.g.
+  the pitch your audiologist matched. The evidence that this helps is mixed: try it if you like, don't expect much.
+- **Bypass** removes it along with the correction. **Exports never include it**: it describes you, not the device.
+- In the menu, the plot shows **+ hearing** when it is on for the current output, and its curve includes the lift.
+  Toggle it with a keyboard shortcut or the *Toggle Hearing Adjustment* action in Shortcuts.
+- Mono audio, left/right balance and Background Sounds (masking noise) are built into macOS: System Settings →
+  Accessibility → Audio (there's a link in the sheet).
+- It needs a profile playing on the output: an output with no profile gets no adjustment.
 
 ### Channels: level, delay and polarity
 
@@ -755,15 +796,15 @@ unverified.
 
 ## Keyboard shortcuts and the Shortcuts app
 
-**Keyboard shortcuts** work in any app: Options → Settings → **Keyboard shortcuts**. There are three: **Correction
+**Keyboard shortcuts** work in any app: Options → Settings → **Keyboard shortcuts**. There are four: **Correction
 on/off (bypass)** (corrected ↔ bypassed; "on" also restarts the correction if it stopped), **Bypass (A/B)** (the same
-switch, but only while correction runs) and **Next profile** (steps the current
-output through your profiles). None is set until you choose one. Click a field and press the keys: use ⌘, ⌥ or ⌃ with
-a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the three, or by another
+switch, but only while correction runs) **Next profile** (steps the current
+output through your profiles) and **Hearing adjustment on/off**. None is set until you choose one. Click a field and press the keys: use ⌘, ⌥ or ⌃ with
+a key, or a function key alone. Esc cancels, ⌫ clears. A shortcut already used by another of the four, or by another
 app, is refused with a note. No special permission is needed.
 
 **Shortcuts app** actions: *Toggle Correction*, *Set Correction* (on = corrected, off = bypassed; Roomtone keeps running — quit it to stop it), *Toggle Bypass*, *Set Profile* (for the
-current output) and *Get Current Profile*. Use them in shortcuts, Focus automations or from Spotlight. If Roomtone
+current output), *Get Current Profile* and *Toggle Hearing Adjustment*. Use them in shortcuts, Focus automations or from Spotlight. If Roomtone
 isn't running, macOS starts it in the background first. The first time, open the menu and click **Continue** yourself
 (macOS asks for System Audio Recording); until then the actions say so instead of starting it.
 

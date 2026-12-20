@@ -135,9 +135,15 @@ private struct ProfilesTab: View {
                     HStack {
                         Text(d.name).font(.title3.weight(.semibold))
                         Spacer()
-                        Toggle("Live audition", isOn: Binding(get: { manager.auditioning }, set: { manager.setAudition($0) }))
-                            .disabled(!manager.canAudition)
-                            .help(manager.canAudition ? "Play your edits through the running correction" : "Correction is not running, so there is nothing to audition through")
+                        if manager.isInUse {
+                            Label("In use", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                        } else {
+                            Button("Use now") { manager.useNow() }
+                                .disabled(!manager.canUseNow)
+                                .help(!manager.canUseNow ? "There is no output to use this profile on"
+                                      : manager.isDirty ? "Save your edits and use this profile for the current output"
+                                      : "Use this profile for the current output")
+                        }
                     }
                     ProfileTargetSection(manager: manager)
                     ProfileToneTrimSection(manager: manager)   // T35
@@ -316,6 +322,7 @@ private struct SettingsTab: View {
                 Text("The menu's switch turns the correction off by bypassing it. Matched, the uncorrected sound plays at the correction's loudness so the comparison is fair; unmatched, it is bit for bit (usually louder).")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            HearingSettingsSection(hearing: manager.app.hearing)   // HL3
             if let hotkeys = manager.app.hotkeys { HotkeySettingsView(model: hotkeys) }
             Section("Audio") {
                 InfoRow(label: "Output", value: s.output?.displayName ?? "—")

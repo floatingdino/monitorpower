@@ -183,11 +183,14 @@ public struct MenuBarView: View {
                 // (or a target to align to) the standalone compact spectrum + meter.
                 if let plot = model.activePlot, plot.target != nil {
                     ResponsePlotView(model: plot, compact: true, liveSpectrum: LiveSpectrumFeed(model: model))
+                        .legendTag(hearingTag, accessibility: "hearing adjustment on")
                         .frame(height: 160)
                     OutputMonitorView(model: model, compact: true, showsSpectrum: false)
                 } else {
                     if let plot = model.activePlot {
-                        ResponsePlotView(model: plot, compact: true).frame(height: 140)
+                        ResponsePlotView(model: plot, compact: true)
+                            .legendTag(hearingTag, accessibility: "hearing adjustment on")
+                            .frame(height: 140)
                     }
                     OutputMonitorView(model: model, compact: true)
                 }
@@ -195,6 +198,11 @@ public struct MenuBarView: View {
         } else {
             NoticeText(text: "No output device.", systemImage: "speaker.slash")
         }
+    }
+
+    /// HL3: "+ hearing" in the plot legend while the hearing layer changes the current output's sound.
+    private var hearingTag: String? {
+        model.hearing.isActive(for: model.activeProfile?.profile) ? "+ hearing" : nil
     }
 
     private func profilePicker(for out: OutputIdentity, title: String = "Profile") -> some View {

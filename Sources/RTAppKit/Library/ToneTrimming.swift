@@ -23,9 +23,11 @@ public enum ToneTrimming {
         p.trims.isZero ? p : p.applyingTrims(headroom: headroom(sampleRate: sampleRate(of: p)))
     }
 
-    /// Makes `resolver` hand engines the effective profiles (main pair and per-pair lanes).
-    public static func install(on resolver: ProfileResolver) {
-        resolver.renderTransform = { effective($0) }
+    /// Makes `resolver` hand engines the effective profiles (main pair and per-pair lanes), with the listener's hearing
+    /// layer (HL2) on top when `hearing` is given and active for the profile (`HearingLayering.rendered`). Call again
+    /// whenever the hearing settings change: setting the transform re-applies the engine's profile live.
+    public static func install(on resolver: ProfileResolver, hearing: HearingSettings? = nil) {
+        HearingLayering.install(on: resolver, hearing: hearing)
     }
 
     /// Upper edge (Hz) of the protected low roll-off region of the profile's stored measurement(s) (the highest of

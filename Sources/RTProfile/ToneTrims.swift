@@ -1,23 +1,28 @@
 import Foundation
 import RTCore
 
-// T35: preference ("tone") trims. Two shelves layered on top of a profile's fitted correction, applied live and
+// T35: preference ("tone") trims. Two shelves and a tilt layered on top of a profile's fitted correction, applied live and
 // stored per profile, never part of a fit: retargeting (T28) replaces the fitted filters and keeps the trims.
 //
-// * Bass: low shelf at 105 Hz, Q 0.71, ±6 dB (the corner of the Harman-style bass shelf used by AutoEq).
+// * Bass: low shelf at 160 Hz, Q 0.71, ±6 dB.
 // * Treble: high shelf at 2.5 kHz, Q 0.71, ±3 dB. A shelf this low acts like a gentle tilt of the top two octaves
 //   and a half (half its gain at 2.5 kHz, full gain from ~8 kHz) rather than an "air" control.
+// * Tilt: one tilt filter (T77) pivoting at 1 kHz, Q 0.4, ±6 dB from the low end to the high end (positive =
+//   brighter): ∓3 dB below the pivot, ±3 dB above, 0 dB at 1 kHz. Once the preamp has taken the headroom, a darker
+//   tilt is a treble cut with the bass where it was, so it needs no roll-off protection.
 //
 // The effective EQ the engine plays and the exports write = fitted filters + trim shelves, with the preamp lowered
 // by exactly the extra headroom the shelves need (`ToneTrimComposer.effective`), so the result never clips more
 // than the fitted correction did. A bass cut never raises the preamp (turning bass down must not turn the rest up).
 
-/// Per-profile bass/treble trims (JSON key `trims` in a profile; absent = zero).
+/// Per-profile bass/treble/tilt trims (JSON key `trims` in a profile; absent = zero).
 public struct ToneTrims: Codable, Equatable, Sendable {
     /// Bass shelf gain, dB (clamped to `bassRange`).
     public var bassDB: Double { didSet { bassDB = Self.clamp(bassDB, Self.bassRange) } }
     /// Treble shelf gain, dB (clamped to `trebleRange`).
     public var trebleDB: Double { didSet { trebleDB = Self.clamp(trebleDB, Self.trebleRange) } }
+    /// Tilt gain, dB: total change from the low end to the high end, positive = brighter (clamped to `tiltRange`).
+    public var tiltDB: Double { didSet { tiltDB = Self.clamp(tiltDB, Self.tiltRange) } }
     /// Upper edge (Hz) of the profile's protected low roll-off region (`RTFit.FitRegion` `.rolloffLow` /
     /// `.edgeGuardLow`, from the stored measurement) when the trims were set; nil = none known (imports, profiles
     /// without a measurement). A positive bass trim is kept out of this region (see `ToneTrimComposer.shelves`).
@@ -26,41 +31,54 @@ public struct ToneTrims: Codable, Equatable, Sendable {
 
     public static let bassRange: ClosedRange<Double> = -6...6
     public static let trebleRange: ClosedRange<Double> = -3...3
+    public static let tiltRange: ClosedRange<Double> = -6...6
     /// Bass low shelf corner (Hz) and Q.
-    public static let bassFrequency = 105.0
+    public static let bassFrequency = 160.0
     public static let bassQ = 0.71
     /// Treble high shelf corner (Hz) and Q.
     public static let trebleFrequency = 2_500.0
     public static let trebleQ = 0.71
+    /// Tilt pivot (Hz) and Q.
+    public static let tiltFrequency = 1_000.0
+    public static let tiltQ = 0.4
     /// Most a positive bass trim may raise the response inside the protected roll-off region, dB.
     public static let rolloffAllowanceDB = 1.0
 
     public static let zero = ToneTrims()
 
     public init(bassDB: Double = 0, trebleDB: Double = 0, bassProtectionEdgeHz: Double? = nil) {
+        self.init(bassDB: bassDB, trebleDB: trebleDB, tiltDB: 0, bassProtectionEdgeHz: bassProtectionEdgeHz)
+    }
+
+    /// With a tilt. `tiltDB` has no default so that calls without it keep resolving to the initializer above.
+    public init(bassDB: Double = 0, trebleDB: Double = 0, tiltDB: Double, bassProtectionEdgeHz: Double? = nil) {
         self.bassDB = Self.clamp(bassDB, Self.bassRange)
         self.trebleDB = Self.clamp(trebleDB, Self.trebleRange)
+        self.tiltDB = Self.clamp(tiltDB, Self.tiltRange)
         self.bassProtectionEdgeHz = bassProtectionEdgeHz.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
     }
 
-    /// Both gains are 0: the trims change nothing.
-    public var isZero: Bool { bassDB == 0 && trebleDB == 0 }
+    /// Every gain is 0: the trims change nothing.
+    public var isZero: Bool { bassDB == 0 && trebleDB == 0 && tiltDB == 0 }
 
     /// The same gains with the protection edge replaced.
-    public func withProtectionEdge(_ hz: Double?) -> ToneTrims { ToneTrims(bassDB: bassDB, trebleDB: trebleDB, bassProtectionEdgeHz: hz) }
+    public func withProtectionEdge(_ hz: Double?) -> ToneTrims { 
+        ToneTrims(bassDB: bassDB, trebleDB: trebleDB, tiltDB: tiltDB, bassProtectionEdgeHz: hz)
+    }
 
     static func clamp(_ v: Double, _ r: ClosedRange<Double>) -> Double {
         guard v.isFinite else { return 0 }
         return min(max(v, r.lowerBound), r.upperBound)
     }
 
-    private enum CodingKeys: String, CodingKey { case bassDB, trebleDB, bassProtectionEdgeHz }
+    private enum CodingKeys: String, CodingKey { case bassDB, trebleDB, tiltDB, bassProtectionEdgeHz }
 
     /// Lenient: missing gains are 0, out-of-range gains are clamped.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(bassDB: try c.decodeIfPresent(Double.self, forKey: .bassDB) ?? 0,
                   trebleDB: try c.decodeIfPresent(Double.self, forKey: .trebleDB) ?? 0,
+                  tiltDB: try c.decodeIfPresent(Double.self, forKey: .tiltDB) ?? 0,
                   bassProtectionEdgeHz: try c.decodeIfPresent(Double.self, forKey: .bassProtectionEdgeHz))
     }
 
@@ -68,6 +86,7 @@ public struct ToneTrims: Codable, Equatable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(bassDB, forKey: .bassDB)
         try c.encode(trebleDB, forKey: .trebleDB)
+        if tiltDB != 0 { try c.encode(tiltDB, forKey: .tiltDB) }
         try c.encodeIfPresent(bassProtectionEdgeHz, forKey: .bassProtectionEdgeHz)
     }
 }
@@ -93,9 +112,9 @@ public enum ToneTrimComposer {
     /// Grid the roll-off check and the delivered-boost figure use.
     static let checkSampleRate = 48_000.0
 
-    /// The trim shelves: a low shelf (`bassDB`, 105 Hz) and a high shelf (`trebleDB`, 2.5 kHz), zero-gain ones left
-    /// out. With a protected low roll-off edge E and a positive bass trim, a second low shelf of −`bassDB` is added at
-    /// the lowest corner in [E, 105 Hz] that holds the trim's own gain at or below `rolloffAllowanceDB` everywhere
+    /// The trim filters: a low shelf (`bassDB`, 160 Hz), a high shelf (`trebleDB`, 2.5 kHz) and a tilt (`tiltDB`,
+    /// 1 kHz), zero-gain ones left out. With a protected low roll-off edge E and a positive bass trim, a second low shelf of −`bassDB` is added at
+    /// the lowest corner in [E, 160 Hz] that holds the trim's own gain at or below `rolloffAllowanceDB` everywhere
     /// below E: the boost then fades out above the speaker's natural roll-off instead of feeding it (the same rule the
     /// fitter applies to its own boosts, T32). When E is at or above the bass corner nothing of the boost is left and
     /// the bass shelf is dropped.
@@ -124,6 +143,9 @@ public enum ToneTrimComposer {
         }
         if trims.trebleDB != 0 {
             filters.append(PEQFilter(kind: .highShelf, frequency: ToneTrims.trebleFrequency, gainDB: trims.trebleDB, q: ToneTrims.trebleQ))
+        }
+        if trims.tiltDB != 0 {
+            filters.append(PEQFilter(kind: .tilt, frequency: ToneTrims.tiltFrequency, gainDB: trims.tiltDB, q: ToneTrims.tiltQ))
         }
         return Shelves(filters: filters, bassLimitedByRolloff: limited, deliveredBassDB: delivered, note: note)
     }

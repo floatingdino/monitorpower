@@ -38,7 +38,7 @@ for key in CFBundleIdentifier CFBundleExecutable NSMicrophoneUsageDescription NS
     /usr/libexec/PlistBuddy -c "Print :$key" "$APP/Contents/Info.plist" >/dev/null 2>&1 || fail "Info.plist lacks $key"
 done
 ok "Info.plist keys"
-for f in harman-over-ear-2018.csv harman-in-ear-2019.csv ATTRIBUTION.md; do
+for f in ATTRIBUTION.md; do
     [[ -f "$RES/$f" || -f "$RES/Contents/Resources/$f" ]] || fail "resource $f missing from $RES"
 done
 ok "RTCurves resources in Contents/Resources"
@@ -76,8 +76,8 @@ SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/mp-verify.XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 OUT="$(RT_APP_SAFE_MODE=1 RT_APP_SUPPORT_DIR="$SCRATCH/support" "$EXE" --list-targets)" || fail "--list-targets exited $?: $OUT"
 echo "$OUT" | sed 's/^/   /'
-echo "$OUT" | grep -q "headphone.harman-oe-2018" || fail "Harman over-ear target not loaded"
-echo "$OUT" | grep -q "headphone.harman-ie-2019" || fail "Harman in-ear target not loaded"
+echo "$OUT" | grep -q "headphone.mp-over-ear" || fail "over-ear target not loaded"
+echo "$OUT" | grep -q "headphone.mp-in-ear" || fail "in-ear target not loaded"
 echo "$OUT" | grep -q "^resources: .*Contents/Resources/Roomtone_RTCurves.bundle" || fail "resources not resolved inside the app"
 echo "$OUT" | grep -q "^problems: none" || fail "problems reported"
 ok "--list-targets inside the bundle"
@@ -96,7 +96,7 @@ if [[ $LAUNCH == 1 ]]; then
     fi
     sed 's/^/   /' "$LOG"
     grep -q "SAFE MODE" "$LOG" || fail "no safe-mode banner"
-    grep -q "targets .*headphone.harman-oe-2018" "$LOG" || fail "safe-mode launch did not log the headphone targets"
+    grep -q "targets .*headphone.mp-over-ear" "$LOG" || fail "safe-mode launch did not log the headphone targets"
     grep -q "problems: none" "$LOG" || fail "safe-mode launch logged problems"
     ok "safe-mode launch logged all targets and quit on SIGTERM"
 fi

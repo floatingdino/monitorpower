@@ -1,5 +1,6 @@
 import Foundation
 import MPAudio
+import MPCurves
 import MPEngine
 import MPHost
 import MPMeasure
@@ -332,8 +333,7 @@ final class LiveMeterAndT20Tests: XCTestCase {
     func testBuiltInTargetsComeFromMPCurvesWithoutTheAppWorkaround() {
         let r = BuiltInTargets.load()
         XCTAssertNil(r.problem)
-        XCTAssertEqual(r.targets.map(\.id), ["flat", "room.harman-style", "room.bk-1974", "cinema.x-curve",
-                                             "headphone.harman-oe-2018", "headphone.harman-ie-2019"])
+        XCTAssertEqual(r.targets.map(\.id), TargetCurve.builtIns.map(\.id))
     }
 
     func testSavedProfileKeepsTheQualityReport() async throws {

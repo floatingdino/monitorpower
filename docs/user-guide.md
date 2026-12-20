@@ -343,8 +343,8 @@ starts on the new output. The menu should update within about 0.5 s (unverified 
 jack that mirrors its main outputs (the Scarlett 2i4) look identical to the speakers, so pick the profile manually in
 the menu there.
 
-CLI equivalent of the refit: `mpcal profile autoeq import "<Model>" --refit-target headphone.harman-oe-2018`. Or fit
-a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> --target headphone.harman-oe-2018`.
+CLI equivalent of the refit: `mpcal profile autoeq import "<Model>" --refit-target headphone.mp-over-ear`. Or fit
+a measurement CSV you downloaded yourself: `mpcal fit --measurement <file.csv> --target headphone.mp-over-ear`.
 
 ---
 
@@ -355,13 +355,27 @@ Built-in targets (Options → Targets; `mpcal targets list`):
 | Id | Name | What it is |
 |---|---|---|
 | `flat` | Flat | 0 dB everywhere. Exact. |
+| `room.mp-near-field` | MP Near-Field | What a neutral monitor measures about 1 m away in a small treated room. MonitorPower's own, computed from physical models ([targets.md](targets.md)). |
+| `room.mp-far-field` | MP Far-Field | The same speaker from about 2.7 m in a furnished room: more room gain, a gentle treble roll-off. MonitorPower's own. |
 | `room.harman-style` | Harman-style in-room (approx.) | Bass shelf + gentle downward tilt. **Approximation**, a parametric curve after Olive et al., not Harman data. Shelf and tilt are adjustable in the wizard. |
 | `room.bk-1974` | B&K 1974 house curve (approx.) | Flat to 1 kHz, then −1 dB/octave. **Approximation**. |
 | `cinema.x-curve` | X-curve (SMPTE ST 202) (approx.) | Flat to 2 kHz, −3 dB/oct to 10 kHz, −6 dB/oct above. **Approximation**, not checked against the standard. |
-| `headphone.harman-oe-2018` | Harman over-ear 2018 | AutoEq's digitisation of Harman's published curve (bundled CSV; see [LICENSES.md](../LICENSES.md) for the caveat). |
-| `headphone.harman-ie-2019` | Harman in-ear 2019 | Same, in-ear. |
+| `headphone.mp-over-ear` | MP Over-Ear | Speakers-in-a-room at the eardrum plus a little extra bass. MonitorPower's own. |
+| `headphone.mp-flat-diffuse` | MP Over-Ear Flat (Diffuse) | Eardrum response to sound from every direction: the neutral reference. No added bass. |
+| `headphone.mp-flat-room` | MP Over-Ear Flat (Room) | Sounds like well-calibrated speakers. No added bass. |
+| `headphone.mp-in-ear` | MP In-Ear | As over-ear, with the larger bass lift preferred from sealed IEMs. |
+| `headphone.mp-flat-room-in-ear` | MP In-Ear Flat | The Over-Ear Flat (Room) curve, listed for in-ear profiles. No added bass. |
+
+Earlier versions also shipped the Harman over-ear 2018 and in-ear 2019 curves. They are no longer included because
+Harman has not licensed them (see [LICENSES.md](../LICENSES.md)). Profiles fitted to them keep their filters. To
+use them again, import the CSV yourself (Options → Targets → Import).
 
 Targets are level-aligned to your measurement (mean over 200 Hz–2 kHz), so only their *shape* matters.
+
+The ⓘ button next to each target picker (Profiles, the calibration wizard, the headphone library and Options →
+Targets) opens a short explainer. It covers what a target is, why speakers in a room measure with a downward tilt,
+and why "flat" isn't flat for headphones: your head, outer ear and ear canal add 12–15 dB around 3 kHz at the
+eardrum, and a neutral headphone has to reproduce that.
 
 ### Switching targets without measuring again
 

@@ -119,8 +119,10 @@ mpcal targets list [--json] [--store <dir>] [--category <category>]
 
 `--category`: `room`, `headphone-over-ear`, `headphone-in-ear`, `cinema`, `custom`.
 
-Built-ins: `flat`, `room.harman-style`, `room.bk-1974`, `cinema.x-curve` (the last three are marked approximations),
-`headphone.harman-oe-2018`, `headphone.harman-ie-2019`.
+Built-ins: `flat`, `room.mp-near-field`, `room.mp-far-field`, `room.harman-style`, `room.bk-1974`, `cinema.x-curve`
+(the last three are marked approximations), `headphone.mp-over-ear`, `headphone.mp-flat-diffuse`,
+`headphone.mp-flat-room`, `headphone.mp-in-ear`, `headphone.mp-flat-room-in-ear` (see [targets.md](targets.md)). The
+retired ids `headphone.harman-oe-2018` and `headphone.harman-ie-2019` fail with a pointer to their replacement.
 
 #### targets show
 
@@ -540,7 +542,7 @@ JSON output: `profile` (summary), `target`, `targetName`, `previousTarget`, `alr
 ```sh
 mpcal profile retarget "Desk" --target room.bk-1974      # refit from the stored measurement (no sweep)
 mpcal profile retarget "Desk" --target room.harman-style  # back: instant (fitted before)
-mpcal profile retarget "HD 650 (oratory1990)" --target headphone.harman-oe-2018 --json
+mpcal profile retarget "HD 650 (oratory1990)" --target headphone.mp-over-ear --json
 ```
 
 Format caveats: the codecs are checked against each format's documentation and source, never against the real

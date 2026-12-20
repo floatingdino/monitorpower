@@ -35,7 +35,7 @@ final class ResourceBundleTests: XCTestCase {
                        resources.appendingPathComponent(MPCurvesResources.bundleName).standardizedFileURL.path)
         let r = TargetCurve.availableBuiltIns(main: fake)
         XCTAssertEqual(r.problems, [])
-        XCTAssertEqual(r.targets.count, 6)
+        XCTAssertEqual(r.targets.count, TargetCurve.builtIns.count)
     }
 
     func testMissingResourceThrowsInsteadOfTrapping() {
@@ -54,7 +54,6 @@ final class ResourceBundleTests: XCTestCase {
         XCTAssertTrue(found.path.hasPrefix(app.appendingPathComponent("Contents/Resources").path), found.path)
         let r = TargetCurve.availableBuiltIns(main: bundle)
         XCTAssertEqual(r.problems, [])
-        XCTAssertTrue(r.targets.contains { $0.id == "headphone.harman-oe-2018" })
-        XCTAssertTrue(r.targets.contains { $0.id == "headphone.harman-ie-2019" })
+        XCTAssertEqual(r.targets.map(\.id), TargetCurve.builtIns.map(\.id))
     }
 }

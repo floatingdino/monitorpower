@@ -261,10 +261,12 @@ final class SimBehaviourTests: XCTestCase {
         let dt2 = Date().timeIntervalSince(t1)
         print(String(format: "[RTSim] 5 s sweep (%d samples): room %.3f s, drifting clock %.3f s", y.count, dt, dt2))
         XCTAssertEqual(y.count, sweep.playback.count)
+        // Wall-clock bounds; shared CI runners are several times slower and noisier than a development Mac.
+        let slack = ProcessInfo.processInfo.environment["CI"] != nil ? 3.0 : 1.0
         #if DEBUG
-        XCTAssertLessThan(dt, 4.0); XCTAssertLessThan(dt2, 4.0)
+        XCTAssertLessThan(dt, 4.0 * slack); XCTAssertLessThan(dt2, 4.0 * slack)
         #else
-        XCTAssertLessThan(dt, 0.5); XCTAssertLessThan(dt2, 0.5)
+        XCTAssertLessThan(dt, 0.5 * slack); XCTAssertLessThan(dt2, 0.5 * slack)
         #endif
     }
 }

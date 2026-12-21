@@ -394,6 +394,6 @@ final class T82PhaseCorrectionEngineTests: XCTestCase {
         let period = Double(frames) / 48_000 * 1e9
         print(String(format: "[t82] 1921-tap stereo phase FIR + 10 biquads, 512 frames: %.1f µs per callback = %.2f %% of the buffer period (%@ build)",
                      ns / 1_000, ns / period * 100, EngineTestEnv.isOptimized ? "release" : "debug"))
-        XCTAssertLessThan(ns / period, EngineTestEnv.isOptimized ? 0.05 : 0.25)
+        XCTAssertLessThan(ns / period, (EngineTestEnv.isOptimized ? 0.05 : 0.25) * EngineTestEnv.wallClockSlack)
     }
 }

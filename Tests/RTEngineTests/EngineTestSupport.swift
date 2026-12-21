@@ -14,6 +14,8 @@ enum EngineTestEnv {
     static func wing() -> AudioDevice? { AudioDevice.lookup(uid: "WingSimulator_Device_UID") }
     static func x32() -> AudioDevice? { AudioDevice.lookup(uid: "X32Simulator_Device_UID") }
     static var isOptimized: Bool { !_isDebugAssertConfiguration() }
+    /// Multiplier for wall-clock bounds: shared CI runners are several times slower and noisier than a development Mac.
+    static var wallClockSlack: Double { ProcessInfo.processInfo.environment["CI"] != nil ? 3 : 1 }
 }
 
 /// Deterministic white noise in [-amp, amp].

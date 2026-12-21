@@ -7,8 +7,29 @@ All notable changes to Roomtone are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-21
+
+First public build. Roomtone is a personal project in development: much of it has been tested offline and on
+virtual devices only (see the status table in the README).
+
 ### Added
 
+- Menu-bar app that applies a parametric EQ to all Mac audio through a Core Audio process tap, with a separate
+  profile for each output device. No driver is needed for playback correction.
+- Speaker calibration wizard: test sweeps with a measurement mic and its calibration file, a quality report,
+  guided multi-position and moving-mic measurement, separate left/right calibration, and a fit to a target curve.
+- Target curves: flat, Harman-style room, B&K 1974, X-curve (approximations), imported
+  targets, and a drag-a-node target editor.
+- Headphone profiles imported from AutoEq (downloaded on demand) or from ParametricEQ.txt / measurement files,
+  refit to your chosen target.
+- Level-matched bypass, tone trims (bass/treble), per-channel level, delay and polarity, measurement history with a
+  drift warning, and a coverage indicator for apps that are not being corrected.
+- Profile import/export: Equalizer APO / AutoEq ParametricEQ.txt, REW filter text, CamillaDSP YAML, FIR WAV.
+- Global hotkeys and Shortcuts actions; first-run setup assistant; VoiceOver descriptions and Audio Graphs for charts.
+- Audio Unit effects before and after the EQ, input effects and sidetone for headphones.
+- Optional virtual audio device ("Roomtone Mic") for a processed microphone, installed separately with an
+  admin password.
+- `rtcal` command-line tool covering measurement, fitting, verification and profile import/export (build from source).
 - Tilt filter: a broad slope that brightens or darkens the whole band around a pivot frequency. Fits can use one
   when you turn on "Allow a tilt filter" in the wizard or pass `rtcal fit --tilt`; exports to Equalizer APO, REW and
   CamillaDSP write it as an equivalent shelf and preamp.
@@ -28,7 +49,6 @@ All notable changes to Roomtone are listed here. The format follows
   goes through it, it is not applied above 96 kHz or to a profile with subwoofers, and exports to Equalizer APO, REW and CamillaDSP warn that they
   cannot hold it (`.rtprofile` and FIR WAV keep it). Checked on the simulator only; not yet verified by listening or
   with a hardware measurement.
-
 - VST3 effects. **Scan VST3** in the Effects tab finds installed VST3 effects; they go in the same chains as Audio
   Units (before or after the EQ, and on input strips), with on/off, mix, their own editor window, and settings saved
   in the profile. Scanning and a test run of each plug-in happen in a separate helper, and a plug-in that fails or
@@ -38,7 +58,7 @@ All notable changes to Roomtone are listed here. The format follows
 - The app is now signed with the `disable-library-validation` entitlement, which VST3 hosting needs to load plug-ins
   signed by other developers. This lets Roomtone load code that is not signed by Apple or by Roomtone's own identity.
 
-### Changed
+### Changed since earlier development builds
 
 - **Renamed from MonitorPower to Roomtone.** The app, the driver ("Roomtone Mic", "Roomtone Output"), bundle
   identifiers (`com.roomtone.*`) and the data folder (`~/Library/Application Support/Roomtone`) all use the new name.
@@ -55,36 +75,6 @@ All notable changes to Roomtone are listed here. The format follows
 - Messages no longer linger: a correction error (output disconnected, failed start) disappears once correction runs
   again, a failed assignment save clears when the next save works, and confirmations such as "Saved" or "Imported"
   fade after a few seconds.
-
-### Removed
-
-- The bundled Harman over-ear 2018 and in-ear 2019 headphone targets. Harman has not licensed these curves. The
-  RT Over-Ear and RT In-Ear targets replace them. Profiles fitted to them keep their filters, and you can
-  still import the CSVs yourself.
-
-## [0.1.0] - TBD
-
-First public build. Roomtone is a personal project in development: much of it has been tested offline and on
-virtual devices only (see the status table in the README).
-
-### Added
-
-- Menu-bar app that applies a parametric EQ to all Mac audio through a Core Audio process tap, with a separate
-  profile for each output device. No driver is needed for playback correction.
-- Speaker calibration wizard: test sweeps with a measurement mic and its calibration file, a quality report,
-  guided multi-position and moving-mic measurement, separate left/right calibration, and a fit to a target curve.
-- Target curves: flat, Harman-style room, B&K 1974, X-curve (approximations), Harman headphone targets, imported
-  targets, and a drag-a-node target editor.
-- Headphone profiles imported from AutoEq (downloaded on demand) or from ParametricEQ.txt / measurement files,
-  refit to your chosen target.
-- Level-matched bypass, tone trims (bass/treble), per-channel level, delay and polarity, measurement history with a
-  drift warning, and a coverage indicator for apps that are not being corrected.
-- Profile import/export: Equalizer APO / AutoEq ParametricEQ.txt, REW filter text, CamillaDSP YAML, FIR WAV.
-- Global hotkeys and Shortcuts actions; first-run setup assistant; VoiceOver descriptions and Audio Graphs for charts.
-- Audio Unit effects before and after the EQ, input effects and sidetone for headphones.
-- Optional virtual audio device ("Roomtone Mic") for a processed microphone, installed separately with an
-  admin password.
-- `rtcal` command-line tool covering measurement, fitting, verification and profile import/export (build from source).
 
 ### Known issues
 

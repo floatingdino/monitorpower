@@ -92,6 +92,7 @@ public enum PreviewRenderer {
         problems += CoveragePreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T42
         problems += MenuBarIconPreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T60
         problems += await MeasureStepPreviews.render(root: scratch, save: { save($0, $1, size: $2, dark: $3) })   // T34
+        problems += await SubwooferHardwarePreviews.render(root: scratch, save: { save($0, $1, size: $2, dark: $3) })   // SB11
         problems += await TargetEditorPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })   // T48
         problems += await UninstallPreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T62
 

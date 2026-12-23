@@ -114,7 +114,7 @@ before T33 decode as not seen, so existing installs see it once). Auto-open: `op
 menu-bar label (`.task` → `openWindow`) with the menu view as fallback; **never verified on screen**. Skippable on every
 step.
 
-**Measure** window (wizard): Setup → Level → Measure → Result → Fit → (Subwoofer, SB10: only with a subwoofer output chosen in Setup; [subwoofers.md](subwoofers.md#wizard-step-sb10)) → Save → Verify.
+**Measure** window (wizard): Setup → Level → (Sub setup, SB11: only with a subwoofer on the main speakers' outputs; [subwoofers.md](subwoofers.md#wizard-step-for-a-sub-on-the-main-outputs-sb11)) → Measure → Result → Fit → (Subwoofer, SB10: only with a subwoofer output chosen in Setup; [subwoofers.md](subwoofers.md#wizard-step-sb10)) → Save → Verify.
 
 1. *Setup*: output device; **Calibrate** = all ticked channels together (the sweep plays on every ticked channel,
    e.g. loopback output + speaker) or **left and right separately** (left speaker, right speaker and optional loopback
@@ -740,7 +740,7 @@ with sample data to PNG (borderless windows never shown; `NSView.cacheDisplay` �
 permission) on an in-memory environment (`AppEnvironment.preview`: fake engine, devices, a simulated room for the
 wizard, an invented AutoEq index, an invented plug-in catalogue). Files: `menu.png`, `menu-dark.png`,
 `menu-sidetone-confirm.png`, `wizard-1-setup` … `wizard-7-verify.png`, `wizard-3-measure-map`, `wizard-3-measure-overlay` (position 3 flagged), `wizard-3-measure-done` (T34, own preview room whose bass changes per spot), `wizard-3-measure-moving-live` (T38: paused mid-capture: ring, live average) and `wizard-3-measure-moving-done`, `wizard-lr-1-setup`, `wizard-lr-2-level`, `wizard-lr-3-measure`,
-`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `wizard-sub-1-setup`, `wizard-sub-6-subwoofer`, `wizard-sub-6-subwoofer-result`, `wizard-sub-7-save` (SB10: left/right plus a subwoofer on output 4), `headphone-library.png`, `more-profiles.png`, `more-profiles-active.png` (T69: the playing profile, live spectrum behind its plot),
+`wizard-lr-4-result`, `wizard-lr-5-fit`, `wizard-lr-7-verify.png` (separate left/right flow), `wizard-sub-1-setup`, `wizard-sub-6-subwoofer`, `wizard-sub-6-subwoofer-result`, `wizard-sub-7-save` (SB10: left/right plus a subwoofer on output 4), `wizard-subhw-1-setup`, `wizard-subhw-3-start`, `wizard-subhw-3-advice`, `wizard-subhw-3-check-off`, `wizard-subhw-3-check-ok` (SB11: a subwoofer on the main outputs), `headphone-library.png`, `more-profiles.png`, `more-profiles-active.png` (T69: the playing profile, live spectrum behind its plot),
 `more-devices.png`, `more-monitoring-inputs.png` (T27: an 8-input device as one stereo + two mono strips, three running), `more-devices-pairs.png` + `menu-pairs.png` (T25: outputs 3–4 of the 4-output preview interface on
 with their own profile), `more-effects.png`, `more-effects-dark.png`, `more-monitoring.png`, `sidetone-confirm.png`,
 `more-settings.png`, `more-profiles-retarget.png` (T28: the measured profile refitted to B&K 1974 from its stored

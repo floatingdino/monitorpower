@@ -7,7 +7,8 @@ import RTMeasure
 import RTProfile
 import Observation
 
-/// The guided measurement: setup → level check → sweep(s) → result → fit → (subwoofer) → save → (verify).
+/// The guided measurement: setup → level check → (subwoofer's own controls) → sweep(s) → result → fit → (subwoofer) →
+/// save → (verify).
 ///
 /// Safety rules enforced here (and again by the audio runner / `PlayRecordSession`):
 /// - nothing plays except from an explicit call (`playLevelCheck`, `measureNextPosition`, `runVerification`);
@@ -34,12 +35,13 @@ public final class MeasurementWizardModel {
     }
 
     public enum Step: Int, CaseIterable, Comparable, Sendable {
-        case setup, levelCheck, measure, result, fit, subwoofer, save, verify
+        case setup, levelCheck, subwooferSetup, measure, result, fit, subwoofer, save, verify
         public static func < (a: Step, b: Step) -> Bool { a.rawValue < b.rawValue }
         public var title: String {
             switch self {
             case .setup: return "Setup"
             case .levelCheck: return "Level"
+            case .subwooferSetup: return "Sub setup"
             case .measure: return "Measure"
             case .result: return "Result"
             case .fit: return "Fit"
@@ -168,7 +170,13 @@ public final class MeasurementWizardModel {
 
     // MARK: Subwoofer (SB10) — state; behaviour in MeasurementWizardModel+Subwoofer.swift
     /// Output channel of a subwoofer to set up with the main speakers (nil = none: the Subwoofer step is skipped).
-    public var subwooferChannel: Int? { didSet { if subwooferChannel != oldValue { invalidateLevel(); clearSubwoofer() } } }
+    public var subwooferChannel: Int? {
+        didSet {
+            guard subwooferChannel != oldValue else { return }
+            if subwooferChannel != nil { subwooferOnMainOutputs = false }
+            invalidateLevel(); clearSubwoofer()
+        }
+    }
     /// Crossover between the main speakers and the subwoofer, Hz (clamped to `Crossover.frequencyRange`).
     public var crossoverFrequency: Double = Crossover.defaultFrequency {
         didSet {
@@ -190,6 +198,26 @@ public final class MeasurementWizardModel {
     /// Why the last subwoofer measurement can't be used (nil = fine, or nothing measured).
     public internal(set) var subwooferProblem: String?
     @ObservationIgnored var subwooferGeneration = 0
+
+    // MARK: Subwoofer on the main outputs (SB11) — state; behaviour in MeasurementWizardModel+SubwooferHardware.swift
+    /// The subwoofer plays from the main speakers' outputs through its own crossover: a "Sub setup" step advises where
+    /// to set its low-pass, volume and phase switch before the usual measurement.
+    public var subwooferOnMainOutputs = false {
+        didSet {
+            guard subwooferOnMainOutputs != oldValue else { return }
+            if subwooferOnMainOutputs { subwooferChannel = nil }
+            invalidateLevel(); clearHardwareSubwoofer()
+        }
+    }
+    /// Slope of the subwoofer's own low-pass: `.bw2` (12 dB/oct) or `.lr4` (24 dB/oct).
+    public var subwooferLowPassSlope: Crossover.Slope = .lr4 { didSet { if subwooferLowPassSlope != oldValue { refreshHardwareAdvice() } } }
+    /// The main speakers alone, the subwoofer alone (low-pass open) and both together after setting the controls.
+    public internal(set) var hardwareMains: PositionMeasurement?
+    public internal(set) var hardwareSubwoofer: PositionMeasurement?
+    public internal(set) var hardwareAdvice: SubwooferHardwareAdvisor.Advice?
+    public internal(set) var hardwareCheck: WizardHardwareCheck?
+    /// Why the last sweep of the Sub setup step can't be used (nil = fine).
+    public internal(set) var hardwareProblem: String?
 
     // MARK: Save
     public var profileName = ""
@@ -286,7 +314,7 @@ public final class MeasurementWizardModel {
     /// so the main speakers and the sub share one timing reference.
     public var sweepPasses: [[Int]] {
         let lb = loopbackOutputChannel.map { [$0] } ?? []
-        guard isLeftRight else { return [Array(Set(outputChannels).union(hasSubwoofer ? lb : [])).sorted()] }
+        guard isLeftRight else { return [Array(Set(outputChannels).union(hasSubwoofer || hasSharedSubwoofer ? lb : [])).sorted()] }
         return [Array(Set([leftSpeakerChannel] + lb)).sorted(), Array(Set([rightSpeakerChannel] + lb)).sorted()]
     }
 
@@ -403,6 +431,7 @@ public final class MeasurementWizardModel {
         switch s {
         case .setup: break
         case .levelCheck: guard canLeaveSetup else { return refuse(setupProblems.first ?? .noOutputSelected) }
+        case .subwooferSetup: guard hasSharedSubwoofer, canStartMeasuring else { return refuse(levelRefusal ?? .levelNotChecked) }
         case .measure: guard canStartMeasuring else { return refuse(levelRefusal ?? .levelNotChecked) }
         case .result: guard outcome != nil, !takes.isEmpty else { return }
         case .fit: guard measurementsUsable else { return refuse(.measurementUnusable(unusableReason)) }
@@ -416,8 +445,11 @@ public final class MeasurementWizardModel {
         if s == .subwoofer, subwooferMeasurement != nil { Task { await refreshSubwoofer() } }
     }
 
-    /// The steps of this run, in order: the Subwoofer step only when a subwoofer output is chosen in Setup.
-    public var steps: [Step] { Step.allCases.filter { $0 != .subwoofer || hasSubwoofer } }
+    /// The steps of this run, in order: the Subwoofer step only with a subwoofer on its own output, the Sub setup
+    /// step only with one on the main speakers' outputs.
+    public var steps: [Step] {
+        Step.allCases.filter { ($0 != .subwoofer || hasSubwoofer) && ($0 != .subwooferSetup || hasSharedSubwoofer) }
+    }
 
     public func back() {
         guard !busy else { return }
@@ -1106,6 +1138,7 @@ public final class MeasurementWizardModel {
             profile.notes += " Subwoofer: \(bm.summary); \(sub.summary)."
                 + (aligned ? "" : " The main speakers' delay was limited to 10 ms, so the sub is not fully aligned.")
         }
+        if let n = hardwareSubwooferNote { profile.notes += " " + n }   // SB11
         if let m = o.movingMic { profile.notes += " " + m.description }   // T38
         if let mic = app.micCals.entry(id: micCalID) {
             profile.notes += " Mic calibration: \(mic.id)\(micCalInverted ? " (inverted)" : "")."

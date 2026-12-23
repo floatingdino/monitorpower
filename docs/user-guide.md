@@ -10,7 +10,7 @@ to be checked with you present, start with [first-run-checklist.md](first-run-ch
 Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
 `menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
 `wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, the subwoofer flow `wizard-sub-1-setup.png`,
-`wizard-sub-6-subwoofer.png`, `wizard-sub-6-subwoofer-result.png`, `wizard-sub-7-save.png`, `headphone-library.png`, `more-profiles.png`,
+`wizard-sub-6-subwoofer.png`, `wizard-sub-6-subwoofer-result.png`, `wizard-sub-7-save.png`, the sub-setup flow `wizard-subhw-*.png`, `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-levels.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`, the setup assistant `setup-1-subject.png` …
 `setup-4-headphones-dark.png`). That directory is git-ignored. Regenerate it with
@@ -147,7 +147,9 @@ The wizard has seven steps: **Setup → Level → Measure → Result → Fit →
 - **Subwoofer (optional)** (`wizard-sub-1-setup.png`): the output a subwoofer is connected to, on the same device as
   the main speakers, and the **crossover** (30–250 Hz, slope, whether the main speakers are high-passed). Choosing one
   adds the [Subwoofer step](#subwoofer-optional-wizard-sub-6-subwooferpng) after the fit. In "all ticked channels
-  together" mode the **Loopback output** is chosen here too.
+  together" mode the **Loopback output** is chosen here too. For a subwoofer fed from the same outputs as the main
+  speakers, choose **On the main speakers' outputs** (`wizard-subhw-1-setup.png`) and the slope of its low-pass: that
+  adds the [Sub setup step](#sub-setup-a-subwoofer-on-the-main-outputs-wizard-subhw-3-advicepng) after the level check.
 - **Input device, mic channel**, optional **loopback reference** channel (must differ from the mic channel).
 - **Mic calibration**: None, or Import… a file. It is remembered per input device. **Invert** (shown once a file is
   selected) is for files that store the correction rather than the mic's response; it is remembered with that file.
@@ -180,6 +182,30 @@ In left/right mode the test signal plays on both speakers (and the loopback outp
 hot as either speaker's own sweep. Any change to the level or the signal path invalidates the reading, so you have to play
 the test signal again. **Show live input level** meters the mic (and loopback) without playing anything. It may ask
 for the Microphone permission once.
+
+### Sub setup: a subwoofer on the main outputs (`wizard-subhw-3-advice.png`)
+
+Only when Setup says the subwoofer is **on the main speakers' outputs**: it gets the same signal as the speakers and
+its own knobs do the crossover. Roomtone can't set those, but it can tell you where to set them so that the speakers
+and the subwoofer together are as close to the target as possible before any correction. You need to be able to switch
+the subwoofer and the main speakers off separately. Keep the mic at the centre of the listening position throughout.
+
+1. **Main speakers alone**: switch the subwoofer off, then *Measure main speakers*.
+2. **Subwoofer alone**: switch the speakers off and the subwoofer on. Turn its low-pass (crossover) knob as high as it
+   goes (or to LFE/bypass), set its phase switch to 0°, leave its volume alone, then *Measure subwoofer*.
+3. The step shows what to **set the subwoofer to**: the low-pass frequency, how far to turn the volume up or down from
+   where it is, and the phase switch (0° or 180°). The plot shows the speakers, the subwoofer as advised, and the two
+   together against the target.
+4. **Both together**: set the subwoofer, switch everything on, then *Check*. Knob markings are rough, so the check
+   reads back where the controls really are and says which way to turn each one (`wizard-subhw-3-check-off.png`).
+   Adjust and check again until it says the controls match the advice (`wizard-subhw-3-check-ok.png`).
+
+Then start the measurement with everything on: the correction is made for the speakers and subwoofer together.
+
+The phase switch is only advised with a loopback cable (see below); without one, try both positions and keep the one
+with more bass around the crossover. If your subwoofer's low-pass is 12 dB/oct rather than 24, say so under *Its
+low-pass slope*. The step is optional: *Start measurement* works at any point. More in
+[subwoofers.md](subwoofers.md#wizard-step-for-a-sub-on-the-main-outputs-sb11).
 
 ### 3. Measure (`wizard-3-measure.png`)
 

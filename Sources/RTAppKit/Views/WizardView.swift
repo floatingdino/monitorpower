@@ -54,6 +54,7 @@ public struct WizardView: View {
         switch wizard.step {
         case .setup: SetupStep(wizard: wizard)
         case .levelCheck: LevelStep(wizard: wizard)
+        case .subwooferSetup: SubwooferHardwareStep(wizard: wizard)
         case .measure: GuidedMeasureStep(wizard: wizard)
         case .result: ResultStep(wizard: wizard)
         case .fit: FitStep(wizard: wizard)
@@ -98,6 +99,13 @@ public struct WizardView: View {
             Button("Next: Level check") { wizard.goTo(.levelCheck) }
                 .disabled(!wizard.canLeaveSetup).keyboardShortcut(.defaultAction)
         case .levelCheck:
+            if wizard.hasSharedSubwoofer {   // SB11: the sub's own controls come before the measurement
+                Button("Next: Subwoofer setup") { wizard.goTo(.subwooferSetup) }
+                    .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
+            } else {
+                startMeasuringButton
+            }
+        case .subwooferSetup:
             startMeasuringButton
         case .measure:
             if wizard.isMovingMic {
@@ -194,13 +202,23 @@ private struct SetupStep: View {
             }
             if let o = wizard.outputDevice {   // SB10
                 Section("Subwoofer (optional)") {
-                    Picker("Subwoofer output", selection: $wizard.subwooferChannel) {
-                        Text("None").tag(Int?.none)
-                        ForEach(0..<max(o.outputChannels, 1), id: \.self) { c in Text("Output \(c + 1)").tag(Optional(c)) }
+                    Picker("Subwoofer", selection: $wizard.subwooferConnection) {
+                        ForEach(SubwooferConnection.allCases) { Text($0.displayName).tag($0) }
                     }
-                    .help("The output a subwoofer is connected to. Roomtone splits the bass off to it, and it is measured on its own after the main speakers.")
+                    .help("On its own output: Roomtone splits the bass off to it, and it is measured on its own after the main speakers. On the main speakers' outputs: the subwoofer's own crossover does the split, and Roomtone advises where to set it.")
                     if wizard.hasSubwoofer {
+                        Picker("Subwoofer output", selection: $wizard.subwooferChannel) {
+                            ForEach(0..<max(o.outputChannels, 1), id: \.self) { c in Text("Output \(c + 1)").tag(Optional(c)) }
+                        }
                         SubwooferCrossoverControls(wizard: wizard)
+                    }
+                    if wizard.hasSharedSubwoofer {
+                        Picker("Its low-pass slope", selection: $wizard.subwooferLowPassSlope) {
+                            Text("12 dB/oct").tag(Crossover.Slope.bw2); Text("24 dB/oct").tag(Crossover.Slope.lr4)
+                        }
+                        .help("The slope of the subwoofer's own crossover, from its manual. If you don't know, leave 24 dB/oct: the check sweep shows whether the advice was reached.")
+                    }
+                    if wizard.hasSubwoofer || wizard.hasSharedSubwoofer {
                         if !wizard.isLeftRight {
                             Picker("Loopback output", selection: $wizard.loopbackOutputChannel) {
                                 Text("None").tag(Int?.none)
@@ -208,9 +226,18 @@ private struct SetupStep: View {
                             }
                             .help("The output wired to the loopback cable. It plays along with the main speakers and with the subwoofer, so both are timed against the same reference.")
                         }
+                    }
+                    if wizard.hasSubwoofer {
                         Text("After the fit, one more sweep measures the subwoofer alone. Its level, delay, polarity and EQ are saved with the profile.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if let n = wizard.subwooferTimingNote { NoticeText(text: n) }
+                    }
+                    if wizard.hasSharedSubwoofer {
+                        Text("After the level check, three sweeps work out where to set the subwoofer's own low-pass, volume and phase switch so that it and the main speakers need the least correction. You need to be able to switch the subwoofer and the main speakers off separately.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if wizard.loopbackChannel == nil {
+                            NoticeText(text: "Without a loopback reference the phase switch can't be advised, only the low-pass and the volume.")
+                        }
                     }
                 }
             }

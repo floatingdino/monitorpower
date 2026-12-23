@@ -111,6 +111,49 @@ Not part of the step: a level check on the sub (the checked level is the mains')
 retargeted. The mains' own fit is unchanged by the sub: it still corrects below the crossover, where a high-pass then
 removes most of what it did.
 
+## Wizard step for a sub on the main outputs (SB11)
+
+For a subwoofer that is fed the same signal as the main speakers (a splitter, the sub's line-through, or speakers
+daisy-chained from the sub) and does the split with its own low-pass. Roomtone has no crossover to apply here, so nothing
+of this is saved as bass management: the step advises where to set the sub's own controls, so that the mains and sub
+together sit as close to the target as the hardware can get them and the fitted correction has the least left to do.
+
+Choose **Subwoofer: On the main speakers' outputs** in Setup, and the slope of the sub's low-pass (12 or 24 dB/oct). A
+**Sub setup** step then sits between Level and Measure, with three sweeps on the main outputs at the checked level, mic
+at the listening position:
+
+1. **Main speakers alone** (sub switched off).
+2. **Subwoofer alone** (mains switched off), with its low-pass fully open or bypassed, phase switch at 0° and volume
+   as it normally is.
+3. **Both together**, after setting the sub as advised.
+
+After the first two, `SubwooferHardwareAdvisor.advise` searches the low-pass frequency (40–200 Hz in 5 Hz steps), the
+volume change (−20…+10 dB in 0.5 dB steps) and the phase switch for the smallest RMS deviation of the predicted sum
+from the target. The sum is judged from where the sub's response starts (within 6 dB of its 40–80 Hz level) up to
+300 Hz, with the target placed at the mains' level over 300 Hz – 2 kHz, which the sub can't change. The low-pass is modelled
+as a Butterworth 12 dB/oct or Linkwitz–Riley 24 dB/oct filter applied to the measured open response. The step shows the
+three settings, the predicted deviation against the deviation as measured (low-pass open, volume unchanged), and a plot.
+
+The third sweep is read back by `identify`: the same search, fitted to the measured sum (magnitude only, since the mic
+has not moved), gives where the knobs actually are. Dial markings on subwoofers are rough, so the step says which way to
+turn each control and by about how much until the reading is within 1.5 dB and 15 % (at least 10 Hz) of the advice. If
+no setting explains the sweep to within 3 dB RMS, it says the three sweeps don't belong together instead.
+
+The usual measurement, fit, save and verify follow with everything switched on, so the correction and the verification
+are of the whole system. The advice and the last check are written to the profile's notes.
+
+Limits:
+
+- The **phase switch** is advised only with a loopback reference (both sweeps timed against it). Without one the sum is
+  predicted from magnitudes alone and the step asks to try both positions.
+- A continuous **phase knob** is not modelled, only 0°/180°.
+- The **volume** is a change from where the knob was during the second sweep. If the knob is moved for any other
+  reason, measure the subwoofer alone again.
+- The main speakers stay full range. Speakers fed from a sub's high-passed outputs are not covered: they can't be
+  measured with that filter in place while the sub is off.
+- A real low-pass is not exactly the modelled filter. The check sweep shows what was reached, and the fit corrects the rest.
+- Not run on real hardware: tested on simulated rooms.
+
 ## Multi-speaker setups
 
 - **Several pairs**: T25 (one profile per pair, the main mix duplicated to each), unchanged.

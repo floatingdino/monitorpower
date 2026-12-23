@@ -75,3 +75,68 @@ struct SubwooferStep: View {
         }
     }
 }
+
+/// The wizard's Sub setup step (SB11), for a subwoofer on the main speakers' outputs: sweep the mains alone and the
+/// sub alone, read the advice for the sub's own controls, then check both together.
+struct SubwooferHardwareStep: View {
+    @Bindable var wizard: MeasurementWizardModel
+
+    var body: some View {
+        let text = MeasurementWizardModel.hardwareInstructions
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Subwoofer setup").font(.title3.weight(.semibold))
+            Text("The subwoofer plays from the same outputs as the main speakers, so its own knobs do the crossover. Three sweeps find where to set them so the two together sit closest to the target and the correction has the least to do. Each plays on the main outputs at the level you checked (\(Fmt.dbfs(wizard.levelDBFS))). You can skip this step.")
+                .fixedSize(horizontal: false, vertical: true)
+            if let p = wizard.hardwareProblem {
+                Label(p, systemImage: "xmark.octagon").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            stage(1, "Main speakers alone", text.mains, done: wizard.hardwareMains != nil,
+                  button: wizard.hardwareMains == nil ? "Measure main speakers" : "Measure again") { await wizard.measureHardwareMains() }
+            stage(2, "Subwoofer alone", text.subwoofer, done: wizard.hardwareSubwoofer != nil,
+                  button: wizard.hardwareSubwoofer == nil ? "Measure subwoofer" : "Measure again") { await wizard.measureHardwareSubwoofer() }
+            if wizard.hardwareAdvice != nil {
+                GroupBox("Set the subwoofer to") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(wizard.hardwareAdviceLines, id: \.self) { Label($0, systemImage: "dial.medium").font(.body.weight(.medium)) }
+                        if let s = wizard.hardwareAdviceSummary { Text(s).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    .padding(4).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ForEach(wizard.hardwareAdvice?.warnings ?? [], id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
+                if let plot = wizard.hardwarePlot { ResponsePlotView(model: plot).frame(minHeight: 240) }
+                stage(3, "Both together", text.check, done: wizard.hardwareCheck?.matches == true,
+                      button: wizard.hardwareCheck == nil ? "Check" : "Check again") { await wizard.checkHardwareSettings() }
+                if let c = wizard.hardwareCheck {
+                    if c.matches {
+                        Label(String(format: "The controls match the advice. Measured: within %.1f dB RMS of the target.", c.errorDB), systemImage: "checkmark.seal")
+                            .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(c.instructions, id: \.self) { Label($0, systemImage: "arrow.triangle.2.circlepath").fixedSize(horizontal: false, vertical: true) }
+                    }
+                }
+            }
+            Form {
+                Picker("Its low-pass slope", selection: $wizard.subwooferLowPassSlope) {
+                    Text("12 dB/oct").tag(Crossover.Slope.bw2); Text("24 dB/oct").tag(Crossover.Slope.lr4)
+                }
+            }
+            .formStyle(.grouped)
+            NoticeText(text: "When the controls are set, leave everything on and continue: the measurement and the correction are made on the main speakers and the subwoofer together.")
+        }
+    }
+
+    private func stage(_ number: Int, _ title: String, _ text: String, done: Bool, button: String, action: @escaping () async -> Void) -> some View {
+        GroupBox {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle").font(.title3).foregroundStyle(done ? Color.green : Color.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.headline)
+                    Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button(button) { Task { await action() } }.disabled(wizard.busy)
+            }
+            .padding(4)
+        }
+    }
+}

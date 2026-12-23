@@ -10,6 +10,8 @@ Pieces:
 | `VERSION` | The release version (semver, e.g. `0.1.0`). The only place it is written by hand. |
 | `CHANGELOG.md` | [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each release needs a dated `## [x.y.z] - YYYY-MM-DD` section; it becomes the release notes. |
 | `scripts/release.sh` | Local build of all artefacts into `dist/release/<version>/`. Publishes only with `--publish`. |
+| `scripts/install.sh` | The one-line installer users run (`curl … \| bash`): downloads a release, checks its SHA-256, installs it without the Gatekeeper block. |
+| `scripts/make-signing-identity.sh` | Creates the self-signed release certificate (once) and can store it as workflow secrets. |
 | `.github/workflows/release.yml` | On a pushed `v*` tag: test, build the same artefacts on a GitHub macOS runner, create a **draft** release. Manual runs are dry runs. |
 | `.github/workflows/ci.yml` | Build, test, driver build and bundle check on pushes and pull requests to `main`. |
 | `.github/ISSUE_TEMPLATE/` | The form behind the app's "Report an issue…" link (version, macOS, Mac, interface, driver). |
@@ -84,7 +86,8 @@ Local-build notes:
 
 | Mode | How | What users see |
 |---|---|---|
-| Ad-hoc (default) | `codesign -s -`, hardened runtime, audio-input entitlement (what `bundle.sh` does) | macOS blocks the first open of a downloaded copy; see below. |
+| Ad-hoc (default) | `codesign -s -`, hardened runtime, audio-input entitlement (what `bundle.sh` does) | macOS blocks the first open of a browser download; see below. Permissions reset with every update. |
+| Self-signed (what releases use) | `--sign <SHA-1>` of the identity from `scripts/make-signing-identity.sh`: hardened runtime, secure timestamp, the same entitlements; the driver and the DMG are signed with it too | The same Gatekeeper block for browser downloads (none through `scripts/install.sh`), but permissions survive updates. Free. |
 | Developer ID | `--sign "Developer ID Application: …"`: hardened runtime, secure timestamp, the same entitlement; the driver and the DMG are signed with the same identity | Still blocked on first open until it is also notarised. |
 | Developer ID + notarised | `--notarize <profile>`: `xcrun notarytool submit … --wait` for the app, the driver and the DMG, then `xcrun stapler staple` | Opens normally. |
 
@@ -93,8 +96,31 @@ The entitlements are `com.apple.security.device.audio-input` (microphone under h
 `rtvst3scan` helper, which is signed before the app; see [host.md](host.md#signing)). The app is not
 sandboxed. System Audio Recording has no entitlement; it is a TCC permission granted by the user.
 
-A self-signed identity (the "Roomtone (Dev)" one used on the development Mac) keeps TCC grants stable across local
-rebuilds, but Gatekeeper treats it like ad-hoc for downloads. Don't use it for releases.
+### Self-signed releases (no Apple Developer Program)
+
+The project doesn't pay for the Apple Developer Program, so releases are signed with a self-signed certificate made
+for them. macOS ties the Microphone and System Audio Recording grants to the app's *designated requirement*. For an
+ad-hoc signature that is the code hash, which changes with every build; for a certificate it is
+`identifier "com.roomtone.app" and certificate leaf = H"<sha1>"`, the same for every release signed with that
+certificate. Gatekeeper still treats the app as coming from an unidentified developer, so a browser download is
+blocked on first open. `scripts/install.sh` avoids that: `curl` doesn't set the quarantine flag that triggers the
+check. The release notes put the installer first.
+
+Set it up once:
+
+1. `scripts/make-signing-identity.sh --set-secrets` (add `--import` to also sign local releases with it). It writes
+   the certificate, key and password to `~/RoomtoneSigning` and sets the repository secrets
+   `SELF_SIGNED_P12_BASE64` and `SELF_SIGNED_P12_PASSWORD` with `gh`.
+2. Store `roomtone-signing.p12` and its password in a password manager, then delete `~/RoomtoneSigning`.
+   **Never lose or replace it**: a release signed with a different certificate makes every user grant the
+   permissions again. It is valid for 20 years.
+3. The Release workflow picks it up whenever the Developer ID secrets are absent.
+
+The certificate isn't trusted by macOS, so `security find-identity -v` doesn't list it and codesign only finds it by
+its SHA-1 hash; `release.sh --sign` takes the hash, and the workflow passes it.
+
+The "Roomtone (Dev)" identity on the development Mac is a different self-signed certificate for local builds.
+Don't use it for releases: keep releases and day-to-day builds apart.
 
 The driver: `docs/driver.md` (Signing and distribution) describes the fully supported route for a system audio plug-in,
 a Developer ID Installer–signed `.pkg`. This release keeps the scripted installer; notarising the bundle covers
@@ -103,7 +129,15 @@ bundle; the script warns and continues (Gatekeeper then checks the ticket online
 
 ### Secrets for the workflow
 
-Add these under Settings → Secrets and variables → Actions. With none of them the workflow builds ad-hoc and warns.
+Add these under Settings → Secrets and variables → Actions. With the Developer ID ones the workflow signs and
+notarises with them; otherwise it uses the self-signed ones; with none it builds ad-hoc and warns.
+
+| Secret | What it is |
+|---|---|
+| `SELF_SIGNED_P12_BASE64` | The self-signed release identity as a base64 `.p12` (`scripts/make-signing-identity.sh --set-secrets` sets it) |
+| `SELF_SIGNED_P12_PASSWORD` | Its password (set by the same command) |
+
+Developer ID (paid, optional):
 
 | Secret | What it is | How to make it |
 |---|---|---|
@@ -125,12 +159,14 @@ the app-specific password and keeps it in your login keychain).
 
 Put this in front of people who download an ad-hoc build (the release notes say it automatically):
 
-- **First open is blocked.** Files downloaded by a browser carry a quarantine flag; Gatekeeper refuses to open an
+- **The installer avoids the block.** `scripts/install.sh` downloads with `curl`, which doesn't set the
+  quarantine flag, so Gatekeeper never assesses the app. Point people at the one-liner in the README first.
+- **First open of a browser download is blocked.** Files downloaded by a browser carry a quarantine flag; Gatekeeper refuses to open an
   app that isn't notarised ("Apple could not verify 'Roomtone' is free of malware…"). To open it anyway: try to
   open Roomtone once and dismiss the message, then go to **System Settings → Privacy & Security**, scroll to
   Security, find the line about Roomtone and click **Open Anyway**, then confirm with your password or Touch ID.
   macOS 15 and later no longer offer the old Control-click → Open shortcut for this.
-- **Permissions may reset with every new build.** Microphone and System Audio Recording grants are tied to the app's
+- **With an ad-hoc signature, permissions reset with every new build** (self-signed releases keep them). Microphone and System Audio Recording grants are tied to the app's
   code signature. Ad-hoc signatures differ on every build, so after updating, macOS may ask again (or the app shows
   "Allow System Audio Recording" while audio plays uncorrected). Old entries can be removed in System Settings →
   Privacy & Security. A Developer ID signature keeps grants across updates.

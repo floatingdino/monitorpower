@@ -8,10 +8,12 @@
 #   <version>            must equal the VERSION file (semver, e.g. 0.1.0) and have a "## [<version>] - <date>"
 #                        section in CHANGELOG.md.
 #   --dry-run            run the checks and print the plan; builds and changes nothing.
-#   --sign <identity>    Developer ID Application identity (hardened runtime + timestamp + the audio-input
-#                        entitlement, via scripts/bundle.sh). Default: ad-hoc ("-").
+#   --sign <identity>    signing identity: its name or its SHA-1 (hardened runtime + timestamp + the entitlements,
+#                        via scripts/bundle.sh). Either a Developer ID Application identity, or Roomtone's
+#                        self-signed one (scripts/make-signing-identity.sh; give its SHA-1, because codesign only
+#                        finds an untrusted certificate by hash). Default: ad-hoc ("-").
 #   --notarize <profile> notarise with `xcrun notarytool submit --keychain-profile <profile> --wait`, then staple.
-#                        Needs --sign. RT_NOTARY_KEYCHAIN=<path> picks a non-default keychain (CI).
+#                        Needs a Developer ID identity in --sign. RT_NOTARY_KEYCHAIN=<path> picks a non-default keychain (CI).
 #   --skip-tests         don't run `swift test` (CI runs it as its own step first).
 #   --no-dmg             zip only.
 #   --no-verify          skip scripts/verify-bundle.sh (it runs the app binary headless with --list-targets).
@@ -63,6 +65,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$VERSION" ]] || { sed -n '2,6p' "$0" >&2; exit 64; }
 VERSION="${VERSION#v}"
+# codesign finds an untrusted (self-signed) identity only by its SHA-1, which find-identity prints in upper case.
+[[ "$IDENTITY" =~ ^[0-9a-fA-F]{40}$ ]] && IDENTITY="$(printf '%s' "$IDENTITY" | tr '[:lower:]' '[:upper:]')"
 
 OUT="$OUT_BASE/$VERSION"
 APP_NAME=Roomtone
@@ -111,13 +115,19 @@ else
     echo "  --   tag $TAG does not exist yet$([[ $PUBLISH == 1 ]] && echo " (--publish will create it)")"
 fi
 
-if [[ -n "$NOTARY_PROFILE" ]]; then
-    [[ "$IDENTITY" != "-" ]] && ok=1 || ok=0
-    check "$ok" "--notarize has a signing identity (--sign)"
-fi
+# SIGN_KIND: adhoc, developer-id or self-signed. Without -v, find-identity also lists untrusted identities.
+SIGN_KIND=adhoc
+SIGN_NAME=""
 if [[ "$IDENTITY" != "-" ]]; then
-    security find-identity -v -p codesigning 2>/dev/null | grep -qF -- "$IDENTITY" && ok=1 || ok=0
+    identity_line="$(security find-identity -p codesigning 2>/dev/null | grep -F -- "$IDENTITY" | head -1 || true)"
+    [[ -n "$identity_line" ]] && ok=1 || ok=0
     check "$ok" "signing identity '$IDENTITY' is in the keychain search list"
+    SIGN_NAME="$(printf '%s' "$identity_line" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(.*)".*$/\1/p')"
+    if [[ "$SIGN_NAME" == "Developer ID Application:"* ]]; then SIGN_KIND=developer-id; else SIGN_KIND=self-signed; fi
+fi
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    [[ "$SIGN_KIND" == developer-id ]] && ok=1 || ok=0
+    check "$ok" "--notarize has a Developer ID Application identity (--sign)"
 fi
 command -v cmake >/dev/null && ok=1 || ok=0
 check "$ok" "cmake available (driver build)"
@@ -136,7 +146,11 @@ echo "  --   driver version ${driver_cmake_version:-unknown} (its own version, s
 echo
 say "Plan"
 echo "  version $VERSION, build $build_number, commit $commit"
-echo "  signing: $([[ $IDENTITY == "-" ]] && echo "ad-hoc (Gatekeeper will warn users)" || echo "$IDENTITY, hardened runtime")"
+case "$SIGN_KIND" in
+    adhoc) echo "  signing: ad-hoc (Gatekeeper will warn users; permissions reset with every update)" ;;
+    developer-id) echo "  signing: $SIGN_NAME, hardened runtime" ;;
+    self-signed) echo "  signing: ${SIGN_NAME:-$IDENTITY} (self-signed, $IDENTITY), hardened runtime; Gatekeeper will warn users" ;;
+esac
 echo "  notarise: $([[ -n $NOTARY_PROFILE ]] && echo "yes, keychain profile '$NOTARY_PROFILE'" || echo no)"
 echo "  1. $([[ $SKIP_TESTS == 1 ]] && echo "(skipped) swift test" || echo "swift test")"
 echo "  2. scripts/bundle.sh --release --scratch-path $SCRATCH --sign $IDENTITY   (dist/Roomtone.app is moved aside and restored)"
@@ -243,7 +257,7 @@ You only need this for the processed microphone ("Roomtone Mic"). Playback corre
 
 Install (asks for your admin password; restarting Core Audio interrupts all sound for a few seconds):
     cd "<this folder>"
-    xattr -dr com.apple.quarantine .      # only for an ad-hoc signed download, see below
+    xattr -dr com.apple.quarantine .      # only for a download that is not notarised, see below
     bash install.sh
 
 Uninstall:
@@ -251,7 +265,7 @@ Uninstall:
 
 install.sh expects the driver at build/$DRIVER_NAME next to it; keep the folder layout as it is.
 The app's Options window also has an Uninstall section.
-Signing of this copy: $([[ $IDENTITY == "-" ]] && echo "ad-hoc (not notarised)" || echo "$IDENTITY")
+Signing of this copy: $(case "$SIGN_KIND" in adhoc) echo "ad-hoc (not notarised)" ;; self-signed) echo "self-signed \"$SIGN_NAME\" (not notarised)" ;; *) echo "$SIGN_NAME" ;; esac)
 TXT
 
 notarize() { # notarize <file to submit>
@@ -342,7 +356,19 @@ NOTES="$OUT/RELEASE_NOTES.md"
     if [[ -n "$NOTARY_PROFILE" ]]; then
         echo "This build is signed with a Developer ID and notarised by Apple, so it opens normally."
     else
-        echo "This build is **not notarised**$([[ $IDENTITY == "-" ]] && echo " (ad-hoc signed)"). macOS will refuse to open it the first time. To open it anyway: try to open Roomtone once, then go to **System Settings → Privacy & Security**, scroll down to the message about Roomtone and click **Open Anyway**, then confirm. Microphone and System Audio Recording permissions may have to be granted again after installing a new build."
+        echo "This build is **not notarised**$(case "$SIGN_KIND" in adhoc) echo " (ad-hoc signed)" ;; self-signed) echo " (signed with Roomtone's own self-signed certificate, not an Apple Developer ID)" ;; esac). The easiest way to install it is the installer script, which downloads this release, checks it against \`SHA256SUMS.txt\` and puts Roomtone in Applications without the macOS warning:"
+        echo
+        echo '```bash'
+        echo "curl -fsSL https://raw.githubusercontent.com/floatingdino/roomtone/main/scripts/install.sh | bash -s -- --version $VERSION"
+        echo '```'
+        echo
+        echo "If you download the zip or disk image in a browser instead, macOS will refuse to open Roomtone the first time. To open it anyway: try to open Roomtone once, then go to **System Settings → Privacy & Security**, scroll down to the message about Roomtone and click **Open Anyway**, then confirm."
+        echo
+        if [[ "$SIGN_KIND" == self-signed ]]; then
+            echo "Microphone and System Audio Recording permissions carry over to later Roomtone releases signed with the same certificate (SHA-1 \`$IDENTITY\`)."
+        else
+            echo "Microphone and System Audio Recording permissions may have to be granted again after installing a new build."
+        fi
     fi
     echo
     echo "Verify a download with \`shasum -a 256 -c SHA256SUMS.txt\` in the download folder."

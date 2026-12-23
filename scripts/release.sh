@@ -125,6 +125,12 @@ if [[ "$IDENTITY" != "-" ]]; then
     SIGN_NAME="$(printf '%s' "$identity_line" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(.*)".*$/\1/p')"
     if [[ "$SIGN_NAME" == "Developer ID Application:"* ]]; then SIGN_KIND=developer-id; else SIGN_KIND=self-signed; fi
 fi
+case "$SIGN_KIND" in
+    adhoc) SIGN_DESC="ad-hoc (not notarised)"; NOTES_SIGNED=" (ad-hoc signed)" ;;
+    self-signed) SIGN_DESC="self-signed \"$SIGN_NAME\" (not notarised)"
+                 NOTES_SIGNED=" (signed with Roomtone's own self-signed certificate, not an Apple Developer ID)" ;;
+    *) SIGN_DESC="$SIGN_NAME"; NOTES_SIGNED="" ;;
+esac
 if [[ -n "$NOTARY_PROFILE" ]]; then
     [[ "$SIGN_KIND" == developer-id ]] && ok=1 || ok=0
     check "$ok" "--notarize has a Developer ID Application identity (--sign)"
@@ -265,7 +271,7 @@ Uninstall:
 
 install.sh expects the driver at build/$DRIVER_NAME next to it; keep the folder layout as it is.
 The app's Options window also has an Uninstall section.
-Signing of this copy: $(case "$SIGN_KIND" in adhoc) echo "ad-hoc (not notarised)" ;; self-signed) echo "self-signed \"$SIGN_NAME\" (not notarised)" ;; *) echo "$SIGN_NAME" ;; esac)
+Signing of this copy: $SIGN_DESC
 TXT
 
 notarize() { # notarize <file to submit>
@@ -356,7 +362,7 @@ NOTES="$OUT/RELEASE_NOTES.md"
     if [[ -n "$NOTARY_PROFILE" ]]; then
         echo "This build is signed with a Developer ID and notarised by Apple, so it opens normally."
     else
-        echo "This build is **not notarised**$(case "$SIGN_KIND" in adhoc) echo " (ad-hoc signed)" ;; self-signed) echo " (signed with Roomtone's own self-signed certificate, not an Apple Developer ID)" ;; esac). The easiest way to install it is the installer script, which downloads this release, checks it against \`SHA256SUMS.txt\` and puts Roomtone in Applications without the macOS warning:"
+        echo "This build is **not notarised**$NOTES_SIGNED. The easiest way to install it is the installer script, which downloads this release, checks it against \`SHA256SUMS.txt\` and puts Roomtone in Applications without the macOS warning:"
         echo
         echo '```bash'
         echo "curl -fsSL https://raw.githubusercontent.com/floatingdino/roomtone/main/scripts/install.sh | bash -s -- --version $VERSION"

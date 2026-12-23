@@ -1,4 +1,5 @@
 # Builds the release artefacts with scripts/release.sh and creates a DRAFT GitHub release for a pushed v* tag.
+# Signing: Developer ID (+ notarisation) when those secrets exist, else the self-signed identity, else ad-hoc.
 # A manual run (Actions → Release → Run workflow) is a dry run: it builds the same artefacts and keeps them as a
 # workflow artifact for 7 days, without creating a release. See docs/releasing.md.
 #
@@ -32,6 +33,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       HAS_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
+      # Roomtone's self-signed identity (scripts/make-signing-identity.sh), used when there is no Developer ID.
+      HAS_SELF_SIGNED: ${{ secrets.SELF_SIGNED_P12_BASE64 != '' && secrets.SELF_SIGNED_P12_PASSWORD != '' }}
       HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' && secrets.NOTARY_TEAM_ID != '' && secrets.NOTARY_PASSWORD != '' }}
       # Never set on CI: RT_HW_TESTS (audible), RT_LIVE_ENGINE_TEST (routes system audio), RT_NETWORK_TESTS.
     steps:
@@ -82,12 +85,13 @@ jobs:
         timeout-minutes: 45
         run: swift test
 
-      - name: Import the Developer ID certificate into a temporary keychain
+      - name: Import the signing certificate into a temporary keychain
         id: keychain
-        if: env.HAS_CERT == 'true'
+        if: env.HAS_CERT == 'true' || env.HAS_SELF_SIGNED == 'true'
         env:
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          # A Developer ID wins; otherwise the self-signed identity.
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_P12_BASE64 || secrets.SELF_SIGNED_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD || secrets.SELF_SIGNED_P12_PASSWORD }}
         run: |
           keychain="$RUNNER_TEMP/release.keychain-db"
           keychain_password="$(uuidgen)"
@@ -102,10 +106,20 @@ jobs:
           existing="$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')"
           # shellcheck disable=SC2086
           security list-keychains -d user -s "$keychain" $existing
-          identity="$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/^ *[0-9]+\) [0-9A-F]+ "(Developer ID Application: .*)"$/\1/p' | head -1)"
-          if [ -z "$identity" ]; then
-            echo "::error::No 'Developer ID Application' identity in MACOS_CERT_P12_BASE64"
-            exit 1
+          if [ "$HAS_CERT" = "true" ]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/^ *[0-9]+\) [0-9A-F]+ "(Developer ID Application: .*)"$/\1/p' | head -1)"
+            if [ -z "$identity" ]; then
+              echo "::error::No 'Developer ID Application' identity in MACOS_CERT_P12_BASE64"
+              exit 1
+            fi
+          else
+            # A self-signed certificate is untrusted, so it is not a "valid" identity and codesign finds it only by
+            # its SHA-1 hash.
+            identity="$(security find-identity -p codesigning "$keychain" | sed -nE 's/^ *1\) ([0-9A-F]{40}) .*/\1/p' | head -1)"
+            if [ -z "$identity" ]; then
+              echo "::error::No code-signing identity in SELF_SIGNED_P12_BASE64"
+              exit 1
+            fi
           fi
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
@@ -132,9 +146,12 @@ jobs:
           args=("$VERSION" --skip-tests --output "$RUNNER_TEMP/release")
           if [ -n "$IDENTITY" ]; then
             args+=(--sign "$IDENTITY")
-            if [ "$HAS_NOTARY" = "true" ]; then args+=(--notarize roomtone-notary); fi
+            if [ "$HAS_CERT" = "true" ] && [ "$HAS_NOTARY" = "true" ]; then args+=(--notarize roomtone-notary); fi
+            if [ "$HAS_CERT" != "true" ]; then
+              echo "::notice::Signing with the self-signed identity $IDENTITY: not notarised (Gatekeeper warns on browser downloads), but permissions survive updates."
+            fi
           else
-            echo "::warning::No Developer ID secrets: building ad-hoc signed, un-notarised artefacts (Gatekeeper will warn users)."
+            echo "::warning::No signing secrets: building ad-hoc signed, un-notarised artefacts (Gatekeeper will warn users, and permissions reset with every update)."
           fi
           scripts/release.sh "${args[@]}"
 

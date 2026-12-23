@@ -59,8 +59,20 @@ Source of truth: [`BACKLOG.md`](BACKLOG.md). As of 2026-11-30 the full suite has
 
 ## Download
 
-Builds are published on the [releases page](https://github.com/floatingdino/roomtone/releases) (the app's "Check
-for updates…" link opens it). Each release's notes say how it was signed and how to open it if macOS warns. How
+Install or update the latest release from Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/floatingdino/roomtone/main/scripts/install.sh | bash
+```
+
+Add `-s -- --driver` after `bash` to also install the optional audio driver (asks for your admin password), or
+`-s -- --version 0.1.0` for a specific release. The script ([scripts/install.sh](scripts/install.sh)) downloads the
+release, checks it against its `SHA256SUMS.txt` and puts Roomtone in Applications. Roomtone isn't notarised by Apple,
+so a copy downloaded in a browser is blocked the first time you open it; one installed this way is not, because
+`curl` doesn't mark downloads for that check. Read the script first if you want to know what you are running.
+
+Builds are also on the [releases page](https://github.com/floatingdino/roomtone/releases) (the app's "Check for
+updates…" link opens it). Each release's notes say how it was signed and how to open it if macOS warns. How
 releases are made: [docs/releasing.md](docs/releasing.md).
 
 ## Requirements

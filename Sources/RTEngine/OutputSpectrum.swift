@@ -154,9 +154,10 @@ struct SpectrumRingRT {
 /// Fractional-octave band analysis of the newest window of a `SpectrumRing` (or of a sample buffer, for tests).
 ///
 /// Two Hann-windowed real FFTs over the newest samples: a short one (`fftSize(for:)`: 8192 at 44.1/48 kHz ≈ 170 ms,
-/// doubled per doubling of the rate) for bands from `crossoverHz` up, and a 4× longer one (≤ 32768) for the bass, so
-/// a 1/6-octave band at 100 Hz spans ~8 bins and a sine's main lobe stays inside its band (bass reacts more slowly,
-/// as on any RTA). Power per FFT bin is spread over the bin's width (k ± ½ bin) and summed into each band by overlap,
+/// doubled per doubling of the rate) for bands from `crossoverHz` up, and a 2× longer one (≤ 32768, ≈ 340 ms) for the
+/// bass, so a 1/6-octave band at 100 Hz spans ~4 bins: a sine's main lobe fits its band from about 100 Hz up and
+/// spreads into the neighbouring bands below that, traded for a display that follows the low end twice as fast as a
+/// 4× window would (bass still reacts more slowly than the rest, as on any RTA). Power per FFT bin is spread over the bin's width (k ± ½ bin) and summed into each band by overlap,
 /// so bands narrower than a bin (the lowest ones) get their share instead of nothing. Scaling: one-sided power ·
 /// 4 / (N · Σw²), so a sine of amplitude A reads 20·log10(A) dB in its band and broadband noise reads its in-band
 /// mean square ×2 (sine-referenced dBFS). Buffers are allocated per FFT size and reused; analysis runs on the caller's
@@ -185,7 +186,7 @@ public final class SpectrumAnalyzer: @unchecked Sendable {
     }
 
     /// Long (bass) FFT length at `sampleRate`.
-    public static func bassFFTSize(for sampleRate: Double) -> Int { min(maxFFTSize, 4 * fftSize(for: sampleRate)) }
+    public static func bassFFTSize(for sampleRate: Double) -> Int { min(maxFFTSize, 2 * fftSize(for: sampleRate)) }
 
     /// Analyses the newest window of `ring` (arming it for the next polls). nil when the window is lost to an overrun.
     public func analyze(ring: SpectrumRing, sampleRate: Double, bandsPerOctave: Int) -> SpectrumSnapshot? {

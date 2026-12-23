@@ -7,6 +7,11 @@ All notable changes to Roomtone are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The live spectrum follows the low end about twice as fast (shorter analysis window below 300 Hz). Pure tones
+  below about 100 Hz spread slightly into the neighbouring bands as a result.
+
 ## [0.1.0] - 2026-12-21
 
 First public build. Roomtone is a personal project in development: much of it has been tested offline and on

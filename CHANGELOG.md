@@ -7,19 +7,7 @@ All notable changes to Roomtone are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- A one-line installer: `curl -fsSL https://raw.githubusercontent.com/floatingdino/roomtone/main/scripts/install.sh | bash`
-  installs or updates Roomtone from the latest release, checks its SHA-256, and avoids the "Apple could not verify"
-  block that a browser download meets. `--driver` also installs the audio driver.
-
-### Changed
-
-- Releases are signed with Roomtone's own certificate instead of an ad-hoc signature, so the Microphone and System
-  Audio Recording permissions carry over when you update. Updating from an ad-hoc signed build asks for them one
-  more time.
-
-## [0.1.0] - 2026-12-21
+## [0.1.1] - 2026-12-23
 
 First public build. Roomtone is a personal project in development: much of it has been tested offline and on
 virtual devices only (see the status table in the README).
@@ -69,6 +57,9 @@ virtual devices only (see the status table in the README).
   offline; not yet verified by ear.
 - The app is now signed with the `disable-library-validation` entitlement, which VST3 hosting needs to load plug-ins
   signed by other developers. This lets Roomtone load code that is not signed by Apple or by Roomtone's own identity.
+- A one-line installer: `curl -fsSL https://raw.githubusercontent.com/floatingdino/roomtone/main/scripts/install.sh | bash`
+  installs or updates Roomtone from the latest release, checks its SHA-256, and avoids the "Apple could not verify"
+  block that a browser download meets. `--driver` also installs the audio driver.
 
 ### Changed since earlier development builds
 
@@ -87,6 +78,9 @@ virtual devices only (see the status table in the README).
 - Messages no longer linger: a correction error (output disconnected, failed start) disappears once correction runs
   again, a failed assignment save clears when the next save works, and confirmations such as "Saved" or "Imported"
   fade after a few seconds.
+- Releases are signed with Roomtone's own certificate instead of an ad-hoc signature, so the Microphone and System
+  Audio Recording permissions carry over when you update. Updating from an ad-hoc signed build asks for them one
+  more time.
 
 ### Known issues
 
@@ -94,5 +88,5 @@ virtual devices only (see the status table in the README).
   notes.
 - The live correction engine and many app screens have only had limited testing on real hardware.
 
-[Unreleased]: https://github.com/floatingdino/roomtone/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/floatingdino/roomtone/releases/tag/v0.1.0
+[Unreleased]: https://github.com/floatingdino/roomtone/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/floatingdino/roomtone/releases/tag/v0.1.1

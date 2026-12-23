@@ -1,3 +1,4 @@
+import RTCore
 import RTCurves
 import RTFit
 import RTMeasure
@@ -37,7 +38,7 @@ public struct WizardView: View {
 
     private var stepBar: some View {
         HStack(spacing: 6) {
-            ForEach(MeasurementWizardModel.Step.allCases, id: \.self) { s in
+            ForEach(wizard.steps, id: \.self) { s in
                 Text(s.title)
                     .font(.caption.weight(s == wizard.step ? .semibold : .regular))
                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -56,6 +57,7 @@ public struct WizardView: View {
         case .measure: GuidedMeasureStep(wizard: wizard)
         case .result: ResultStep(wizard: wizard)
         case .fit: FitStep(wizard: wizard)
+        case .subwoofer: SubwooferStep(wizard: wizard)
         case .save: SaveStep(wizard: wizard)
         case .verify: VerifyStep(wizard: wizard)
         }
@@ -75,6 +77,20 @@ public struct WizardView: View {
         }
     }
 
+    /// Leaves for the Measure step (starting the first sweep, except for a moving-mic capture).
+    @ViewBuilder
+    private var startMeasuringButton: some View {
+        if wizard.isMovingMic {   // T38: the capture starts from the Measure step's own Start button
+            Button("Next: Measure (moving mic)") { wizard.goTo(.measure) }
+                .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
+        } else {
+            Button(wizard.positions > 1 ? "Start: measure position 1" : (wizard.isLeftRight ? "Start: measure left, then right" : "Start measurement")) {
+                Task { await wizard.measureNextPosition() }
+            }
+            .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
+        }
+    }
+
     @ViewBuilder
     private var nextButton: some View {
         switch wizard.step {
@@ -82,15 +98,7 @@ public struct WizardView: View {
             Button("Next: Level check") { wizard.goTo(.levelCheck) }
                 .disabled(!wizard.canLeaveSetup).keyboardShortcut(.defaultAction)
         case .levelCheck:
-            if wizard.isMovingMic {   // T38: the capture starts from the Measure step's own Start button
-                Button("Next: Measure (moving mic)") { wizard.goTo(.measure) }
-                    .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
-            } else {
-                Button(wizard.positions > 1 ? "Start: measure position 1" : (wizard.isLeftRight ? "Start: measure left, then right" : "Start measurement")) {
-                    Task { await wizard.measureNextPosition() }
-                }
-                .disabled(!wizard.canStartMeasuring || wizard.busy).keyboardShortcut(.defaultAction)
-            }
+            startMeasuringButton
         case .measure:
             if wizard.isMovingMic {
                 Button("Next: Result") { wizard.continueToResult() }
@@ -111,8 +119,25 @@ public struct WizardView: View {
             Button("Next: Fit correction") { Task { await wizard.runFit() } }
                 .disabled(!wizard.measurementsUsable || wizard.busy).keyboardShortcut(.defaultAction)
         case .fit:
-            Button("Save profile") { wizard.saveProfile() }
-                .disabled(wizard.fit == nil || wizard.busy).keyboardShortcut(.defaultAction)
+            if wizard.hasSubwoofer {   // SB10
+                Button("Next: Subwoofer") { wizard.goTo(.subwoofer) }
+                    .disabled(wizard.fit == nil || wizard.busy).keyboardShortcut(.defaultAction)
+            } else {
+                Button("Save profile") { wizard.saveProfile() }
+                    .disabled(wizard.fit == nil || wizard.busy).keyboardShortcut(.defaultAction)
+            }
+        case .subwoofer:
+            if wizard.subwooferSetup == nil {
+                Button("Save without the subwoofer") { wizard.saveProfile() }.disabled(wizard.busy)
+                    .help("Saves the main speakers' correction only: no crossover, nothing sent to the subwoofer's output.")
+                Button(wizard.subwooferMeasurement == nil ? "Measure subwoofer" : "Measure subwoofer again") {
+                    Task { await wizard.measureSubwoofer() }
+                }
+                .disabled(wizard.busy).keyboardShortcut(.defaultAction)
+            } else {
+                Button("Save profile") { wizard.saveProfile() }
+                    .disabled(wizard.busy).keyboardShortcut(.defaultAction)
+            }
         case .save:
             Button("Verify (plays one more sweep)") { Task { await wizard.runVerification() } }
                 .disabled(wizard.busy)
@@ -164,6 +189,28 @@ private struct SetupStep: View {
                             Text("I understand sound will play through **\(o.name)**. My volume is turned down to a comfortable level.")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+                }
+            }
+            if let o = wizard.outputDevice {   // SB10
+                Section("Subwoofer (optional)") {
+                    Picker("Subwoofer output", selection: $wizard.subwooferChannel) {
+                        Text("None").tag(Int?.none)
+                        ForEach(0..<max(o.outputChannels, 1), id: \.self) { c in Text("Output \(c + 1)").tag(Optional(c)) }
+                    }
+                    .help("The output a subwoofer is connected to. Roomtone splits the bass off to it, and it is measured on its own after the main speakers.")
+                    if wizard.hasSubwoofer {
+                        SubwooferCrossoverControls(wizard: wizard)
+                        if !wizard.isLeftRight {
+                            Picker("Loopback output", selection: $wizard.loopbackOutputChannel) {
+                                Text("None").tag(Int?.none)
+                                ForEach(0..<max(o.outputChannels, 1), id: \.self) { c in Text("Output \(c + 1)").tag(Optional(c)) }
+                            }
+                            .help("The output wired to the loopback cable. It plays along with the main speakers and with the subwoofer, so both are timed against the same reference.")
+                        }
+                        Text("After the fit, one more sweep measures the subwoofer alone. Its level, delay, polarity and EQ are saved with the profile.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let n = wizard.subwooferTimingNote { NoticeText(text: n) }
                     }
                 }
             }
@@ -551,6 +598,9 @@ private struct SaveStep: View {
                     Text("It is now used whenever \(o.name) is the output\(wizard.app.engineStatus.isRunning ? " — correction is already applying it." : ". Correction starts by itself when it can run; check the menu if you don't hear it.")")
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let bm = p.bassManagement, bm.isActive {   // SB10
+                    NoticeText(text: "Subwoofer: \(bm.summary).", systemImage: "speaker.wave.3")
+                }
                 Text("Optional: verify the result. One more sweep is played with the correction applied (at the same level) and compared with the target.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -567,6 +617,9 @@ private struct VerifyStep: View {
                 section(v, plot: wizard.verificationPlot, prefix: wizard.isLeftRight ? "Left: " : "")
                 if let r = wizard.rightVerification { section(r, plot: wizard.rightVerificationPlot, prefix: "Right: ") }
                 NoticeText(text: "Verification applies the same filters offline to the sweep (identical DSP to the live engine); it does not route through the system-wide tap.")
+                if wizard.savedProfile?.bassManagement?.isActive == true {   // SB10
+                    NoticeText(text: "Verification sweeps the main speakers on their own, full range: the crossover and the subwoofer are not part of it.", systemImage: "info.circle")
+                }
                 if wizard.isMovingMic {   // T38
                     NoticeText(text: "Verification uses one sweep wherever the mic is now (put it back at the centre of the listening position). The correction was fitted to the moving-mic area average, so bass deviations at one spot are expected to be larger.", systemImage: "info.circle")
                 }

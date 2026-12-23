@@ -251,12 +251,7 @@ struct SubCommand: ParsableCommand {
                 bm.subwoofers[index].inverted = r.inverted
                 p.bassManagement = bm
                 // Mains: the earlier of the two gets `mainsDelayMS`, their left/right offset is kept.
-                let a = p.alignment
-                let shift = r.mainsDelayMS - min(a.left.delayMS, a.right.delayMS)
-                let wantL = a.left.delayMS + shift, wantR = a.right.delayMS + shift
-                p.alignment.left.delayMS = wantL
-                p.alignment.right.delayMS = wantR
-                if p.alignment.left.delayMS != wantL || p.alignment.right.delayMS != wantR {
+                if !p.setMainsDelay(forSubwoofer: r.mainsDelayMS) {
                     warnings.append("the mains' delay was clamped to 10 ms; the sub is not fully aligned")
                 }
                 p = try SubCommand.save(p, in: store)

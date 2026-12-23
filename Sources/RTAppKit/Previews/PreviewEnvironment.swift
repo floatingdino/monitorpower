@@ -60,23 +60,28 @@ final class PreviewDevices: AudioDeviceProviding, @unchecked Sendable {
 
 /// A small simulated room: two modes and a treble droop, −14 dB loop gain, 60-sample delay, light noise.
 /// Output 3 (channel 2) played without output 2 is a second, slightly quieter speaker with its bass mode
-/// elsewhere (the left/right previews).
+/// elsewhere (the left/right previews). Output 4 (channel 3) on its own is a subwoofer (SB10): louder, low-passed, 2.5 ms
+/// farther away.
 struct PreviewAudioRunner: MeasurementAudioRunning {
     func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
         let secondSpeaker = r.outputChannels.contains(2) && !r.outputChannels.contains(1)
+        let subwoofer = r.outputChannels.contains(3) && !r.outputChannels.contains(1) && !r.outputChannels.contains(2)
         let ceiling = Float(pow(10, r.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }
         let scale: Float = peak > ceiling ? ceiling / peak : 1
         let n = signal.count + Int(r.tailSeconds * r.sampleRate)
-        let g: Float = secondSpeaker ? 0.17 : 0.2
+        let g: Float = subwoofer ? 0.32 : (secondSpeaker ? 0.17 : 0.2)
         var x = [signal.map { $0 * scale * g } + [Float](repeating: 0, count: n - signal.count)]
         let room = [PEQFilter(kind: .peaking, frequency: secondSpeaker ? 72 : 55, gainDB: 9, q: 5),
                     PEQFilter(kind: .peaking, frequency: secondSpeaker ? 180 : 140, gainDB: -7, q: 3),
                     PEQFilter(kind: .peaking, frequency: 2_500, gainDB: 2.5, q: 1.2), PEQFilter(kind: .highShelf, frequency: 9_000, gainDB: -3, q: 0.7),
                     PEQFilter(kind: .highPass, frequency: 45, gainDB: 0, q: 0.7)]
-        BiquadProcessor(channelCount: 1, filters: room, preampDB: 0, sampleRate: r.sampleRate).process(&x)
+        let subRoom = [PEQFilter(kind: .peaking, frequency: 38, gainDB: 7, q: 4), PEQFilter(kind: .peaking, frequency: 63, gainDB: -5, q: 3),
+                       PEQFilter(kind: .highPass, frequency: 24, gainDB: 0, q: 0.7), PEQFilter(kind: .lowPass, frequency: 220, gainDB: 0, q: 0.7)]
+        BiquadProcessor(channelCount: 1, filters: subwoofer ? subRoom : room, preampDB: 0, sampleRate: r.sampleRate).process(&x)
         var state: UInt64 = 0x1234_5678
-        var mic = [Float](repeating: 0, count: 60) + x[0].prefix(n - 60)
+        let delay = subwoofer ? 180 : 60
+        var mic = [Float](repeating: 0, count: delay) + x[0].prefix(n - delay)
         for i in 0..<n {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             mic[i] += Float(Double(state >> 11) / Double(1 << 53) * 2 - 1) * 0.0002

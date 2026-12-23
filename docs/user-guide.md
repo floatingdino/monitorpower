@@ -9,7 +9,8 @@ to be checked with you present, start with [first-run-checklist.md](first-run-ch
 
 Illustrations: `dist/previews/` contains offscreen renders of each window made with sample data (`menu.png`,
 `menu-dark.png`, `wizard-1-setup.png` … `wizard-7-verify.png`, the separate left/right flow `wizard-lr-1-setup.png`,
-`wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, `headphone-library.png`, `more-profiles.png`,
+`wizard-lr-2-level.png`, `wizard-lr-4-result.png`, `wizard-lr-5-fit.png`, `wizard-lr-7-verify.png`, the subwoofer flow `wizard-sub-1-setup.png`,
+`wizard-sub-6-subwoofer.png`, `wizard-sub-6-subwoofer-result.png`, `wizard-sub-7-save.png`, `headphone-library.png`, `more-profiles.png`,
 `more-devices.png`, `more-effects.png`, `more-monitoring.png`, `more-monitoring-levels.png`, `more-monitoring-inputs.png`, `more-settings.png`, `sidetone-confirm.png`,
 `menu-sidetone-confirm.png`, `more-effects-dark.png`, the setup assistant `setup-1-subject.png` …
 `setup-4-headphones-dark.png`). That directory is git-ignored. Regenerate it with
@@ -143,6 +144,10 @@ The wizard has seven steps: **Setup → Level → Measure → Result → Fit →
     output channels and, optionally, the **Loopback output** (the output wired to the loopback cable). Each speaker is
     swept on its own, together with the loopback output, so the loopback reference works for both. Each gets its own
     correction (or one linked correction, chosen at the Fit step), and the two are level-matched.
+- **Subwoofer (optional)** (`wizard-sub-1-setup.png`): the output a subwoofer is connected to, on the same device as
+  the main speakers, and the **crossover** (30–250 Hz, slope, whether the main speakers are high-passed). Choosing one
+  adds the [Subwoofer step](#subwoofer-optional-wizard-sub-6-subwooferpng) after the fit. In "all ticked channels
+  together" mode the **Loopback output** is chosen here too.
 - **Input device, mic channel**, optional **loopback reference** channel (must differ from the mic channel).
 - **Mic calibration**: None, or Import… a file. It is remembered per input device. **Invert** (shown once a file is
   selected) is for files that store the correction rather than the mic's response; it is remembered with that file.
@@ -307,6 +312,39 @@ fit` you can also set `--fmin/--fmax`, `--max-cut`, `--min-q/--max-q`, `--smooth
 `--transition none` (none removes the above-transition limits entirely), plus `--ignore-usable-range`
 ([cli.md](cli.md#fit)). The per-region cut above the transition (3 dB) and the roll-off/null protection rules are code
 constants (`FitConfig.room` in `Sources/RTFit/FitConfig.swift`). They are not exposed in the app or CLI.
+
+### Subwoofer (optional, `wizard-sub-6-subwoofer.png`)
+
+Only when a subwoofer output is chosen in Setup. Not tried with a real subwoofer yet.
+
+1. Put the mic back at the centre of the listening position (the step names the spot), pointing the same way.
+2. On the subwoofer itself: leave its volume where you normally have it, set its phase switch to 0° and turn its own
+   low-pass (crossover) knob as high as it goes, or to LFE/bypass. Roomtone does the crossover.
+3. Click **Measure subwoofer**. One sweep plays on the subwoofer alone, full range, at the level you checked with the
+   main speakers. If the subwoofer is much louder than they are, turn it down first; a clipped sweep is refused.
+
+The step then shows (`wizard-sub-6-subwoofer-result.png`):
+
+- **Level**: what the subwoofer is turned up or down by so that it continues the corrected main speakers below the
+  crossover. If it needs more than −20…+10 dB, the step asks you to use the subwoofer's own gain knob.
+- **Delay**: either the subwoofer or the main speakers are delayed, whichever is nearer, so both arrive together.
+- **Polarity**: normal or inverted, whichever sums better.
+- **Lost around the crossover**: how far the predicted sum falls short of a perfect one. More than about 1.5 dB brings
+  a warning: try another crossover frequency or move the subwoofer.
+- **Subwoofer EQ**: up to 5 filters for the subwoofer's own response, from the bottom of its range to an octave above
+  the crossover. Turn **Correct the subwoofer's own response** off to leave it out.
+- A plot of the main speakers and the subwoofer through the crossover, the target, and the two together (predicted).
+
+Changing the crossover here updates everything without a new sweep.
+
+**Delay and polarity need a loopback cable**: a spare output wired to a spare input, chosen as *Loopback output* and
+*Loopback reference* in Setup. It is the common clock the two measurements are compared against. Without it (or with a
+moving-mic measurement) only the level and the EQ are set, delay stays at 0 ms and polarity normal, and the step says so.
+
+**Save profile** stores the crossover and the subwoofer with the profile. **Save without the subwoofer** (offered until
+the subwoofer is measured) saves the main speakers' correction only. The crossover and the subwoofer's level, delay
+and polarity stay on while correction is bypassed. The Verify step sweeps the main speakers alone, so it does not check
+the crossover. More in [subwoofers.md](subwoofers.md).
 
 ### 6. Save (`wizard-6-save.png`)
 

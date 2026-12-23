@@ -129,6 +129,37 @@ public enum PreviewRenderer {
         save("wizard-lr-7-verify", WizardView(wizard: lr), size: CGSize(width: 700, height: 1450))
         if let e = lr.error { problems.append("wizard L/R: \(e.title): \(e.message)") }
 
+        // Subwoofer step (SB10): the left/right setup above plus a sub on output 4.
+        let sw = app.makeWizard()
+        sw.outputUID = PreviewDevices.interface.uid
+        sw.inputUID = PreviewDevices.interface.uid
+        sw.inputChannel = 1
+        sw.loopbackChannel = 0
+        sw.calibrationMode = .leftRight
+        sw.loopbackOutputChannel = 0
+        sw.leftSpeakerChannel = 1
+        sw.rightSpeakerChannel = 2
+        sw.subwooferChannel = 3
+        sw.physicalOutputConfirmed = true
+        sw.sweepDuration = 3
+        save("wizard-sub-1-setup", WizardView(wizard: sw), size: CGSize(width: 700, height: 1700))
+        sw.goTo(.levelCheck)
+        for _ in 0..<5 { sw.raiseCeiling() }
+        for _ in 0..<9 { sw.raiseLevel() }
+        await sw.playLevelCheck()
+        await sw.measureNextPosition()
+        await sw.runFit()
+        sw.profileName = "Studio monitors + sub"
+        sw.assignToOutput = false   // later scenes keep the profile assigned above
+        sw.goTo(.subwoofer)
+        save("wizard-sub-6-subwoofer", WizardView(wizard: sw), size: wizardSize)
+        await sw.measureSubwoofer()
+        save("wizard-sub-6-subwoofer-result", WizardView(wizard: sw), size: CGSize(width: 700, height: 1050))
+        if sw.subwooferSetup?.alignment == nil { problems.append("wizard sub: not aligned (\(sw.subwooferProblem ?? sw.subwooferSetup?.levelOnlyReason ?? "no setup"))") }
+        sw.saveProfile()
+        save("wizard-sub-7-save", WizardView(wizard: sw), size: wizardSize)
+        if let e = sw.error { problems.append("wizard sub: \(e.title): \(e.message)") }
+
         // Mic transfer calibration (T26): substitution on the interface's mic input with a reference file covering
         // 30 Hz–16 kHz (so the untrusted ends are shaded). The preview room is deterministic, so the "new" mic measures
         // like the reference and the derived curve is the reference file's own shape.

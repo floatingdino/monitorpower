@@ -7,6 +7,12 @@ All notable changes to Roomtone are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Subwoofer step in the calibration wizard: choose a subwoofer output and crossover in Setup, and after the fit one
+  more sweep measures the sub on its own and sets its level, delay, polarity and EQ against the corrected main
+  speakers. Delay and polarity need a loopback cable; without one only the level and EQ are set.
+
 ## [0.1.0] - 2026-12-21
 
 First public build. Roomtone is a personal project in development: much of it has been tested offline and on

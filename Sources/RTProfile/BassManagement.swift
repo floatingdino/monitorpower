@@ -162,6 +162,19 @@ public struct BassManagement: Codable, Equatable, Sendable {
 }
 
 extension Profile {
+    /// Delays the main speakers for a subwoofer that arrives late (`SubwooferAlignment.mainsDelayMS`): the earlier of
+    /// the two channels gets `ms`, the other keeps its own left/right offset on top, so applying the same value twice
+    /// changes nothing. Returns false when a channel hit the delay limit (the sub is then not fully aligned).
+    @discardableResult
+    public mutating func setMainsDelay(forSubwoofer ms: Double) -> Bool {
+        let a = alignment
+        let shift = max(0, ms) - min(a.left.delayMS, a.right.delayMS)
+        let wantL = a.left.delayMS + shift, wantR = a.right.delayMS + shift
+        alignment.left.delayMS = wantL
+        alignment.right.delayMS = wantR
+        return alignment.left.delayMS == wantL && alignment.right.delayMS == wantR
+    }
+
     /// A warning for exporting this profile to a filter format, which carries the main pair only: the crossover and
     /// the subwoofers are not written (nil when the profile has no active bass management).
     public func bassManagementExportWarning(formatName: String) -> String? {

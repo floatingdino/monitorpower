@@ -85,6 +85,20 @@ final class SB2BassManagementTests: XCTestCase {
         XCTAssertTrue(r.problems[2].contains("not on this device"), r.problems[2])
     }
 
+    func testMainsDelayForALateSubKeepsTheLeftRightOffset() {
+        var p = Profile(name: "Desk")
+        p.alignment.right.delayMS = 0.4
+        XCTAssertTrue(p.setMainsDelay(forSubwoofer: 1.5))
+        XCTAssertEqual(p.alignment.left.delayMS, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(p.alignment.right.delayMS, 1.9, accuracy: 1e-9)
+        XCTAssertTrue(p.setMainsDelay(forSubwoofer: 1.5), "applying it twice changes nothing")
+        XCTAssertEqual(p.alignment.right.delayMS, 1.9, accuracy: 1e-9)
+        XCTAssertTrue(p.setMainsDelay(forSubwoofer: 0))
+        XCTAssertEqual(p.alignment.left.delayMS, 0, accuracy: 1e-9)
+        XCTAssertEqual(p.alignment.right.delayMS, 0.4, accuracy: 1e-9)
+        XCTAssertFalse(p.setMainsDelay(forSubwoofer: 9.9), "the later channel hits the 10 ms limit")
+    }
+
     func testSummaryAndExportWarning() {
         XCTAssertEqual(sample.summary, "Sub on output 3 · 90 Hz LR4, mains high-passed")
         XCTAssertEqual(BassManagement().summary, "None")

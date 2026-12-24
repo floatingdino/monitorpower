@@ -73,6 +73,17 @@ final class SB5SubwooferAlignmentTests: XCTestCase {
         XCTAssertGreaterThan(r.otherPolarityLossDB, r.lossDB)
     }
 
+    func testLevelAloneNeedsNoPhaseAndAgreesWithTheSolve() throws {
+        let mains = measured(delayMS: 3), sub = measured(delayMS: 4, gainDB: -7.5)
+        let magOnly = { (r: FrequencyResponse) in FrequencyResponse(frequencies: r.frequencies, magnitudeDB: r.magnitudeDB) }
+        let l = SubwooferAlignment.matchedLevel(mains: magOnly(mains), sub: magOnly(sub))
+        XCTAssertEqual(l.raw, 7.5, accuracy: 0.01)
+        XCTAssertEqual(l.clamped, try SubwooferAlignment.solve(mains: mains, sub: sub).levelDB, accuracy: 1e-9)
+        let far = SubwooferAlignment.matchedLevel(mains: magOnly(mains), sub: magOnly(measured(delayMS: 4, gainDB: -30)))
+        XCTAssertEqual(far.raw, 30, accuracy: 0.01)
+        XCTAssertEqual(far.clamped, 10, "clamped to the sub's level range")
+    }
+
     func testRefusesWithoutPhaseOrOverlap() {
         let noPhase = FrequencyResponse(frequencies: grid, magnitudeDB: grid.map { _ in 0 })
         XCTAssertThrowsError(try SubwooferAlignment.solve(mains: noPhase, sub: measured(delayMS: 1))) {

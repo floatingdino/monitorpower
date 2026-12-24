@@ -86,6 +86,21 @@ public struct SubwooferAlignment: Equatable, Sendable {
     /// Loss above which the result carries a warning, dB.
     public static let largeLossDB = 1.5
 
+    /// The level step on its own: the gain that brings the sub's mean level over the octave below the crossover to the
+    /// mains' mean level over the octave above it, dB, as measured (`raw`) and clamped to `levelRange`. Magnitudes
+    /// only, so it also serves measurements without phase or a shared time base (where the delay can't be solved).
+    public static func matchedLevel(mains: FrequencyResponse, sub: FrequencyResponse, crossover: Crossover = Crossover(),
+                                    levelRange: ClosedRange<Double> = -20...10) -> (raw: Double, clamped: Double) {
+        let fc = crossover.frequency
+        func meanDB(_ r: FrequencyResponse, _ band: ClosedRange<Double>) -> Double {
+            let g = FrequencyGrid.logSpaced(fmin: band.lowerBound, fmax: band.upperBound, pointsPerOctave: 24)
+            let v = g.compactMap { r.magnitude(at: $0) }
+            return v.reduce(0, +) / Double(max(1, v.count))
+        }
+        let raw = meanDB(mains, fc...(2 * fc)) - meanDB(sub, (fc / 2)...fc)
+        return (raw, min(max(raw, levelRange.lowerBound), levelRange.upperBound))
+    }
+
     /// Solves level, delay and polarity for `sub` against `mains` (see the type overview).
     public static func solve(mains: FrequencyResponse, sub: FrequencyResponse, options: Options = Options()) throws -> SubwooferAlignment {
         guard mains.phaseDeg != nil else { throw SolveError.noPhase(which: "main speakers'") }
@@ -96,14 +111,7 @@ public struct SubwooferAlignment: Equatable, Sendable {
         let hi = min(mains.frequencies.last ?? 0, sub.frequencies.last ?? 0)
         guard lo <= region.lowerBound * 1.001, hi >= region.upperBound * 0.999 else { throw SolveError.noOverlap(region: region) }
 
-        // Level: sub's octave below the crossover vs the mains' octave above it.
-        func meanDB(_ r: FrequencyResponse, _ band: ClosedRange<Double>) -> Double {
-            let g = FrequencyGrid.logSpaced(fmin: band.lowerBound, fmax: band.upperBound, pointsPerOctave: 24)
-            let v = g.compactMap { r.magnitude(at: $0) }
-            return v.reduce(0, +) / Double(max(1, v.count))
-        }
-        let rawLevel = meanDB(mains, fc...(2 * fc)) - meanDB(sub, (fc / 2)...fc)
-        let level = min(max(rawLevel, options.levelRange.lowerBound), options.levelRange.upperBound)
+        let (rawLevel, level) = matchedLevel(mains: mains, sub: sub, crossover: options.crossover, levelRange: options.levelRange)
         let g = pow(10, level / 20)
 
         // Complex responses on the region grid, crossover applied.

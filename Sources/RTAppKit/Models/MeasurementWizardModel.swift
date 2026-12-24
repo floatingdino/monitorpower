@@ -7,7 +7,8 @@ import RTMeasure
 import RTProfile
 import Observation
 
-/// The guided measurement: setup → level check → sweep(s) → result → fit → save → (verify).
+/// The guided measurement: setup → level check → (subwoofer's own controls) → sweep(s) → result → fit → (subwoofer) →
+/// save → (verify).
 ///
 /// Safety rules enforced here (and again by the audio runner / `PlayRecordSession`):
 /// - nothing plays except from an explicit call (`playLevelCheck`, `measureNextPosition`, `runVerification`);
@@ -34,15 +35,17 @@ public final class MeasurementWizardModel {
     }
 
     public enum Step: Int, CaseIterable, Comparable, Sendable {
-        case setup, levelCheck, measure, result, fit, save, verify
+        case setup, levelCheck, subwooferSetup, measure, result, fit, subwoofer, save, verify
         public static func < (a: Step, b: Step) -> Bool { a.rawValue < b.rawValue }
         public var title: String {
             switch self {
             case .setup: return "Setup"
             case .levelCheck: return "Level"
+            case .subwooferSetup: return "Sub setup"
             case .measure: return "Measure"
             case .result: return "Result"
             case .fit: return "Fit"
+            case .subwoofer: return "Subwoofer"
             case .save: return "Save"
             case .verify: return "Verify"
             }
@@ -165,12 +168,63 @@ public final class MeasurementWizardModel {
     /// before the fit).
     public var phaseCorrectionStatus: PhaseCorrectionStatus? { phaseCorrectionEnabled && fit != nil ? phaseStatus : nil }
 
+    // MARK: Subwoofer (SB10) — state; behaviour in MeasurementWizardModel+Subwoofer.swift
+    /// Output channel of a subwoofer to set up with the main speakers (nil = none: the Subwoofer step is skipped).
+    public var subwooferChannel: Int? {
+        didSet {
+            guard subwooferChannel != oldValue else { return }
+            if subwooferChannel != nil { subwooferOnMainOutputs = false }
+            invalidateLevel(); clearSubwoofer()
+        }
+    }
+    /// Crossover between the main speakers and the subwoofer, Hz (clamped to `Crossover.frequencyRange`).
+    public var crossoverFrequency: Double = Crossover.defaultFrequency {
+        didSet {
+            let f = Crossover(frequency: crossoverFrequency).frequency
+            if f != crossoverFrequency { crossoverFrequency = f; return }
+            if crossoverFrequency != oldValue { subwooferSettingsChanged() }
+        }
+    }
+    public var crossoverSlope: Crossover.Slope = .lr4 { didSet { if crossoverSlope != oldValue { subwooferSettingsChanged() } } }
+    /// High-pass the main speakers at the crossover (off: full-range mains, the sub fills in below).
+    public var highPassMains = true { didSet { if highPassMains != oldValue { subwooferSettingsChanged() } } }
+    /// Also fit an EQ for the subwoofer's own response below the crossover.
+    public var subwooferEQEnabled = true { didSet { if subwooferEQEnabled != oldValue { subwooferSettingsChanged() } } }
+    /// The sweep of the subwoofer alone, at the reference spot.
+    public internal(set) var subwooferMeasurement: PositionMeasurement?
+    /// Level, delay, polarity and EQ worked out from `subwooferMeasurement` and the main speakers' measurement and
+    /// fit; saved with the profile when present.
+    public internal(set) var subwooferSetup: WizardSubwooferSetup?
+    /// Why the last subwoofer measurement can't be used (nil = fine, or nothing measured).
+    public internal(set) var subwooferProblem: String?
+    @ObservationIgnored var subwooferGeneration = 0
+
+    // MARK: Subwoofer on the main outputs (SB11) — state; behaviour in MeasurementWizardModel+SubwooferHardware.swift
+    /// The subwoofer plays from the main speakers' outputs through its own crossover: a "Sub setup" step advises where
+    /// to set its low-pass, volume and phase switch before the usual measurement.
+    public var subwooferOnMainOutputs = false {
+        didSet {
+            guard subwooferOnMainOutputs != oldValue else { return }
+            if subwooferOnMainOutputs { subwooferChannel = nil }
+            invalidateLevel(); clearHardwareSubwoofer()
+        }
+    }
+    /// Slope of the subwoofer's own low-pass: `.bw2` (12 dB/oct) or `.lr4` (24 dB/oct).
+    public var subwooferLowPassSlope: Crossover.Slope = .lr4 { didSet { if subwooferLowPassSlope != oldValue { refreshHardwareAdvice() } } }
+    /// The main speakers alone, the subwoofer alone (low-pass open) and both together after setting the controls.
+    public internal(set) var hardwareMains: PositionMeasurement?
+    public internal(set) var hardwareSubwoofer: PositionMeasurement?
+    public internal(set) var hardwareAdvice: SubwooferHardwareAdvisor.Advice?
+    public internal(set) var hardwareCheck: WizardHardwareCheck?
+    /// Why the last sweep of the Sub setup step can't be used (nil = fine).
+    public internal(set) var hardwareProblem: String?
+
     // MARK: Save
     public var profileName = ""
     public var profileKind: Profile.Kind = .speakers
     public var assignToOutput = true
     public var assignToDataSourceOnly = true
-    public private(set) var savedProfile: Profile?
+    public internal(set) var savedProfile: Profile?
 
     /// `Profile.unknownFields` key holding the measurement's `QualityReport`.
     public static let qualityFieldKey = "measurementQuality"
@@ -211,6 +265,7 @@ public final class MeasurementWizardModel {
             if leftSpeakerChannel >= d.outputChannels { leftSpeakerChannel = 0 }
             if rightSpeakerChannel >= d.outputChannels { rightSpeakerChannel = min(1, max(d.outputChannels - 1, 0)) }
             if let l = loopbackOutputChannel, l >= d.outputChannels { loopbackOutputChannel = nil }
+            if let s = subwooferChannel, s >= d.outputChannels { subwooferChannel = nil }
         }
         if outputChannels.isEmpty { outputChannels = [0] }
         invalidateLevel()
@@ -255,10 +310,11 @@ public final class MeasurementWizardModel {
     public var isLeftRight: Bool { calibrationMode == .leftRight }
 
     /// Output channels of each sweep pass at one position: the ticked channels, or left (+ loopback output)
-    /// then right (+ loopback output).
+    /// then right (+ loopback output). With a subwoofer (SB10) the loopback output also plays with the ticked channels,
+    /// so the main speakers and the sub share one timing reference.
     public var sweepPasses: [[Int]] {
-        guard isLeftRight else { return [outputChannels.sorted()] }
         let lb = loopbackOutputChannel.map { [$0] } ?? []
+        guard isLeftRight else { return [Array(Set(outputChannels).union(hasSubwoofer || hasSharedSubwoofer ? lb : [])).sorted()] }
         return [Array(Set([leftSpeakerChannel] + lb)).sorted(), Array(Set([rightSpeakerChannel] + lb)).sorted()]
     }
 
@@ -355,6 +411,7 @@ public final class MeasurementWizardModel {
                 out.append(.channelOutOfRange("Output channel \(bad + 1) doesn't exist on \(o.name)."))
             }
         }
+        out += subwooferSetupProblems(output: o)   // SB10
         if inputChannel >= i.inputChannels { out.append(.channelOutOfRange("Input channel \(inputChannel + 1) doesn't exist on \(i.name).")) }
         if let l = loopbackChannel {
             if l == inputChannel { out.append(.channelOutOfRange("The loopback channel must differ from the microphone channel.")) }
@@ -374,18 +431,30 @@ public final class MeasurementWizardModel {
         switch s {
         case .setup: break
         case .levelCheck: guard canLeaveSetup else { return refuse(setupProblems.first ?? .noOutputSelected) }
+        case .subwooferSetup: guard hasSharedSubwoofer, canStartMeasuring else { return refuse(levelRefusal ?? .levelNotChecked) }
         case .measure: guard canStartMeasuring else { return refuse(levelRefusal ?? .levelNotChecked) }
         case .result: guard outcome != nil, !takes.isEmpty else { return }
         case .fit: guard measurementsUsable else { return refuse(.measurementUnusable(unusableReason)) }
+        case .subwoofer: guard hasSubwoofer, fit != nil else { return refuse(.noFit) }
         case .save, .verify: guard fit != nil else { return refuse(.noFit) }
         }
         error = nil
         if s != .levelCheck { stopLiveMeter() }
         step = s
+        // The fit step's options (arrival alignment) may have changed since the sub was measured.
+        if s == .subwoofer, subwooferMeasurement != nil { Task { await refreshSubwoofer() } }
+    }
+
+    /// The steps of this run, in order: the Subwoofer step only with a subwoofer on its own output, the Sub setup
+    /// step only with one on the main speakers' outputs.
+    public var steps: [Step] {
+        Step.allCases.filter { ($0 != .subwoofer || hasSubwoofer) && ($0 != .subwooferSetup || hasSharedSubwoofer) }
     }
 
     public func back() {
-        guard let prev = Step(rawValue: step.rawValue - 1), !busy else { return }
+        guard !busy else { return }
+        let order = steps
+        guard let prev = order.firstIndex(of: step).map({ $0 > 0 ? order[$0 - 1] : nil }) ?? Step(rawValue: step.rawValue - 1) else { return }
         if prev != .levelCheck { stopLiveMeter() }
         step = prev
     }
@@ -711,6 +780,7 @@ public final class MeasurementWizardModel {
             rightOutcome = nil
         }
         fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
+        clearSubwoofer()   // SB10: measured against the old positions
     }
 
     /// Discards the measurements and returns to the level step.
@@ -719,6 +789,7 @@ public final class MeasurementWizardModel {
         takes = []; droppedSpots = []; outcome = nil; rightOutcome = nil
         movingMicResults = []; movingMicLive = []; movingMicElapsed = 0   // T38
         fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
+        clearSubwoofer()
         step = .levelCheck
         lastReading = nil
     }
@@ -985,6 +1056,7 @@ public final class MeasurementWizardModel {
             profileName = "\(outputDevice?.name ?? "Speakers") (measured)"
         }
         await refreshPhaseCorrection()
+        await refreshSubwoofer()   // SB10: the sub is aligned to the corrected mains
         if step < .fit { step = .fit }
     }
 
@@ -1060,6 +1132,13 @@ public final class MeasurementWizardModel {
             profile.phaseCorrection = pc
             profile.notes += " Phase correction: \(pc.summary)."
         }
+        if let sub = subwooferSetup, let bm = subwooferBassManagement {   // SB10: crossover + aligned subwoofer
+            profile.bassManagement = bm
+            let aligned = profile.setMainsDelay(forSubwoofer: sub.mainsDelayMS)
+            profile.notes += " Subwoofer: \(bm.summary); \(sub.summary)."
+                + (aligned ? "" : " The main speakers' delay was limited to 10 ms, so the sub is not fully aligned.")
+        }
+        if let n = hardwareSubwooferNote { profile.notes += " " + n }   // SB11
         if let m = o.movingMic { profile.notes += " " + m.description }   // T38
         if let mic = app.micCals.entry(id: micCalID) {
             profile.notes += " Mic calibration: \(mic.id)\(micCalInverted ? " (inverted)" : "")."
@@ -1091,6 +1170,43 @@ public final class MeasurementWizardModel {
                          raw: FrequencyResponse(frequencies: m.response.frequencies, magnitudeDB: m.response.magnitudeDB))
         }
         return out.count > 1 ? out : nil
+    }
+
+    // MARK: Subwoofer (SB10)
+
+    /// Explicit user action: sweep the subwoofer alone (plus the loopback output), full range, at the checked level,
+    /// with the mic at the reference spot; then work out its level, delay, polarity and EQ (`refreshSubwoofer`).
+    public func measureSubwoofer() async {
+        guard !busy else { return }
+        guard fit != nil, let channels = subwooferSweepChannels else { return refuse(.noFit) }
+        do {
+            subwooferMeasurement = try await sweepOnce(channels: channels, status: "Measuring the subwoofer…")
+            savedProfile = nil; verification = nil; rightVerification = nil   // save again to keep the sub
+            error = nil
+            await refreshSubwoofer()
+        } catch {
+            self.error = ErrorMapper.map(error, context: "Subwoofer measurement")
+        }
+    }
+
+    /// One sweep on `channels` at the checked level, analysed: the same guarded request as every other sweep (setup
+    /// checks, level ceiling, physical-output confirmation, microphone permission). The caller checks `busy` first.
+    func sweepOnce(channels: [Int], status: String) async throws -> PositionMeasurement {
+        let (req, o) = try makeRequest(tail: 0.5, outputChannels: channels)
+        try await ensureMicrophone()
+        stopLiveMeter()
+        let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
+                                                                duration: sweepDuration, repeats: sweepRepeats))
+        busy = true
+        defer { busy = false; statusText = nil; progress = 0 }
+        statusText = status
+        let ticker = startProgress(seconds: Double(sweep.playback.count) / o.sampleRate + req.tailSeconds)
+        defer { ticker.cancel() }
+        let micCal = effectiveMicCalibration
+        let take = try await audio.playRecord(req, signal: sweep.playback)
+        return try await Task.detached(priority: .userInitiated) {
+            try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
+        }.value
     }
 
     // MARK: Verify

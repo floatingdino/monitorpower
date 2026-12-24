@@ -16,6 +16,11 @@ All notable changes to Roomtone are listed here. The format follows
   the speakers alone and the subwoofer alone give advice for the subwoofer's own low-pass, volume and phase switch, and
   a check sweep reads back where the controls are and says what to turn. The phase switch needs a loopback cable.
 
+### Changed
+
+- The live spectrum follows the low end about twice as fast (shorter analysis window below 300 Hz). Pure tones
+  below about 100 Hz spread slightly into the neighbouring bands as a result.
+
 ## [0.1.1] - 2026-12-23
 
 First public build. Roomtone is a personal project in development: much of it has been tested offline and on

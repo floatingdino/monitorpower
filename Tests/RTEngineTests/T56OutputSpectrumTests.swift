@@ -41,7 +41,7 @@ final class T56OutputSpectrumTests: XCTestCase {
         XCTAssertEqual(SpectrumAnalyzer.fftSize(for: 48_000), 8192)
         XCTAssertEqual(SpectrumAnalyzer.fftSize(for: 96_000), 16_384)
         XCTAssertEqual(SpectrumAnalyzer.fftSize(for: 192_000), 32_768)
-        XCTAssertEqual(SpectrumAnalyzer.bassFFTSize(for: 48_000), 32_768)
+        XCTAssertEqual(SpectrumAnalyzer.bassFFTSize(for: 48_000), 16_384)
         XCTAssertEqual(SpectrumAnalyzer.bassFFTSize(for: 192_000), 32_768)
     }
 
@@ -51,11 +51,14 @@ final class T56OutputSpectrumTests: XCTestCase {
             let s = a.analyze(samples: sine(f, amplitude: amp, rate: rate, count: 40_000), sampleRate: rate, bandsPerOctave: 6)
             let expected = 20 * log10(Double(amp))
             let i = s.frequencies.indices.min { abs(log2(s.frequencies[$0] / f)) < abs(log2(s.frequencies[$1] / f)) }!
-            XCTAssertEqual(s.levelsDB[i], expected, accuracy: 0.25, "\(f) Hz at \(rate)")
+            // Below ~100 Hz the bass window's main lobe is wider than a 1/6-octave band (the price of a faster low
+            // end): the tone reads a little low in its own band and leaks further into the bands around it.
+            let narrow = f < 100
+            XCTAssertEqual(s.levelsDB[i], expected, accuracy: narrow ? 1.5 : 0.25, "\(f) Hz at \(rate)")
             XCTAssertEqual(s.peak?.frequency, s.frequencies[i])
             // Every band more than one band away is far down (Hann leakage).
             for j in s.levelsDB.indices where abs(j - i) > 1 {
-                XCTAssertLessThan(s.levelsDB[j], expected - 40, "band \(s.frequencies[j]) for \(f) Hz at \(rate)")
+                XCTAssertLessThan(s.levelsDB[j], expected - (narrow ? 30 : 40), "band \(s.frequencies[j]) for \(f) Hz at \(rate)")
             }
         }
     }

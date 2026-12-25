@@ -335,7 +335,10 @@ private struct SettingsTab: View {
                 } else if let note = s.phaseCorrectionNote {
                     InfoRow(label: "Phase correction", value: "off: \(note)")
                 }
-                InfoRow(label: "DSP load", value: s.isRunning ? String(format: "%.1f %%", s.callbackLoad * 100) : "—")
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let live = manager.app.liveEngineStatus()
+                    InfoRow(label: "DSP load", value: live.isRunning ? String(format: "%.2f %%", live.callbackLoad * 100) : "—")
+                }
                 InfoRow(label: "Restarts", value: "\(s.restarts)")
                 Text("Roomtone follows your output's sample rate; it never changes device rates or volumes.")
                     .font(.caption).foregroundStyle(.secondary)

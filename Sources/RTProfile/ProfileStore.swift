@@ -39,6 +39,9 @@ public enum ProfileStoreError: Error, Equatable, LocalizedError {
 /// processes — see either the old or the new file, never a torn one. Operations on one store
 /// instance are serialised by a lock and are safe to call from any thread. Directories are created
 /// lazily on first write; nothing is touched by `init`.
+///
+/// Loads re-read a file only when it changed on disk (`FileStamp`), so polling is cheap and edits by other processes
+/// still show up on the next load.
 public final class ProfileStore: @unchecked Sendable {
     /// `~/Library/Application Support/Roomtone/`. Only computed, never created, by this property.
     public static var defaultDirectory: URL {
@@ -79,6 +82,9 @@ public final class ProfileStore: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private let observerLock = NSLock()
     private var observers: [UUID: @Sendable (ProfileStoreChange) -> Void] = [:]
+    /// Decoded files, each valid while the file on disk keeps its stamp (guarded by `lock`).
+    private var profileCache: [URL: (stamp: FileStamp, profile: Profile)] = [:]
+    private var assignmentsCache: (stamp: FileStamp, table: AssignmentTable)?
     private let now: @Sendable () -> Date
     private let trash: TrashHandler
 
@@ -149,11 +155,13 @@ public final class ProfileStore: @unchecked Sendable {
             let fm = FileManager.default
             guard let urls = try? fm.contentsOfDirectory(at: profilesDirectory, includingPropertiesForKeys: nil,
                                                          options: [.skipsHiddenFiles]) else { return ([], []) }
+            let present = Set(urls.map(\.path))
+            profileCache = profileCache.filter { present.contains($0.key.path) }
             var profiles: [Profile] = [], issues: [LoadIssue] = [], seen = Set<UUID>()
             for url in urls.filter({ $0.pathExtension.lowercased() == "json" })
                 .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 do {
-                    let p = try Self.decodeProfile(at: url)
+                    let p = try cachedProfile(at: url)
                     if seen.contains(p.id) {
                         issues.append(LoadIssue(url: url, message: "duplicate profile id \(p.id); skipped"))
                         continue
@@ -173,7 +181,7 @@ public final class ProfileStore: @unchecked Sendable {
         try locked {
             let u = url(for: id)
             guard FileManager.default.fileExists(atPath: u.path) else { throw ProfileStoreError.profileNotFound(id) }
-            do { return try Self.decodeProfile(at: u) } catch {
+            do { return try cachedProfile(at: u) } catch {
                 throw ProfileStoreError.unreadable(url: u, message: Self.describe(error))
             }
         }
@@ -206,6 +214,7 @@ public final class ProfileStore: @unchecked Sendable {
             let u = url(for: id)
             guard FileManager.default.fileExists(atPath: u.path) else { throw ProfileStoreError.profileNotFound(id) }
             if permanently { try FileManager.default.removeItem(at: u) } else { try trash(u) }
+            profileCache[u] = nil
             if removeAssignments {
                 let (table, _) = loadAssignments()
                 var t = table
@@ -242,10 +251,13 @@ public final class ProfileStore: @unchecked Sendable {
     public func loadAssignments() -> (table: AssignmentTable, issue: LoadIssue?) {
         locked {
             let u = assignmentsURL
-            guard FileManager.default.fileExists(atPath: u.path) else { return (AssignmentTable(), nil) }
+            guard FileManager.default.fileExists(atPath: u.path) else { assignmentsCache = nil; return (AssignmentTable(), nil) }
+            let stamp = FileStamp(u)   // before the read: a write in between only costs one more read
+            if let c = assignmentsCache, c.stamp == stamp { return (c.table, nil) }
             do {
-                let data = try Data(contentsOf: u)
-                return (try ProfileJSON.decoder().decode(AssignmentTable.self, from: data), nil)
+                let table = try ProfileJSON.decoder().decode(AssignmentTable.self, from: Data(contentsOf: u))
+                assignmentsCache = stamp.map { ($0, table) }
+                return (table, nil)
             } catch {
                 return (AssignmentTable(), LoadIssue(url: u, message: Self.describe(error)))
             }
@@ -297,6 +309,16 @@ public final class ProfileStore: @unchecked Sendable {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
+    /// `decodeProfile`, skipped while the file is unchanged. Call under `lock`.
+    private func cachedProfile(at url: URL) throws -> Profile {
+        let stamp = FileStamp(url)   // before the read: a write in between only costs one more read
+        if let c = profileCache[url], c.stamp == stamp { return c.profile }
+        profileCache[url] = nil
+        let p = try Self.decodeProfile(at: url)
+        if let stamp { profileCache[url] = (stamp, p) }
+        return p
+    }
+
     static func decodeProfile(at url: URL) throws -> Profile {
         let data = try Data(contentsOf: url)
         return try ProfileJSON.decoder().decode(Profile.self, from: data)
@@ -316,5 +338,22 @@ public final class ProfileStore: @unchecked Sendable {
 
     private static func path(_ p: [CodingKey]) -> String {
         p.isEmpty ? "" : " at " + p.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
+    }
+}
+
+/// Identity of a file's contents without reading them. The change time (which programs cannot set back, unlike the
+/// modification time) moves with every write, and an atomic replace also brings a new inode.
+private struct FileStamp: Equatable {
+    var device: dev_t
+    var inode: ino_t
+    var size: off_t
+    var changedSeconds: Int
+    var changedNanoseconds: Int
+
+    init?(_ url: URL) {
+        var st = stat()
+        guard stat(url.path, &st) == 0 else { return nil }
+        device = st.st_dev; inode = st.st_ino; size = st.st_size
+        changedSeconds = st.st_ctimespec.tv_sec; changedNanoseconds = st.st_ctimespec.tv_nsec
     }
 }

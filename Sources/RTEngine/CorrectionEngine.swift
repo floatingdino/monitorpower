@@ -1,3 +1,4 @@
+import Accelerate
 import CoreAudio
 import Foundation
 import RTAudio
@@ -1354,7 +1355,6 @@ final class RenderState: @unchecked Sendable {
     let meterFastMS: UnsafeMutablePointer<Float>
     /// T76: true-peak meter (held, 300 ms decay) and the per-slice scratch it is computed into.
     let meterTruePeak: UnsafeMutablePointer<Float>
-    private let truePeakSlice: UnsafeMutablePointer<Float>
     private let truePeak: TruePeakState
     private let truePeakRT: TruePeakRT
     /// T56: mono sum of the main output after the post insert, for the live spectrum (written only while polled).
@@ -1557,8 +1557,7 @@ final class RenderState: @unchecked Sendable {
         meterMS = .allocate(capacity: max(1, outCount)); meterMS.initialize(repeating: 0, count: max(1, outCount))
         meterFastMS = .allocate(capacity: max(1, outCount)); meterFastMS.initialize(repeating: 0, count: max(1, outCount))
         meterTruePeak = .allocate(capacity: max(1, outCount)); meterTruePeak.initialize(repeating: 0, count: max(1, outCount))
-        truePeakSlice = .allocate(capacity: max(1, outCount)); truePeakSlice.initialize(repeating: 0, count: max(1, outCount))
-        truePeak = TruePeakState(channels: max(1, outCount), maxFrames: self.maxFrames, sampleRate: sampleRate)
+        truePeak = TruePeakState(channels: max(1, outCount), sampleRate: sampleRate)
         truePeakRT = truePeak.rt
         spectrumRT = spectrum.rt
         loudness = LoudnessRing(channels: max(1, outCount), sampleRate: sampleRate)
@@ -1586,7 +1585,7 @@ final class RenderState: @unchecked Sendable {
         meterPeak.deallocate()
         meterMS.deallocate()
         meterFastMS.deallocate()
-        meterTruePeak.deallocate(); truePeakSlice.deallocate()
+        meterTruePeak.deallocate();
         stats.deallocate()
         rate.deallocate()
         laneRefs.deallocate(); laneChannels.deallocate(); laneTarget.deallocate(); laneGain.deallocate()
@@ -1821,7 +1820,9 @@ final class RenderState: @unchecked Sendable {
         for c in 0..<nOut {
             let p = outSlice[c]
             var pk: Float = 0, sum: Float = 0
-            for i in 0..<n { let v = p.base[i * p.stride]; let a = abs(v); if a > pk { pk = a }; sum += v * v }
+            vDSP_svesq(p.base, p.stride, &sum, vDSP_Length(n))
+            // A post insert may write a non-finite sample; it must not stick in the averages.
+            if sum.isFinite { vDSP_maxmgv(p.base, p.stride, &pk, vDSP_Length(n)) } else { sum = 0 }
             let held = meterPeak[c] * decay
             meterPeak[c] = pk > held ? pk : held
             let ms = sum / Float(max(1, n))
@@ -1829,11 +1830,8 @@ final class RenderState: @unchecked Sendable {
             meterFastMS[c] = meterFastMS[c] * fastDecay + ms * (1 - fastDecay)
         }
         // T76: true peak (BS.1770-4 Annex 2), same hold/decay as the sample peak.
-        truePeakRT.process(outSlice, count: nOut, frames: n, into: truePeakSlice)
-        for c in 0..<min(nOut, truePeakRT.channels) {
-            let held = meterTruePeak[c] * decay, tp = truePeakSlice[c]
-            meterTruePeak[c] = tp > held ? tp : held
-        }
+        for c in 0..<min(nOut, truePeakRT.channels) { meterTruePeak[c] *= decay }
+        truePeakRT.process(outSlice, count: nOut, frames: n, into: meterTruePeak)
     }
 
     static func dbfs(_ linear: Float) -> Double {

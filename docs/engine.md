@@ -148,7 +148,7 @@ engine.setInserts(pre: RenderInsert?, post: RenderInsert?)
   transform, so any rate; equal to the BS.1770 48 kHz table to 1e-7), Double state, all channels summed with weight
   1.0 (the engine knows no surround roles), accumulated into 100 ms sub-blocks; each sub-block's mean square goes into a
   4096-slot single-producer ring as one 64-bit word (sub-block index | Float32 value), so the reader detects slots that
-  are not visible yet without fences. Always on (≈ 2 biquads per sample per channel). Off the IO thread
+  are not visible yet without fences. Always on (≈ 2 biquads per sample per channel, two channels per pass). Off the IO thread
   (`LoudnessMeter`, drained by every `status` read, i.e. UI polls and each 1 s watchdog tick): 400 ms gating blocks
   every 100 ms (75 % overlap), short-term window, and a histogram of block loudness (`LoudnessHistogram`: 0.01 LU bins
   from −70 to +20 LUFS with exact per-bin energy) for the −70 LUFS absolute and −10 LU relative gates — constant memory

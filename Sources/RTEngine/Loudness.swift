@@ -198,6 +198,33 @@ struct LoudnessRingRT {
         UInt64(UInt32(truncatingIfNeeded: index)) << 32 | UInt64(Float(meanSquare).bitPattern)
     }
 
+    /// No denormal tails in silence; a non-finite sample must not poison the filter for good.
+    @inline(__always)
+    private static func settled(_ z: Double) -> Double { abs(z) > 1e-30 && z.isFinite ? z : 0 }
+
+    /// K-weights channels a and b together (state: a's four values, then b's) and returns their summed squares.
+    @inline(__always)
+    private func pair(_ a: EQChannelPointer, _ b: EQChannelPointer, _ st: UnsafeMutablePointer<Double>, from start: Int,
+                      frames: Int) -> Double {
+        let b0 = coeffs[0], b1 = coeffs[1], b2 = coeffs[2], a1 = coeffs[3], a2 = coeffs[4]
+        let c0 = coeffs[5], c1 = coeffs[6], c2 = coeffs[7], d1 = coeffs[8], d2 = coeffs[9]
+        var s1 = SIMD2(st[0], st[4]), s2 = SIMD2(st[1], st[5]), h1 = SIMD2(st[2], st[6]), h2 = SIMD2(st[3], st[7])
+        var sum = SIMD2<Double>.zero
+        for i in start..<(start + frames) {
+            let v = SIMD2(Double(a.base[i * a.stride]), Double(b.base[i * b.stride]))
+            let y = b0 * v + s1
+            s1 = b1 * v - a1 * y + s2
+            s2 = b2 * v - a2 * y
+            let z = c0 * y + h1
+            h1 = c1 * y - d1 * z + h2
+            h2 = c2 * y - d2 * z
+            sum += z * z
+        }
+        st[0] = Self.settled(s1.x); st[1] = Self.settled(s2.x); st[2] = Self.settled(h1.x); st[3] = Self.settled(h2.x)
+        st[4] = Self.settled(s1.y); st[5] = Self.settled(s2.y); st[6] = Self.settled(h1.y); st[7] = Self.settled(h2.y)
+        return sum.x + sum.y
+    }
+
     /// K-weights `count` channels of `frames` frames and accumulates them into 100 ms sub-blocks (IO thread).
     @inline(__always)
     func process(_ chans: UnsafeMutablePointer<EQChannelPointer>, count: Int, frames: Int) {
@@ -211,7 +238,12 @@ struct LoudnessRingRT {
         while done < frames {
             let seg = min(frames - done, max(1, sbf - have))
             var sum = 0.0
-            for c in 0..<nc {
+            var c = 0
+            while c + 1 < nc {   // two channels per pass
+                sum += pair(chans[c], chans[c + 1], state + 4 * c, from: done, frames: seg)
+                c += 2
+            }
+            if c < nc {
                 let p = chans[c], st = state + 4 * c
                 var s1 = st[0], s2 = st[1], h1 = st[2], h2 = st[3]
                 var x = p.base + done * p.stride
@@ -226,12 +258,7 @@ struct LoudnessRingRT {
                     sum += z * z
                     x += p.stride
                 }
-                // No denormal tails in silence; a non-finite sample must not poison the filter for good.
-                if !(abs(s1) > 1e-30) || !s1.isFinite { s1 = 0 }
-                if !(abs(s2) > 1e-30) || !s2.isFinite { s2 = 0 }
-                if !(abs(h1) > 1e-30) || !h1.isFinite { h1 = 0 }
-                if !(abs(h2) > 1e-30) || !h2.isFinite { h2 = 0 }
-                st[0] = s1; st[1] = s2; st[2] = h1; st[3] = h2
+                st[0] = Self.settled(s1); st[1] = Self.settled(s2); st[2] = Self.settled(h1); st[3] = Self.settled(h2)
             }
             if !sum.isFinite { sum = 0 }
             acc += sum; have += seg; done += seg

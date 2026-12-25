@@ -167,7 +167,8 @@ enum MenuBarMeterRenderer {
     static let size = CGSize(width: 22, height: 16)
 
     private static var cache: [MenuBarMeterFace: NSImage] = [:]
-    private static let cacheLimit = 1024
+    /// ≈ 7 KB per face, so at most ≈ 2 MB; programme material moves among a few dozen faces, and a redraw costs ≈ 40 µs.
+    private static let cacheLimit = 256
     /// Images rendered (cache misses), for tests.
     private(set) static var renders = 0
 

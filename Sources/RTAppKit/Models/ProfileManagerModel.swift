@@ -395,7 +395,7 @@ public final class ProfileManagerModel {
     /// JSON diagnostics: versions, engine status, devices, permissions, counts. No profile contents,
     /// no file paths outside the app's own folder names.
     public func diagnosticsReport() -> Data {
-        let s = app.engineStatus
+        let s = app.liveEngineStatus()
         var d: [String: Any] = [:]
         d["app"] = ["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
                     "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev",

@@ -50,6 +50,8 @@ public final class AppModel {
     /// (tone trims, then the hearing layer).
     public let hearing: HearingModel
 
+    /// Changes only when something other than the live values (counters, load, meters) does, so views that read it are
+    /// not redrawn on every watchdog tick; read live values from `liveEngineStatus()`.
     public private(set) var engineStatus: EngineStatus = .stopped
     /// The engine is wanted running (set by a successful start, cleared by a failed start or a stop). Not persisted
     /// any more (T53): every launch starts the engine; `AppSettings.engineEnabled` is ignored.
@@ -286,12 +288,12 @@ public final class AppModel {
     /// Menu label of the bypass control.
     public var bypassLabel: String { levelMatchedBypass ? "Bypass (level-matched)" : "Bypass (compare with uncorrected)" }
 
-    /// The engine's status read directly (for the 10 Hz output meter; does not touch observed state).
+    /// The engine's status read directly (meters, DSP load, counters; does not touch observed state).
     public func liveEngineStatus() -> EngineStatus { environment.engine.status }
 
     func apply(status s: EngineStatus) {
         let previous = engineStatus.phase
-        engineStatus = s
+        if s.keepingLiveValues(of: engineStatus) != engineStatus { engineStatus = s }
         switch s.phase {
         case .failed(let f) where engineEnabled:
             // Only on entering the failure (or a different one), so a dismissed banner stays dismissed.
@@ -363,20 +365,26 @@ public final class AppModel {
 
     func refreshCurrentOutput() {
         let out = engineStatus.output ?? environment.devices.defaultOutput()?.outputIdentity
-        currentOutput = out
-        guard let out else { activeProfile = nil; activePairs = []; return }
+        // Runs on every engine status (once a second): assign only what changed, or every view redraws each time.
+        if currentOutput != out { currentOutput = out }
+        guard let out else {
+            if activeProfile != nil { activeProfile = nil }
+            if !activePairs.isEmpty { activePairs = [] }
+            return
+        }
         let device = outputs.first { $0.uid == out.uid }
         // Identity (incl. the live data source) from the current output; pair information from the device list.
         var key = out.resolverOutput
         key.defaultPair = device?.defaultPair
         key.outputChannels = device?.outputChannels
-        activePairs = resolver.resolvePairs(key).filter(\.enabled)
+        let pairs = resolver.resolvePairs(key).filter(\.enabled)
             .map { ActivePairInfo(pair: $0.pair, profile: $0.profile, bypassed: $0.bypassed || assignments.globalBypass, problem: $0.problem) }
+        if activePairs != pairs { activePairs = pairs }
         let d = resolver.resolve(key)
         let info = ActiveProfileInfo(output: out, profile: d.profile, bypassedByAssignment: d.bypassed,
                                      reason: Self.describe(d.reason), problem: d.problem)
         let changed = info.profile?.id != activeProfile?.profile?.id || info.profile?.pluginChain != activeProfile?.profile?.pluginChain
-        activeProfile = info
+        if activeProfile != info { activeProfile = info }
         if changed { syncEffects() }
     }
 

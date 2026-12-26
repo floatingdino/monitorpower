@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import RTEngine
 import RTProfile
 import XCTest
 @testable import RTAppKit
@@ -14,6 +16,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(app.isCorrecting)
         XCTAssertEqual(app.currentOutput?.uid, Devices.speakers.uid)
         XCTAssertFalse(FileManager.default.fileExists(atPath: h.paths.settingsFile.path), "launch writes nothing")
+    }
+
+    /// The engine publishes its status every second. A tick on which only counters and meters moved must not invalidate
+    /// the views observing the model; a real change must.
+    func testStatusTicksDoNotInvalidateObservers() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        let app = await h.makeApp()
+        let p = try app.save(sampleProfile(), assignTo: Devices.speakers.outputIdentity)
+        await app.acknowledgeIntroAndStart()
+        await waitUntil { app.engineStatus.isRunning && app.activeProfile?.profile?.id == p.id }
+
+        final class Flag: @unchecked Sendable { var changed = false }
+        func changes(_ status: EngineStatus) -> Bool {
+            let flag = Flag()
+            withObservationTracking {
+                _ = (app.engineStatus, app.currentOutput, app.activeProfile, app.activePairs)
+            } onChange: { flag.changed = true }
+            app.apply(status: status)
+            return flag.changed
+        }
+        var s = app.engineStatus
+        s.cycles += 187; s.callbackLoad = 0.01; s.limitedFrames += 3
+        s.outputPeakDBFS = -3; s.outputRMSDBFS = -12; s.outputFastRMSDBFS = -11; s.outputTruePeakDBTP = -2.5
+        s.outputLoudness = OutputLoudness(momentaryLUFS: -14)
+        XCTAssertFalse(changes(s))
+        s.sampleRate = 44_100
+        XCTAssertTrue(changes(s))
+        XCTAssertEqual(app.engineStatus.sampleRate, 44_100)
+        s.pairs = [EnginePairStatus(pair: ChannelPair(2, 3), enabled: true, peakDBFS: -20)]
+        XCTAssertTrue(changes(s))
+        s.pairs[0].peakDBFS = -10
+        XCTAssertFalse(changes(s))
     }
 
     func testFirstEnableShowsIntroBeforeStarting() async throws {

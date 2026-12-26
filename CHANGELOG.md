@@ -20,6 +20,8 @@ All notable changes to Roomtone are listed here. The format follows
 
 - The live spectrum follows the low end about twice as fast (shorter analysis window below 300 Hz). Pure tones
   below about 100 Hz spread slightly into the neighbouring bands as a result.
+- The correction uses about a third of the processor time it did, with exactly the same sound.
+- While running, the app no longer re-reads the active profile from disk and redraws its open windows every second.
 
 ## [0.1.1] - 2026-12-23
 

@@ -45,6 +45,56 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: current.appendingPathComponent("b.json").path))
     }
 
+    /// Repeated loads skip the decode, but another process's edits (atomic, in place, or with the old modification date
+    /// put back) and deletions are always seen.
+    func testCachedLoadsFollowEditsOnDisk() throws {
+        let saved = try store.save(sampleProfile(name: "First"))
+        let url = store.url(for: saved.id)
+        XCTAssertEqual(try store.load(id: saved.id).name, "First")
+
+        let other = ProfileStore(directory: dir, trash: testTrash)
+        try other.rename(id: saved.id, to: "Other")
+        XCTAssertEqual(try store.load(id: saved.id).name, "Other")
+        XCTAssertEqual(store.loadAll().profiles.map(\.name), ["Other"])
+
+        // Same length, same inode, modification date restored.
+        let date = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        let text = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "Other", with: "Third")
+        try Data(text.utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        XCTAssertEqual(try store.load(id: saved.id).name, "Third")
+
+        try Data("{".utf8).write(to: url)
+        XCTAssertThrowsError(try store.load(id: saved.id))
+        XCTAssertEqual(store.loadAll().issues.count, 1)
+
+        XCTAssertNil(store.loadAssignments().table.defaultProfileID)
+        try other.updateAssignments { $0.defaultProfileID = saved.id }
+        XCTAssertEqual(store.loadAssignments().table.defaultProfileID, saved.id)
+        XCTAssertEqual(store.loadAssignments().table.defaultProfileID, saved.id)
+        try FileManager.default.removeItem(at: store.assignmentsURL)
+        XCTAssertEqual(store.loadAssignments().table, AssignmentTable())
+        try FileManager.default.removeItem(at: url)
+        XCTAssertThrowsError(try store.load(id: saved.id)) { XCTAssertEqual($0 as? ProfileStoreError, .profileNotFound(saved.id)) }
+    }
+
+    /// The app resolves the active profile on every engine status (once a second): that must cost a file stat, not a
+    /// JSON decode.
+    func testRepeatedLoadCost() throws {
+        let saved = try store.save(sampleProfile(name: "Speakers"))
+        func perCall(_ n: Int, _ body: () throws -> Void) rethrows -> Double {
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<n { try body() }
+            return Double(DispatchTime.now().uptimeNanoseconds - t0) / Double(n) / 1000
+        }
+        let decode = try perCall(20) { _ = try ProfileStore.decodeProfile(at: store.url(for: saved.id)) }
+        _ = try store.load(id: saved.id)
+        let cached = try perCall(200) { _ = try store.load(id: saved.id) }
+        let bytes = try Data(contentsOf: store.url(for: saved.id)).count
+        print(String(format: "[perf] profile load (%d bytes): %.0f µs decoded, %.1f µs cached", bytes, decode, cached))
+        XCTAssertLessThan(cached, decode)
+    }
+
     func testEmptyStore() {
         let (p, issues) = store.loadAll()
         XCTAssertEqual(p, []); XCTAssertEqual(issues, [])

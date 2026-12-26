@@ -190,6 +190,17 @@ public struct EngineStatus: Equatable, Sendable {
 
     public static let stopped = EngineStatus()
 
+    /// This status with the values that move on every cycle (counters, load, meters) taken from `other`.
+    func keepingLiveValues(of other: EngineStatus) -> EngineStatus {
+        var s = self
+        s.cycles = other.cycles; s.callbackLoad = other.callbackLoad; s.limitedFrames = other.limitedFrames
+        s.outputPeakDBFS = other.outputPeakDBFS; s.outputRMSDBFS = other.outputRMSDBFS
+        s.outputFastRMSDBFS = other.outputFastRMSDBFS; s.outputTruePeakDBTP = other.outputTruePeakDBTP
+        s.outputLoudness = other.outputLoudness
+        for i in s.pairs.indices { s.pairs[i].peakDBFS = i < other.pairs.count ? other.pairs[i].peakDBFS : nil }
+        return s
+    }
+
     public var isRunning: Bool { phase == .running }
     /// Wanted on (running, starting, or waiting for a device).
     public var isActive: Bool {

@@ -251,7 +251,7 @@ public final class EQRenderer: @unchecked Sendable {
     private let dry: UnsafeMutablePointer<Float>   // [channel][frame]
     private let wet: UnsafeMutablePointer<Float>
     private let old: UnsafeMutablePointer<Float>
-    private let work: UnsafeMutablePointer<Double> // [frame]
+    private let work: UnsafeMutablePointer<SIMD2<Double>> // [frame], one lane per channel of a pair
     private let dryGain: UnsafeMutablePointer<Float> // [channel] current (ramping) bypass gain, audio thread only
     // T43 delay line: input history per channel (power-of-two ring), delayed-read scratch, dry-alignment ramp.
     private let ring: UnsafeMutablePointer<Float>    // [channel][ringLen]
@@ -343,7 +343,7 @@ public final class EQRenderer: @unchecked Sendable {
         dry = .allocate(capacity: maxCh * maxFrames); dry.initialize(repeating: 0, count: maxCh * maxFrames)
         wet = .allocate(capacity: maxCh * maxFrames); wet.initialize(repeating: 0, count: maxCh * maxFrames)
         old = .allocate(capacity: maxCh * maxFrames); old.initialize(repeating: 0, count: maxCh * maxFrames)
-        work = .allocate(capacity: maxFrames); work.initialize(repeating: 0, count: maxFrames)
+        work = .allocate(capacity: maxFrames); work.initialize(repeating: .zero, count: maxFrames)
         let wantDelay = configuration.maxDelaySeconds * configuration.maxDelaySampleRate
         maxDelaySamples = wantDelay.isFinite && wantDelay > 0 ? Int(wantDelay.rounded(.up)) : 0
         var len = 1
@@ -893,24 +893,34 @@ public final class EQRenderer: @unchecked Sendable {
                                 _ gain: Float, _ input: UnsafePointer<Float>, _ output: UnsafeMutablePointer<Float>,
                                 _ work: UnsafeMutablePointer<Double>, _ frames: Int) {
         for i in 0..<frames { work[i] = Double(input[i]) }
-        for k in 0..<count {
-            let c = coeffs + k * 5
-            let b0 = c[0], b1 = c[1], b2 = c[2], a1 = c[3], a2 = c[4]
-            let z = state + k * 2
-            var z1 = z[0], z2 = z[1]
-            for i in 0..<frames {
-                let x = work[i]
-                let y = b0 * x + z1
-                z1 = b1 * x - a1 * y + z2
-                z2 = b2 * x - a2 * y
-                work[i] = y
-            }
-            // Flush denormal-range state so silence never costs extra CPU.
-            if abs(z1) < 1e-30 { z1 = 0 }
-            if abs(z2) < 1e-30 { z2 = 0 }
-            z[0] = z1; z[1] = z2
-        }
+        BiquadCascade.run(coeffs, count, state, work, stride: 1, frames: frames)
         for i in 0..<frames { output[i] = Float(work[i]) * gain }
+    }
+
+    /// Two channels' cascades in one pass (`BiquadCascade.runPair`); the same samples as two `cascade` calls. The
+    /// sections one channel has beyond the other's run on their own.
+    @inline(__always)
+    private static func cascadePair(_ ca: UnsafePointer<Double>, _ cb: UnsafePointer<Double>, _ na: Int, _ nb: Int,
+                                    _ za: UnsafeMutablePointer<Double>, _ zb: UnsafeMutablePointer<Double>,
+                                    _ ga: Float, _ gb: Float, _ ina: UnsafePointer<Float>, _ inb: UnsafePointer<Float>,
+                                    _ outa: UnsafeMutablePointer<Float>, _ outb: UnsafeMutablePointer<Float>,
+                                    _ work: UnsafeMutablePointer<SIMD2<Double>>, _ frames: Int) {
+        for i in 0..<frames { work[i] = SIMD2(Double(ina[i]), Double(inb[i])) }
+        let both = min(na, nb)
+        BiquadCascade.runPair(ca, cb, both, za, zb, work, frames: frames)
+        let lanes = UnsafeMutableRawPointer(work).assumingMemoryBound(to: Double.self)
+        if na > both { BiquadCascade.run(ca + both * 5, na - both, za + both * 2, lanes, stride: 2, frames: frames) }
+        if nb > both { BiquadCascade.run(cb + both * 5, nb - both, zb + both * 2, lanes + 1, stride: 2, frames: frames) }
+        for i in 0..<frames { outa[i] = Float(work[i].x) * ga; outb[i] = Float(work[i].y) * gb }
+    }
+
+    /// Copies `n` frames of a delay ring starting at `start` (masked) into contiguous `out`.
+    @inline(__always)
+    private func readRing(_ rb: UnsafeMutablePointer<Float>, from start: Int, into out: UnsafeMutablePointer<Float>, frames n: Int) {
+        let s = start & ringMask
+        let first = min(n, ringLen - s)
+        out.update(from: rb + s, count: first)
+        if first < n { (out + first).update(from: rb, count: n - first) }
     }
 
     /// T82: `out[i] = Σ_j taps[j] · in[t_i − delay − j]` for the `n` frames just written to the ring at `wp`
@@ -941,7 +951,11 @@ public final class EQRenderer: @unchecked Sendable {
         let mask = ringMask
 
         // 1. Gather dry input (channel map) into the delay line, read each program's delayed input (T43), run cascades.
+        // Without a crossfade the EQ cascades of channels c and c + 1 run together, once both inputs are ready (an odd
+        // last channel runs alone).
         let bassManaged = cur.bassManaged
+        let scalarWork = UnsafeMutableRawPointer(work).assumingMemoryBound(to: Double.self)
+        var held: UnsafeMutablePointer<Float>?
         for c in 0..<chans {
             let d = dry + c * maxFrames
             let pc = min(c, cur.programChannels - 1)
@@ -959,19 +973,21 @@ public final class EQRenderer: @unchecked Sendable {
                 for i in 0..<n { d[i] = src.base[(offset + i) * src.stride] }
             }
             let rb = ring + c * ringLen
-            for i in 0..<n { rb[(wp + i) & mask] = d[i] }
+            let head = min(n, ringLen - wp)
+            (rb + wp).update(from: d, count: head)
+            if head < n { rb.update(from: d + head, count: n - head) }
             let dc = cur.delay[pc]
             var xc = d   // current program's input (raw when its delay is 0)
             if dc > 0 {
                 xc = delA + c * maxFrames
-                for i in 0..<n { xc[i] = rb[(wp + i - dc) & mask] }
+                readRing(rb, from: wp - dc, into: xc, frames: n)
             }
             // SB3 system stage (crossover): part of the dry path too, so bypass keeps it.
             let xsc = cur.xsections[pc]
             if xsc > 0 {
                 let a = delA + c * maxFrames
                 Self.cascade(cur.xcoeffs + pc * Self.maxSystemSections * 5, xsc,
-                             cur.xstate + c * Self.maxSystemSections * 2, 1, xc, a, work, n)
+                             cur.xstate + c * Self.maxSystemSections * 2, 1, xc, a, scalarWork, n)
                 xc = a
             }
             let w = wet + c * maxFrames
@@ -981,8 +997,18 @@ public final class EQRenderer: @unchecked Sendable {
                 convolve(rb, wp, delay: dc - cur.phaseLatency, reversed: cur.fir + min(pc, firChannels - 1) * maxTaps,
                          taps: cur.firLen, into: wetIn, frames: n)
             }
-            Self.cascade(cur.coeffs + pc * maxSec * 5, cur.sections[pc], cur.state + c * maxSec * 2, cur.gain[pc],
-                         wetIn, w, work, n)
+            if !fading, c & 1 == 0, c + 1 < chans {
+                held = wetIn
+            } else if let first = held {
+                held = nil
+                let q = min(c - 1, cur.programChannels - 1)
+                Self.cascadePair(cur.coeffs + q * maxSec * 5, cur.coeffs + pc * maxSec * 5, cur.sections[q], cur.sections[pc],
+                                 cur.state + (c - 1) * maxSec * 2, cur.state + c * maxSec * 2, cur.gain[q], cur.gain[pc],
+                                 first, wetIn, w - maxFrames, w, work, n)
+            } else {
+                Self.cascade(cur.coeffs + pc * maxSec * 5, cur.sections[pc], cur.state + c * maxSec * 2, cur.gain[pc],
+                             wetIn, w, scalarWork, n)
+            }
             var aligned = xc   // dry signal with the delay applied (crossfaded below while the delay changes)
             if fading {
                 let pp = min(c, prev.programChannels - 1)
@@ -993,12 +1019,12 @@ public final class EQRenderer: @unchecked Sendable {
                 if dp != dc || systemChange {
                     if dp == 0 { xp = d } else {
                         xp = delB + c * maxFrames
-                        for i in 0..<n { xp[i] = rb[(wp + i - dp) & mask] }
+                        readRing(rb, from: wp - dp, into: xp, frames: n)
                     }
                     if xsp > 0 {
                         let b = delB + c * maxFrames
                         Self.cascade(prev.xcoeffs + pp * Self.maxSystemSections * 5, xsp,
-                                     prev.xstate + c * Self.maxSystemSections * 2, 1, xp, b, work, n)
+                                     prev.xstate + c * Self.maxSystemSections * 2, 1, xp, b, scalarWork, n)
                         xp = b
                     }
                 }
@@ -1010,7 +1036,7 @@ public final class EQRenderer: @unchecked Sendable {
                              taps: prev.firLen, into: oldIn, frames: n)
                 }
                 Self.cascade(prev.coeffs + pp * maxSec * 5, prev.sections[pp], prev.state + c * maxSec * 2, prev.gain[pp],
-                             oldIn, o, work, n)
+                             oldIn, o, scalarWork, n)
                 let len = Float(max(1, r.pointee.fadeLen))
                 let pos = r.pointee.fadePos
                 for i in 0..<n {
@@ -1157,6 +1183,22 @@ public final class EQRenderer: @unchecked Sendable {
         var env = r.pointee.env
         var limited = 0
         var minG = r.pointee.minGain
+        // Below the threshold the limiter does nothing, so skip the per-sample envelope. A sub-threshold envelope never
+        // affects a later sample either (only a peak above the threshold can lift it there), so an upper bound of it is
+        // enough. The magnitude sum is finite only when every sample is.
+        if env <= t {
+            var top: Float = 0, sum: Float = 0
+            for c in 0..<chans {
+                var m: Float = 0, s: Float = 0
+                vDSP_maxmgv(wet + c * maxFrames, 1, &m, vDSP_Length(n))
+                vDSP_svemg(wet + c * maxFrames, 1, &s, vDSP_Length(n))
+                top = max(top, m); sum += s
+            }
+            if sum.isFinite, top <= t {
+                r.pointee.env = max(top, env * rel)
+                return false
+            }
+        }
         for i in 0..<n {
             var peak: Float = 0
             for c in 0..<chans {

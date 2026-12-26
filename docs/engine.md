@@ -148,7 +148,7 @@ engine.setInserts(pre: RenderInsert?, post: RenderInsert?)
   transform, so any rate; equal to the BS.1770 48 kHz table to 1e-7), Double state, all channels summed with weight
   1.0 (the engine knows no surround roles), accumulated into 100 ms sub-blocks; each sub-block's mean square goes into a
   4096-slot single-producer ring as one 64-bit word (sub-block index | Float32 value), so the reader detects slots that
-  are not visible yet without fences. Always on (≈ 2 biquads per sample per channel). Off the IO thread
+  are not visible yet without fences. Always on (≈ 2 biquads per sample per channel, two channels per pass). Off the IO thread
   (`LoudnessMeter`, drained by every `status` read, i.e. UI polls and each 1 s watchdog tick): 400 ms gating blocks
   every 100 ms (75 % overlap), short-term window, and a histogram of block loudness (`LoudnessHistogram`: 0.01 LU bins
   from −70 to +20 LUFS with exact per-bin energy) for the −70 LUFS absolute and −10 LU relative gates — constant memory
@@ -397,7 +397,7 @@ arithmetic described above, bit for bit.
   (`PhaseCorrection.maxSampleRate`; the direct convolution would cost too much), or when the filter would be longer
   than the renderer holds.
 * **Cost** (release, 512-frame stereo callback at 48 kHz, 10 biquads + the longest filter, 20 ms = 1921 taps):
-  **74.4 µs = 0.70 % of the 10.67 ms period** (26.6 µs without the correction); debug build 1.55 ms (14.5 %). No Swift allocation, retain or release in 3000 callbacks while another thread swaps
+  **51.7 µs = 0.48 % of the 10.67 ms period** (5.3 µs without the correction); debug build 1.55 ms (14.5 %). No Swift allocation, retain or release in 3000 callbacks while another thread swaps
   corrections in and out (`testProcessWithPhaseIsRealtimeSafe`).
 * **Tests** (`T82PhaseCorrectionEngineTests`): off path bit-identical between a renderer without the feature, one
   with capacity and no correction, and one whose profile carries a disabled correction (EQ + alignment, a crossfaded
@@ -418,8 +418,11 @@ arithmetic described above, bit for bit.
 | Output device latency | `outputDeviceFrames` | paid by direct playback too, not "added" |
 
 Estimate: ≈ 1–2 IO buffers added → 10.7–21 ms at 512 frames, 5.3–10.7 ms at `ioBufferFrames: 256`, 2.7–5.3 ms at 128
-(OnlyEQ reports ~10 ms at 256). DSP cost (release): **26.7 µs per 512-frame stereo callback with 10 biquads = 0.25 %
-of the 10.67 ms period** (0.32 % while crossfading); debug build 1.25 ms (11.7 %).
+(OnlyEQ reports ~10 ms at 256). DSP cost (release, M4 Max): **5.3 µs per 512-frame stereo callback with 10 biquads = 0.05 %
+of the 10.67 ms period** (0.18 % while crossfading); debug build 1.08 ms (10 %). A section waits on its own previous
+sample, so `BiquadCascade` runs both channels and up to four sections per pass over the block; the output is bit for
+bit that of the plain loop. The limiter skips its per-sample envelope for blocks below the threshold.
+`IOCyclePerformanceTests` times the whole IO cycle and prints a hash of the output, to compare before and after a change.
 
 ## Measured (offline tests)
 

@@ -273,6 +273,7 @@ extension MeasurementWizardModel {
     /// Forgets the subwoofer's measurement and everything derived from it.
     func clearSubwoofer() {
         subwooferGeneration += 1
+        subwooferRefresh = nil
         subwooferMeasurement = nil; subwooferSetup = nil; subwooferProblem = nil
     }
 
@@ -280,16 +281,28 @@ extension MeasurementWizardModel {
     func subwooferSettingsChanged() {
         guard subwooferMeasurement != nil else { return }
         savedProfile = nil
-        Task { await refreshSubwoofer() }
+        startSubwooferRefresh()
     }
 
     /// Works out `subwooferSetup` from the sub's measurement, the main speakers' reference spot and their fit. Runs
-    /// after the sub is measured, after every fit and when a crossover option changes.
+    /// after the sub is measured, after every fit and when a crossover option changes. Returns once the result for the
+    /// newest settings is in place, also when they change while it waits.
     public func refreshSubwoofer() async {
+        startSubwooferRefresh()
+        while let refresh = subwooferRefresh { await refresh.value }
+    }
+
+    /// `subwooferSetup` doesn't match the current settings yet: the newest refresh is still running.
+    public var isRefreshingSubwoofer: Bool { subwooferRefresh != nil }
+
+    /// Starts working out `subwooferSetup` for the settings as they are now, superseding any refresh still running.
+    /// Synchronous up to the computation, so refreshes are ordered as the changes were made.
+    func startSubwooferRefresh() {
         subwooferGeneration += 1
         let generation = subwooferGeneration
         guard let channel = subwooferChannel, let sub = subwooferMeasurement, let fit,
               let take = takes.first(where: { $0.spot == 1 }) ?? takes.first else {
+            subwooferRefresh = nil
             subwooferSetup = nil
             return
         }
@@ -306,11 +319,15 @@ extension MeasurementWizardModel {
         let input = WizardSubwoofer.Input(mains: mains, sub: sub, subOutputChannel: channel, sampleRate: take.sampleRate,
                                           crossover: crossover, highPassMains: highPassMains, target: fitTarget ?? effectiveTarget,
                                           fitEQ: subwooferEQEnabled, maxBoostDB: maxBoostDB, movingMic: isMovingMic)
-        let outcome = await Task.detached(priority: .userInitiated) { WizardSubwoofer.compute(input) }.value
-        guard generation == subwooferGeneration else { return }   // superseded by a newer change
-        switch outcome {
-        case .setup(let s): subwooferSetup = s; subwooferProblem = nil
-        case .problem(let p): subwooferSetup = nil; subwooferProblem = p
+        let compute = subwooferCompute
+        subwooferRefresh = Task {
+            let outcome = await Task.detached(priority: .userInitiated) { await compute(input) }.value
+            guard generation == subwooferGeneration else { return }   // superseded by a newer change
+            subwooferRefresh = nil
+            switch outcome {
+            case .setup(let s): subwooferSetup = s; subwooferProblem = nil
+            case .problem(let p): subwooferSetup = nil; subwooferProblem = p
+            }
         }
     }
 

@@ -200,8 +200,7 @@ final class SB10WizardSubwooferTests: XCTestCase {
         XCTAssertEqual(w.subwooferBassManagement?.subwoofers.first?.eq, s.eq)
 
         w.subwooferEQEnabled = false
-        // The change starts its own refresh, and the newest one wins: wait for it rather than for ours.
-        for _ in 0..<500 where w.subwooferSetup?.eqFit != nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        await w.refreshSubwoofer()
         let plain = try XCTUnwrap(w.subwooferSetup)
         XCTAssertNil(plain.eqFit)
         XCTAssertEqual(plain.eq, EQSettings())
@@ -240,11 +239,20 @@ final class SB10WizardSubwooferTests: XCTestCase {
         XCTAssertEqual(w.crossoverFrequency, 250, "clamped to the crossover range")
         w.crossoverFrequency = 120
         w.crossoverSlope = .lr2
-        w.highPassMains = false
         XCTAssertNil(w.savedProfile, "the saved profile no longer matches")
         await w.refreshSubwoofer()
+        let filtered = try XCTUnwrap(w.subwooferSetup)
+        XCTAssertEqual(filtered.mainsDelayMS, 1.5, accuracy: 0.1, "ideal speakers: still the distance difference")
+        XCTAssertTrue(filtered.inverted, "LR2 branches are half a cycle apart")
+
+        w.highPassMains = false
+        await w.refreshSubwoofer()
         let s = try XCTUnwrap(w.subwooferSetup)
-        XCTAssertEqual(s.mainsDelayMS, 1.5, accuracy: 0.1, "ideal speakers: still the distance difference")
+        // Full-range mains also wait for the sub's low-pass: an LR2 at 120 Hz lags by 1.5 to 2.5 ms (phase delay)
+        // within an octave of the crossover.
+        XCTAssertEqual(s.mainsDelayMS, 1.5 + 1.86, accuracy: 0.1, "the distance difference plus the low-pass's lag")
+        XCTAssertFalse(s.inverted)
+        XCTAssertLessThan(try XCTUnwrap(s.alignment).lossDB, 0.1)
         XCTAssertEqual(w.subwooferBassManagement?.crossover, Crossover(frequency: 120, slope: .lr2))
         XCTAssertEqual(w.subwooferBassManagement?.highPassMains, false)
 
@@ -252,6 +260,66 @@ final class SB10WizardSubwooferTests: XCTestCase {
         XCTAssertNil(w.subwooferMeasurement)
         XCTAssertNil(w.subwooferSetup)
         XCTAssertNil(w.fit)
+    }
+
+    /// Holds back the subwoofer computation per crossover frequency until the test releases it.
+    private actor ComputeGate {
+        private var open: Set<Double> = []
+        private var waiting: [Double: [CheckedContinuation<Void, Never>]] = [:]
+        func wait(_ f: Double) async {
+            if open.contains(f) { return }
+            await withCheckedContinuation { waiting[f, default: []].append($0) }
+        }
+        func release(_ f: Double) {
+            open.insert(f)
+            waiting.removeValue(forKey: f)?.forEach { $0.resume() }
+        }
+    }
+
+    func testAnAwaitedRefreshWaitsForTheNewestSettingsAndSavingIsRefusedUntilThen() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        let (w, room) = await makeWizard(h)
+        room.set(2) { $0.delaySamples = 96 + 72 }
+        await measureMains(w)
+        await w.measureSubwoofer()
+        XCTAssertFalse(w.isRefreshingSubwoofer)
+
+        // Each result's level says which crossover it was worked out for.
+        let gate = ComputeGate(), base = try XCTUnwrap(w.subwooferSetup)
+        w.subwooferCompute = { i in
+            await gate.wait(i.crossover.frequency)
+            var s = base
+            s.levelDB = -i.crossover.frequency / 10
+            return .setup(s)
+        }
+        w.crossoverFrequency = 100
+        let first = try XCTUnwrap(w.subwooferRefresh)
+        var returned = false
+        let awaited = Task { await w.refreshSubwoofer(); returned = true }
+        while w.subwooferRefresh == first { await Task.yield() }   // the awaited refresh has started, also for 100 Hz
+        let second = try XCTUnwrap(w.subwooferRefresh)
+        w.crossoverFrequency = 120   // supersedes the refresh being awaited
+
+        await gate.release(100)
+        await first.value
+        await second.value
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertFalse(returned, "the newest settings' result isn't there yet")
+        XCTAssertEqual(w.subwooferSetup?.levelDB, base.levelDB, "superseded results are dropped")
+        XCTAssertTrue(w.isRefreshingSubwoofer)
+        w.saveProfile()
+        XCTAssertNil(w.savedProfile, "the 80 Hz delay and EQ must not be saved with a 120 Hz crossover")
+        XCTAssertNotNil(w.error)
+
+        await gate.release(120)
+        await awaited.value
+        XCTAssertFalse(w.isRefreshingSubwoofer)
+        XCTAssertEqual(w.subwooferSetup?.levelDB, -12)
+        w.saveProfile()
+        XCTAssertNil(w.error)
+        let bm = try XCTUnwrap(w.savedProfile?.bassManagement)
+        XCTAssertEqual(bm.crossover.frequency, 120)
+        XCTAssertEqual(bm.subwoofers.first?.levelDB, -12)
     }
 
     func testSetupChecksAndTheStepOnlyExistsWithASubwoofer() async throws {

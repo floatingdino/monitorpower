@@ -198,6 +198,10 @@ public final class MeasurementWizardModel {
     /// Why the last subwoofer measurement can't be used (nil = fine, or nothing measured).
     public internal(set) var subwooferProblem: String?
     @ObservationIgnored var subwooferGeneration = 0
+    /// The newest refresh of `subwooferSetup` while it runs (nil = `subwooferSetup` is up to date).
+    var subwooferRefresh: Task<Void, Never>?
+    /// The computation behind `subwooferSetup` (tests hold it back to control when it finishes).
+    @ObservationIgnored var subwooferCompute: @Sendable (WizardSubwoofer.Input) async -> WizardSubwoofer.Outcome = { WizardSubwoofer.compute($0) }
 
     // MARK: Subwoofer on the main outputs (SB11) — state; behaviour in MeasurementWizardModel+SubwooferHardware.swift
     /// The subwoofer plays from the main speakers' outputs through its own crossover: a "Sub setup" step advises where
@@ -442,7 +446,7 @@ public final class MeasurementWizardModel {
         if s != .levelCheck { stopLiveMeter() }
         step = s
         // The fit step's options (arrival alignment) may have changed since the sub was measured.
-        if s == .subwoofer, subwooferMeasurement != nil { Task { await refreshSubwoofer() } }
+        if s == .subwoofer, subwooferMeasurement != nil { startSubwooferRefresh() }
     }
 
     /// The steps of this run, in order: the Subwoofer step only with a subwoofer on its own output, the Sub setup
@@ -1085,6 +1089,8 @@ public final class MeasurementWizardModel {
     /// Saves the fitted profile (with measurement + target snapshots) and assigns it to the measured output.
     public func saveProfile() {
         guard let fit, let o = outcome, let target = fitTarget else { return refuse(.noFit) }
+        // The sub's delay and EQ would be the old crossover's, saved with the new one.
+        guard !isRefreshingSubwoofer else { return refuse(.busy) }
         let targetResponse = target.response(on: o.response.frequencies)
         var positionsText = o.positions.count > 1 ? "\(o.positions.count)-position average" : "Listening position"
         // T38: the snapshot records how it was measured.

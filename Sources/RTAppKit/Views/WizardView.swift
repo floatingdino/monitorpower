@@ -136,7 +136,8 @@ public struct WizardView: View {
             }
         case .subwoofer:
             if wizard.subwooferSetup == nil {
-                Button("Save without the subwoofer") { wizard.saveProfile() }.disabled(wizard.busy)
+                Button("Save without the subwoofer") { wizard.saveProfile() }
+                    .disabled(wizard.busy || wizard.isRefreshingSubwoofer)
                     .help("Saves the main speakers' correction only: no crossover, nothing sent to the subwoofer's output.")
                 Button(wizard.subwooferMeasurement == nil ? "Measure subwoofer" : "Measure subwoofer again") {
                     Task { await wizard.measureSubwoofer() }
@@ -144,7 +145,7 @@ public struct WizardView: View {
                 .disabled(wizard.busy).keyboardShortcut(.defaultAction)
             } else {
                 Button("Save profile") { wizard.saveProfile() }
-                    .disabled(wizard.busy).keyboardShortcut(.defaultAction)
+                    .disabled(wizard.busy || wizard.isRefreshingSubwoofer).keyboardShortcut(.defaultAction)
             }
         case .save:
             Button("Verify (plays one more sweep)") { Task { await wizard.runVerification() } }
